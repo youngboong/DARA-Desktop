@@ -20,7 +20,6 @@ from pymatgen.core import Composition, Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 from pymatgen.symmetry.structure import SymmetrizedStructure
 from scipy import signal
-from sklearn.cluster import AgglomerativeClustering
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -508,6 +507,8 @@ def get_compositional_clusters(
         return []
     if len(paths) == 1:
         return [[paths[0]]]
+
+    from sklearn.cluster import AgglomerativeClustering  # ~0.6 s; not needed at server start
 
     compositions = [get_composition_from_filename(p) for p in paths]
     raw_clusters = AgglomerativeClustering(

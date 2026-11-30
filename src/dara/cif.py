@@ -11,9 +11,6 @@ from monty.json import MSONable
 from pymatgen.core import Structure
 from pymatgen.io.cif import CifBlock as CifBlockPymatgen
 from pymatgen.io.cif import CifFile, CifParser
-from pymatgen.transformations.advanced_transformations import (
-    DisorderOrderedTransformation,
-)
 
 
 class CifBlock(MSONable, CifBlockPymatgen):
@@ -87,6 +84,8 @@ class Cif(MSONable, CifFile):
         struct = self.to_structure(**kwargs)
         if not struct.is_ordered:
             raise ValueError("Structure is already disordered!")
+        # imported here: pymatgen.transformations pulls sympy/networkx (~3 s at server start)
+        from pymatgen.transformations.advanced_transformations import DisorderOrderedTransformation
 
         structs = [
             s["structure"]

@@ -14,7 +14,6 @@ import zipfile
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
-import matplotlib.pyplot as plt
 import numpy as np
 import xmltodict
 from dict2xml import dict2xml
@@ -87,6 +86,8 @@ class XRDData(MSONable):
             matplotlib axis
         """
         if ax is None:
+            import matplotlib.pyplot as plt  # ~0.3 s; only this plot helper needs it
+
             _, ax = plt.subplots(figsize=(8, 5))
 
         if style == "points":

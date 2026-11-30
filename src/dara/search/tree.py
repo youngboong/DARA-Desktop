@@ -13,7 +13,6 @@ import jenkspy
 import numpy as np
 import pandas as pd
 import ray
-from sklearn.cluster import AgglomerativeClustering
 from treelib import Node, Tree
 
 from dara import do_refinement_no_saving
@@ -570,6 +569,8 @@ def group_phases(
     distance_matrix = (distance_matrix + distance_matrix.T) / 2
 
     # clustering
+    from sklearn.cluster import AgglomerativeClustering  # ~0.6 s; not needed at server start
+
     clusterer = AgglomerativeClustering(
         n_clusters=None,
         distance_threshold=distance_threshold,

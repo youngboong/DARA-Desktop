@@ -11,7 +11,6 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 import pybaselines as pb
-from sklearn.cluster import AgglomerativeClustering
 
 from dara.bgmn.download_bgmn import download_bgmn
 from dara.bgmn_worker import ensure_bgmn_env
@@ -388,6 +387,8 @@ class EflechWorker:
         bkg_area = np.arange(len(xy_content))[residuals < bkg_std * 2]
 
         points_per_deg = int(len(xy_content) / (xy_content[-1, 0] - xy_content[0, 0]))
+
+        from sklearn.cluster import AgglomerativeClustering  # ~0.6 s; not needed at server start
 
         clustering = AgglomerativeClustering(
             n_clusters=None,

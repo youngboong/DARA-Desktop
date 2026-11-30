@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from dara.server import presence
+from dara.server import peak_significance, presence
 from dara.server.api_router import router
 from dara.server.comparison_router import router as comparison_router
 from dara.server.review_router import router as review_router
@@ -142,6 +142,17 @@ app.include_router(annotations_router)
 app.include_router(presence.router)
 app.include_router(identification_router.router)
 app.middleware("http")(identification_router.refuse_refinement_tools)  # 409 for refinement-only tools
+
+
+@app.middleware("http")
+async def _count_requests(request, call_next):
+    """Let the background trace-hint worker pause while requests are being served."""
+    peak_significance.REQUESTS_IN_FLIGHT += 1
+    try:
+        return await call_next(request)
+    finally:
+        peak_significance.REQUESTS_IN_FLIGHT -= 1
+
 
 _OPTIONAL_ROUTERS = (
     "dara.server.export_router",             # W2

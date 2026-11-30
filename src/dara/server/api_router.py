@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import warnings
+import weakref
 import zipfile
 from ast import literal_eval
 from collections import OrderedDict
@@ -2286,11 +2287,20 @@ async def _result(task_id: int):
             "error_summary": summarize_failure(job.get("error")),
         }
 
-    with get_result_store() as result_store:
-        d = result_store.query_one({"uuid": job["uuid"]})
+    from dara.server import quick_refine
+
+    # A COMPLETED document is immutable: share the decoded copy the task's other requests use
+    # (decoding took ~0.7 s per request, and its per-document caches were lost each time).
+    completed = job["status"] == "COMPLETED"
+    d = quick_refine._DOCUMENTS.peek(job["uuid"]) if completed else None
     if d is None:
-        raise HTTPException(status_code=404, detail="Task result not found")
-    d = MontyDecoder().process_decoded(d["output"])
+        with get_result_store() as result_store:
+            d = result_store.query_one({"uuid": job["uuid"]})
+        if d is None:
+            raise HTTPException(status_code=404, detail="Task result not found")
+        d = await asyncio.to_thread(MontyDecoder().process_decoded, d["output"])
+        if completed:
+            d = quick_refine._DOCUMENTS.get(job["uuid"], None, d)
     if getattr(d, "analysis_mode", None) == "identification":  # search-match result, no refinement
         from dara.server.identification_router import identification_payload
 
@@ -2919,15 +2929,64 @@ def export_meta(
     }
 
 
-def _lattice_by_phase(refinement, references, meta=None) -> dict:
-    """Refined lattice of every phase (reference lattice for a fixed one) for the peak list."""
+# Values derived from one fit alone (peak list, refined structures), kept while that refinement
+# object lives: the cached task document keeps it for the task page's /task, /observed-peaks and
+# /rir requests, which each needed the same peak list (~1 s). id -> (weak reference, {key: value}).
+_FIT_MEMO: dict = {}
+_FIT_MEMO_LOCK = threading.Lock()
+
+
+def _fit_memo(refinement, key, compute):
+    """``compute()`` once per live ``refinement`` object and ``key``."""
+    ident = id(refinement)
+    with _FIT_MEMO_LOCK:
+        entry = _FIT_MEMO.get(ident)
+        if entry is None or entry[0]() is not refinement:
+            def forget(dead, ident=ident):  # no lock: it can run inside the locked block (GC)
+                if (_FIT_MEMO.get(ident) or (None,))[0] is dead:
+                    _FIT_MEMO.pop(ident, None)
+
+            try:
+                entry = _FIT_MEMO[ident] = (weakref.ref(refinement, forget), {})
+            except TypeError:  # not weak-referenceable: not memoized
+                entry = None
+        values = {} if entry is None else entry[1]
+        if key in values:
+            return values[key]
+    value = compute()
+    with _FIT_MEMO_LOCK:
+        values[key] = value
+    return value
+
+
+def _cif_key(cif):
+    return None if cif is None else (cif_stem(cif), getattr(cif, "orig_string", None) or str(cif))
+
+
+def _phase_structure(name, refinement, reference, phase_meta):
+    """``refined_cif.phase_structure`` memoized per fit (callers only read the structure)."""
     from dara.export.refined_cif import phase_structure
 
+    def compute():
+        try:
+            return phase_structure(name, refinement, reference, phase_meta), None
+        except Exception as exc:  # noqa: BLE001 - raised again to each caller
+            return None, exc
+
+    key = ("structure", name, _cif_key(reference), json.dumps(phase_meta, sort_keys=True, default=str))
+    value, error = _fit_memo(refinement, key, compute)
+    if error is not None:
+        raise error
+    return value
+
+
+def _lattice_by_phase(refinement, references, meta=None) -> dict:
+    """Refined lattice of every phase (reference lattice for a fixed one) for the peak list."""
     lattices = {}
     for name in refinement.lst_data.phases_results:
         reference = next((cif for cif in references or [] if cif_stem(cif) == name), None)
         try:
-            lattices[name] = phase_structure(
+            lattices[name] = _phase_structure(
                 name, refinement, reference, ((meta or {}).get("phases") or {}).get(name)
             )[0].lattice
         except Exception:  # noqa: BLE001 - the peak list falls back to Bragg's law
@@ -2940,10 +2999,13 @@ def peak_table(document, refinement, references=None, meta=None) -> list[dict]:
     from dara.export.peak_list import peak_rows
 
     wavelength = (getattr(document, "search_kwargs", None) or {}).get("wavelength", "Cu")
-    return peak_rows(
+    key = ("peaks", str(wavelength), tuple(_cif_key(cif) for cif in references or []),
+           json.dumps((meta or {}).get("phases") or {}, sort_keys=True, default=str))
+    rows = _fit_memo(refinement, key, lambda: peak_rows(
         refinement, wavelength=wavelength,
         lattice_by_phase=_lattice_by_phase(refinement, references, meta),
-    )
+    ))
+    return [dict(row) for row in rows]  # callers may edit their rows
 
 
 def _write_refinement_files(
@@ -3622,7 +3684,6 @@ async def _rir_of(task_id: int, sel: str | None):
     """``(task, selection, wavelength, result)``: RIR (I/Ic) semi-quantification of ``sel``
     (``dara.rir``) from the refined structures and the profile-fitted measured peaks, cached per fit."""
     from dara.export.peak_list import _label
-    from dara.export.refined_cif import phase_structure
     from dara.server import quick_refine
 
     task, reflections, wavelength, selection, document, refinement, meta = await _peak_rows_of(task_id, sel)
@@ -3637,7 +3698,7 @@ async def _rir_of(task_id: int, sel: str | None):
             continue
         reference = next((cif for cif in meta.get("cifs") or [] if cif_stem(cif) == name), None)
         try:
-            structures[name] = phase_structure(name, refinement, reference, (meta.get("phases") or {}).get(name))[0]
+            structures[name] = _phase_structure(name, refinement, reference, (meta.get("phases") or {}).get(name))[0]
         except Exception as exc:  # noqa: BLE001 - reported on the phase's row
             structures[name] = str(exc) or type(exc).__name__
     try:
@@ -3930,11 +3991,15 @@ def _plot_meta(wavelength_angstrom: float, spec, counts_like: bool | None = None
 @lru_cache(maxsize=24)
 def _plot_json(uuid: str, idx: int | None) -> str:
     """Build an immutable completed-result plot once per server process."""
-    with get_result_store() as result_store:
-        stored = result_store.query_one({"uuid": uuid})
-    if stored is None:
-        raise HTTPException(status_code=404, detail="Task not found")
-    document = MontyDecoder().process_decoded(stored["output"])
+    from dara.server import quick_refine
+
+    document = quick_refine._DOCUMENTS.peek(uuid)  # decoded already by the task's own request
+    if document is None:
+        with get_result_store() as result_store:
+            stored = result_store.query_one({"uuid": uuid})
+        if stored is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        document = MontyDecoder().process_decoded(stored["output"])
     if getattr(document, "analysis_mode", None) == "identification":
         if idx is not None:
             raise HTTPException(status_code=404, detail="Index out of range")

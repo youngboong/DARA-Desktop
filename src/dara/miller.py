@@ -6,6 +6,7 @@ One rule for the report figures, the fit plot's reflection ticks and the reflect
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 import numpy as np
 
@@ -31,12 +32,20 @@ def laue_generators(number: int) -> list[np.ndarray]:
     return ops
 
 
-def usual_hkl(hkl: tuple[int, int, int], number: int, lattice) -> tuple[int, int, int]:
-    """The symmetry-equivalent indices a paper writes: (100) rather than (1-10) for ZnO, preferring
-    non-negative and then larger leading indices. Kept as listed unless the refined lattice confirms
-    the same d-spacing (a phase refined in another setting is left alone)."""
-    if lattice is None or not number:
-        return hkl
+class FixedMetric:
+    """``lattice.d_hkl`` with the reciprocal metric tensor built once: pymatgen rebuilds two
+    reciprocal lattices on every call, the bulk of a peak list's time. Same arithmetic."""
+
+    def __init__(self, lattice):
+        self.g_star = lattice.reciprocal_lattice_crystallographic.metric_tensor
+
+    def d_hkl(self, miller_index) -> float:
+        hkl = np.array(miller_index)
+        return 1 / ((np.dot(np.dot(hkl, self.g_star), hkl.T)) ** (1 / 2))
+
+
+@lru_cache(maxsize=65536)
+def _preferred_equivalent(hkl: tuple[int, int, int], number: int) -> tuple[int, int, int]:
     seen, todo = {hkl}, [hkl]
     generators = laue_generators(number)
     while todo:
@@ -46,8 +55,19 @@ def usual_hkl(hkl: tuple[int, int, int], number: int, lattice) -> tuple[int, int
             if image not in seen:
                 seen.add(image)
                 todo.append(image)
-    best = max(seen, key=lambda item: (sum(value >= 0 for value in item), item))
+    return max(seen, key=lambda item: (sum(value >= 0 for value in item), item))
+
+
+def usual_hkl(hkl: tuple[int, int, int], number: int, lattice) -> tuple[int, int, int]:
+    """The symmetry-equivalent indices a paper writes: (100) rather than (1-10) for ZnO, preferring
+    non-negative and then larger leading indices. Kept as listed unless the refined lattice confirms
+    the same d-spacing (a phase refined in another setting is left alone)."""
+    if lattice is None or not number:
+        return hkl
+    best = _preferred_equivalent(hkl, number)
     try:
+        if not isinstance(lattice, FixedMetric):
+            lattice = FixedMetric(lattice)
         same = abs(float(lattice.d_hkl(best)) - float(lattice.d_hkl(hkl))) <= 1e-4 * float(lattice.d_hkl(hkl))
     except Exception:  # noqa: BLE001
         same = False

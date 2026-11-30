@@ -97,7 +97,7 @@ def peak_rows(refinement, *, wavelength, lattice_by_phase: dict | None = None, s
     ``dara.setting_cell``; computed here when ``setting_transforms`` is not given).
     """
     from dara.export.pattern_treatment import kalpha_pair, strip_kalpha2
-    from dara.miller import space_group_number, usual_hkl
+    from dara.miller import FixedMetric, space_group_number, usual_hkl
     from dara.setting_cell import setting_transforms as find_transforms, transform_hkl
 
     transforms = find_transforms(refinement) if setting_transforms is None else setting_transforms
@@ -114,6 +114,7 @@ def peak_rows(refinement, *, wavelength, lattice_by_phase: dict | None = None, s
         table = table.rename(columns={"2theta": "tt"}).sort_values("tt")
         lattice = _as_lattice((lattice_by_phase or {}).get(phase)) if lattice_by_phase is not None \
             else _lattice_of(refinement, phase)
+        lattice = None if lattice is None else FixedMetric(lattice)  # d_hkl of every row, metric built once
         curve = np.asarray(structs.get(phase, []), dtype=float)
         if kalpha2 is not None and len(curve) == len(x):  # FWHM of the Kα1 profile, not of the doublet
             curve = strip_kalpha2(x, curve, wavelength)

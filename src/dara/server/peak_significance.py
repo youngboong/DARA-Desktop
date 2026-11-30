@@ -841,9 +841,17 @@ def stop_requested() -> bool:
     return _STOP.is_set()
 
 
+REQUESTS_IN_FLIGHT = 0  # HTTP requests being served (app middleware, event-loop thread only)
+BUSY_WAIT_MAX_S = 2.0  # longest pause per step while requests are served (a long download must not stall hints)
+
+
 def yield_cpu() -> None:
-    """Give request threads a chance to take the GIL between two heavy steps."""
+    """Give request threads the GIL between two heavy steps: a short pause, longer (bounded)
+    while requests are being served, since this pure-Python work slowed page requests ~4x."""
     time.sleep(YIELD_S)
+    deadline = time.monotonic() + BUSY_WAIT_MAX_S
+    while REQUESTS_IN_FLIGHT > 0 and not _STOP.is_set() and time.monotonic() < deadline:
+        time.sleep(0.02)
 
 
 def _lower_thread_priority() -> None:
