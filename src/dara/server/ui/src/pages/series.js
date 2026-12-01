@@ -362,7 +362,7 @@ function SeriesList() {
   return <>
     <div className="dara-page-head"><h1>Series</h1></div>
     {data?.length ? <Typography.Paragraph type="secondary">
-      Patterns analysed one by one with the same settings. Submit several files at once to start one.
+      Patterns analysed one by one with the same settings. Switch on Series on the Submit page to start one.
     </Typography.Paragraph> : null}
     {error ? <div className="dara-empty" role="alert"><h3>The series list could not be loaded</h3><p>{error}</p>
       <Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry</Button></div> : null}

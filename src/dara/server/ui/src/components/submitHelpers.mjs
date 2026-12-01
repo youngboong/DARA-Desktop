@@ -272,6 +272,18 @@ export function batchKept(batch, keys) {
   return Boolean(batch && !batch.running && keys?.length && keys.every(key => batch.rows?.[key]?.taskId != null));
 }
 
+/**
+ * Several files in a mode that searches the element system (`searchMode`): whether each file runs
+ * with the chemistry of its own name (`perFile`: switched on, or nothing entered under Chemistry,
+ * since then no file may borrow another's), and the inspected `rows` that then have none
+ * (`missing`: their file names; they need entered elements).
+ */
+export function fileChemistryPlan({ searchMode, chosen, entered, rows = [] }) {
+  const perFile = Boolean(searchMode && (chosen || !entered));
+  const missing = perFile && !entered ? rows.filter(row => !row.pending && !row.elements?.length).map(row => row.filename) : [];
+  return { perFile, missing };
+}
+
 /** A random lower-case hexadecimal id of `length` digits (a batch's series id). */
 export function hexId(length = 12, random = Math.random) {
   return Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join('');

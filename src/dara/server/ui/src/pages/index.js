@@ -13,7 +13,7 @@ import { curveText } from '../components/instrumentCurve.mjs';
 import useAdvancedTools from '../components/useAdvancedTools';
 import {
   advancedChanges, batchKept, batchName, batchRowView, checkElements, forgetRemembered, hexId, limiter, previewShape, readRecentElements, readRemembered,
-  rememberElements, runAfterSuccess, unrecognisedTokens, writeRemembered,
+  fileChemistryPlan, rememberElements, runAfterSuccess, unrecognisedTokens, writeRemembered,
 } from '../components/submitHelpers.mjs';
 import { phaseSetIdFromSearch, phaseSetLabel, withoutPhaseSet } from '../components/knownPhases.mjs';
 // explicit .js: on case-insensitive disks webpack would resolve quickRanking.mjs / structureLibrary.mjs first
@@ -328,12 +328,11 @@ function Submission() {
   // or any identification task ({selected, background, theoretical}).
   const [reopenSearch, setReopenSearch] = useState(null);
   const [firstRun, setFirstRun] = useState(false); // an empty database: the Tutorial is offered
-  const [seriesMode, setSeriesMode] = useState(false);
+  const [seriesMode, setSeriesMode] = useState(false); // several files: the per-file list replaces the pattern field
+  const [grouped, setGrouped] = useState(false); // the Series switch: several files grouped as one series
   // "Identify all": {seriesId, running, rows: {file key: {state, taskId, phases, error}}}
   const [batch, setBatch] = useState(null);
   const [perFileSwitch, setPerFileChemistry] = useState(false); // each file's elements from its name
-  // Only the modes that search the element system take a file's own chemistry: entered phases stay.
-  const perFileChemistry = perFileSwitch && SEARCH_MODES.includes(analysisMode);
   const [verifyKeys, setVerifyKeys] = useState([]); // identified files ticked for "Verify selected with Rietveld"
   const [verifying, setVerifying] = useState(false);
   const batchRun = useRef(0); // a new batch, a switch of the file mode or leaving the page stops the running one
@@ -341,7 +340,7 @@ function Submission() {
   const updateBatchRow = (key, entry) => setBatch(previous => (previous
     ? { ...previous, rows: { ...previous.rows, [key]: { ...previous.rows[key], ...entry } } } : previous));
   // "Submit a series" from the Series page opens the form in series mode.
-  useEffect(() => { if (new URLSearchParams(window.location.search).get('series')) setSeriesMode(true); }, []);
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('series')) { setSeriesMode(true); setGrouped(true); } }, []);
   const [seriesPreview, setSeriesPreview] = useState(null);
   const seriesFiles = Form.useWatch('series_files', form);
   const firstSeriesFile = useRef(null);
@@ -534,7 +533,7 @@ function Submission() {
 
   useEffect(() => {
     const names = (seriesFiles || []).map(item => item.name);
-    if (!seriesMode || names.length < 2) {
+    if (!seriesMode || !grouped || names.length < 2) {
       setSeriesPreview(null);
       return undefined;
     }
@@ -547,7 +546,7 @@ function Submission() {
       .then(setSeriesPreview)
       .catch(error => { if (error.name !== 'AbortError') setSeriesPreview({ error: String(error.message || error) }); });
     return () => controller.abort();
-  }, [seriesMode, seriesFiles]);
+  }, [seriesMode, grouped, seriesFiles]);
 
   // Every series file is inspected once (at most three at a time) for the per-file table.
   const seriesInspection = item => {
@@ -568,38 +567,48 @@ function Submission() {
     onSeriesFilesChange({ fileList: list });
   };
   const onSeriesFilesChange = info => {
+    // Outside a series, one file left goes back to the single pattern field (none: the empty field).
+    if (!grouped && (info?.fileList?.length || 0) < 2) { switchSeriesMode(false, info?.fileList?.[0]); return; }
     setBatch(previous => (previous?.running ? previous : null)); // results of other files go
     if (info?.fileList?.length && !(form.getFieldValue('series_name') || '').trim()) {
       form.setFieldValue('series_name', batchName(info.fileList.map(item => item.name)));
     }
-    // The first file's inspection sets the instrument, wavelength and elements; re-apply when another file becomes first.
+    // The first file's inspection sets the instrument and wavelength (not the elements: each file has
+    // its own); re-apply when another file becomes first.
     const first = info?.fileList?.[0];
     const key = fileKey(first);
     if (key === firstSeriesFile.current) return;
     firstSeriesFile.current = key;
-    inspectFile(first ? uploadFile(first) : null, first ? seriesInspection(first) : null);
+    inspectFile(first ? uploadFile(first) : null, first ? seriesInspection(first) : null, false);
   };
 
-  const switchSeriesMode = checked => {
+  // `checked`: the file list (a series) or the single pattern field, holding `keep` if given.
+  const switchSeriesMode = (checked, keep = null) => {
     batchRun.current += 1; // a running "Identify all" stops sending
     setSeriesMode(checked);
+    setGrouped(checked);
     setBatch(null);
     firstSeriesFile.current = null;
-    form.setFieldsValue({ pattern_file: undefined, series_files: [] });
+    form.setFieldsValue({ pattern_file: keep || undefined, series_files: [] });
     setSeriesPreview(null);
-    inspectFile(null);
+    inspectFile(keep ? uploadFile(keep) : null);
   };
-  // The loaded pattern or files go with the switch: asked first.
+  // The Series switch. Several files stay when it is turned off: they run as separate tasks.
   const toggleSeriesMode = checked => {
-    const loaded = checked ? Boolean(form.getFieldValue('pattern_file')) : (form.getFieldValue('series_files') || []).length > 0;
-    if (!loaded) { switchSeriesMode(checked); return; }
+    if (seriesMode) {
+      const files = form.getFieldValue('series_files') || [];
+      if (checked || files.length >= 2) setGrouped(checked);
+      else switchSeriesMode(false, files[0]);
+      return;
+    }
+    if (!form.getFieldValue('pattern_file')) { switchSeriesMode(true); return; }
     confirm({
-      title: checked ? 'Switch to several files?' : 'Switch to one file?',
-      content: checked ? 'The loaded pattern is removed; add it again among the files.' : 'The selected files are removed.',
-      okText: 'Switch', cancelText: 'Cancel', onOk: () => switchSeriesMode(checked),
+      title: 'Switch to Series?',
+      content: 'The loaded pattern is removed; add it again among the files of the series.',
+      okText: 'Switch', cancelText: 'Cancel', onOk: () => switchSeriesMode(true),
     });
   };
-  // Several files dropped on (or selected in) the pattern field: they all go to the several-files view.
+  // Several files dropped on (or selected in) the pattern field: they all go to the per-file list.
   const takeSeveral = dropped => {
     if (dropped.length > MAX_SERIES_FILES) message.warning(`At most ${MAX_SERIES_FILES} files: the first ${MAX_SERIES_FILES} were taken.`);
     const files = dropped.slice(0, MAX_SERIES_FILES);
@@ -632,8 +641,11 @@ function Submission() {
     return data;
   };
 
-  /** Inspects `file` (or awaits `pending`, its inspection already on its way) and applies the suggestions. */
-  const inspectFile = async (file, pending = null) => {
+  /**
+   * Inspects `file` (or awaits `pending`, its inspection already on its way) and applies the suggestions;
+   * `chemistry` false leaves the elements and formulas alone (the first of several files speaks only for itself).
+   */
+  const inspectFile = async (file, pending = null, chemistry = true) => {
     const sequence = ++inspectionSequence.current;
     if (autoElements.current !== null && form.getFieldValue('elements') === autoElements.current) {
       form.setFieldValue('elements', '');
@@ -657,7 +669,7 @@ function Submission() {
       const suggestion = data.profile_suggestion;
       const updates = {};
       const inferredElements = data.filename_chemistry?.elements || [];
-      const applyElements = inferredElements.length > 0 && !(form.getFieldValue('elements') || '').trim();
+      const applyElements = chemistry && inferredElements.length > 0 && !(form.getFieldValue('elements') || '').trim();
       if (applyElements) {
         updates.elements = inferredElements.join(', ');
         autoElements.current = updates.elements;
@@ -666,7 +678,7 @@ function Submission() {
       // typed entries are never replaced. In Known-phase refinement they are only offered: a file
       // name often names the precursors of a reaction product, not the phases in it.
       const inferredFormulas = data.filename_chemistry?.formulas || [];
-      const applyFormulas = inferredFormulas.length > 0 && form.getFieldValue('analysis_mode') !== 'known_mixture'
+      const applyFormulas = chemistry && inferredFormulas.length > 0 && form.getFieldValue('analysis_mode') !== 'known_mixture'
         && !(form.getFieldValue('precursor_formulas') || '').trim();
       if (applyFormulas) {
         updates.precursor_formulas = inferredFormulas.join(', ');
@@ -871,8 +883,8 @@ function Submission() {
   const identifyAll = async () => {
     let values;
     try {
-      values = await form.validateFields(['user', 'instrument_profile', 'series_name', 'series_files', 'elements', 'precursor_formulas',
-        synchrotron ? 'wavelength_sync_a' : 'wavelength_lab']);
+      values = await form.validateFields(['user', 'instrument_profile', ...(grouped ? ['series_name'] : []), 'series_files', 'elements',
+        'precursor_formulas', synchrotron ? 'wavelength_sync_a' : 'wavelength_lab']);
     } catch (error) {
       focusFirstError(error);
       return;
@@ -885,11 +897,12 @@ function Submission() {
     const rows = [...seriesRows];
     const preview = Object.fromEntries((seriesPreview?.items || []).map(item => [item.filename, item]));
     const files = Object.fromEntries((values.series_files || []).map(item => [fileKey(item), uploadFile(item)]));
-    const series = { id: hexId(12), name: values.series_name.trim(), size: rows.length };
+    // Outside a series each identification is an ordinary task (no series id).
+    const series = grouped ? { id: hexId(12), name: values.series_name.trim(), size: rows.length } : null;
     const update = (key, entry) => { if (!stopped()) updateBatchRow(key, entry); };
     setVerifyKeys([]);
     setMsg(null);
-    setBatch({ seriesId: series.id, running: true, rows: Object.fromEntries(rows.map(row => [row.key, { state: 'queued' }])) });
+    setBatch({ seriesId: series?.id ?? null, running: true, rows: Object.fromEntries(rows.map(row => [row.key, { state: 'queued' }])) });
     const started = [];
     let wavelengthAsked = false;
     let wavelengthConfirmed = false;
@@ -901,7 +914,7 @@ function Submission() {
       body.append('user', values.user);
       body.append('instrument_profile', values.instrument_profile);
       body.append('automatic', 'true');
-      body.append('series', JSON.stringify({ ...series, order: preview[row.filename]?.order ?? index, variable: preview[row.filename]?.variable ?? null }));
+      if (series) body.append('series', JSON.stringify({ ...series, order: preview[row.filename]?.order ?? index, variable: preview[row.filename]?.variable ?? null }));
       try {
         let response;
         let data;
@@ -1032,8 +1045,10 @@ function Submission() {
     if (values.screening_timeout_s != null) formData.append('screening_timeout_s', values.screening_timeout_s);
     if (values.max_analysis_minutes != null) formData.append('max_analysis_minutes', values.max_analysis_minutes);
     if (seriesMode) {
-      formData.append('series_name', (values.series_name || '').trim());
-      if (perFileSwitch && SEARCH_MODES.includes(values.analysis_mode)) formData.append('per_file_chemistry', 'true');
+      // Without the Series switch each file becomes its own task: no series is recorded.
+      if (grouped) formData.append('series_name', (values.series_name || '').trim());
+      else formData.append('grouped', 'false');
+      if (perFileChemistry && SEARCH_MODES.includes(values.analysis_mode)) formData.append('per_file_chemistry', 'true');
       (values.series_files || []).forEach(file => formData.append('pattern_files', uploadFile(file)));
     } else {
       if (values.pattern_file) formData.append('pattern_file', uploadFile(values.pattern_file));
@@ -1053,7 +1068,8 @@ function Submission() {
     let submitted = false;
     let finish;
     const done = new Promise(resolve => { finish = () => { submitting.current = false; resolve(submitted); }; });
-    const patternName = seriesMode ? values.series_name : (uploadFile(values.pattern_file)?.name || cloneSource?.filename);
+    const fileCount = (values.series_files || []).length;
+    const patternName = seriesMode ? (grouped ? values.series_name : `${fileCount} files`) : (uploadFile(values.pattern_file)?.name || cloneSource?.filename);
     const remembered = { ...form.getFieldsValue(true), ...(rememberedMode ? { analysis_mode: rememberedMode } : {}) };
     const send = confirmedWavelength => {
       if (confirmedWavelength) formData.set('confirm_wavelength', 'true');
@@ -1083,18 +1099,20 @@ function Submission() {
               ]);
               return false;
             }
+            // Several files without Series: one task each, and the page starts over like a single submission.
+            const taskIds = seriesMode ? (data.task_ids || []) : [];
             runAfterSuccess([
               () => writeRemembered(browserStorage(), remembered, refinementControls),
               () => setRecentElements(rememberElements(browserStorage(), checkElements(values.elements).symbols)),
               () => form.resetFields(),
+              () => { if (seriesMode) { switchSeriesMode(false); setPerFileChemistry(false); } },
               () => { autoElements.current = null; autoFormulas.current = null; },
               () => setCloneSource(null),
               () => {
-                // The copied task is submitted: a reload must not copy it again.
+                // The copied task is submitted: a reload must not copy it again (nor reopen Series).
                 const params = new URLSearchParams(window.location.search);
-                if (!params.has('clone_task')) return;
-                params.delete('clone_task');
-                params.delete('search');
+                if (!params.has('clone_task') && !params.has('series')) return;
+                ['clone_task', 'search', 'series'].forEach(key => params.delete(key));
                 window.history.replaceState(window.history.state, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`);
               },
               () => setPatternInspection(null),
@@ -1106,8 +1124,13 @@ function Submission() {
                 else if (phaseSet) { form.setFieldsValue({ analysis_mode: 'known_mixture' }); setAnalysisMode('known_mixture'); }
               },
               () => (data.warnings || []).forEach(item => message.warning(item.message, 10)),
-              () => { if (taskId != null) setSubmittedTasks(list => [{ id: taskId, name: patternName }, ...list].slice(0, 3)); },
-              () => message.success(taskId != null ? `Analysis submitted — Task ${taskId}` : 'Analysis submitted'),
+              () => {
+                if (taskIds.length) setSubmittedTasks(list => [{ id: `files-${taskIds[0]}`, count: taskIds.length }, ...list].slice(0, 3));
+                else if (taskId != null) setSubmittedTasks(list => [{ id: taskId, name: patternName }, ...list].slice(0, 3));
+              },
+              () => (taskIds.length
+                ? message.success({ content: <>{`${taskIds.length} analyses submitted. Track them in `}<a href="/results/">Results</a>.</>, duration: 8 })
+                : message.success(taskId != null ? `Analysis submitted — Task ${taskId}` : 'Analysis submitted')),
             ]);
             return false;
           }
@@ -1145,20 +1168,22 @@ function Submission() {
       go();
       return done;
     }
-    const fileCount = (values.series_files || []).length;
     confirm({
-      title: seriesMode ? `Run a series of ${fileCount} patterns?` : `Run a long analysis${runtime ? ` (typically ${formatDuration(runtime.expected)})` : ''}?`,
+      title: !seriesMode ? `Run a long analysis${runtime ? ` (typically ${formatDuration(runtime.expected)})` : ''}?`
+        : grouped ? `Run a series of ${fileCount} patterns?` : `Run ${fileCount} analyses?`,
       width: 520,
       content: <dl className="dara-confirm-summary">
         <dt>Mode</dt><dd>{MODE_LABELS[values.analysis_mode]}</dd>
-        <dt>{seriesMode ? 'Series' : 'Pattern'}</dt><dd>{seriesMode ? `${values.series_name} · ${fileCount} files` : patternName}</dd>
-        {checkElements(values.elements).symbols.length ? <><dt>Elements</dt><dd>{checkElements(values.elements).symbols.join(', ')}</dd></> : null}
+        <dt>{!seriesMode ? 'Pattern' : grouped ? 'Series' : 'Files'}</dt><dd>{seriesMode && grouped ? `${values.series_name} · ${fileCount} files` : patternName}</dd>
+        {seriesMode && perFileChemistry ? <><dt>Elements</dt><dd>{`From each file name${checkElements(values.elements).symbols.length
+          ? `; otherwise ${checkElements(values.elements).symbols.join(', ')}` : ''}`}</dd></>
+          : checkElements(values.elements).symbols.length ? <><dt>Elements</dt><dd>{checkElements(values.elements).symbols.join(', ')}</dd></> : null}
         {splitList(values.precursor_formulas).length ? <><dt>{FORMULA_LABELS[values.analysis_mode]}</dt><dd>{splitList(values.precursor_formulas).join(', ')}</dd></> : null}
         {estimate?.candidates?.expected_after_dedup != null ? <><dt>Candidates</dt><dd>{`about ${estimate.candidates.expected_after_dedup}`}</dd></> : null}
         {runtime ? <><dt>Run time</dt><dd>{`${formatDuration(runtime.low)}–${formatDuration(runtime.high)}, typically ${formatDuration(runtime.expected)}${seriesMode ? ' per file' : ''}`}</dd></> : null}
         {estimate?.suggestions?.length ? <><dt>To shorten</dt><dd>{estimate.suggestions[0]}</dd></> : null}
       </dl>,
-      okText: seriesMode ? `Run series (${fileCount} files)` : 'Run analysis',
+      okText: !seriesMode ? 'Run analysis' : grouped ? `Run series (${fileCount} files)` : `Run ${fileCount} analyses`,
       cancelText: 'Not now',
       onOk: go,
       onCancel() { abortControl.abort(); setSpinning(false); finish(); },
@@ -1181,7 +1206,7 @@ function Submission() {
   const missing = text => <span className="missing">{text}</span>;
   const seriesCount = (seriesFiles || []).length;
   const patternSummary = seriesMode
-    ? (seriesCount ? `${seriesCount} files (series)` : missing('No files selected'))
+    ? (seriesCount ? `${seriesCount} files${grouped ? ' (series)' : ''}` : missing('No files selected'))
     : watchedPattern?.name
       || (cloneSource ? `${cloneSource.filename} (from Task ${cloneSource.source_task_id})` : missing('No file selected'));
   const elementSummary = elementCheck.symbols.join(', ');
@@ -1236,6 +1261,10 @@ function Submission() {
     : null; // the measured range is the default: not restated
   const selected = instrumentDetails[selectedInstrument];
   const hasChemistry = elementCheck.symbols.length > 0 || splitList(watchedPrecursors).length > 0;
+  // Several files: each runs with its own name's chemistry unless elements or formulas were entered for all.
+  // Only the modes that search the element system take it: entered phases stay.
+  const { perFile: perFileChemistry, missing: noChemistryFiles } = fileChemistryPlan({
+    searchMode: seriesMode && SEARCH_MODES.includes(analysisMode), chosen: perFileSwitch, entered: hasChemistry, rows: seriesRows });
   const unreadable = Boolean(!seriesMode && watchedPattern && patternInspection?.error);
   const outsideNote = formulaOutside(watchedElements, watchedPrecursors);
   const quickReady = Boolean(watchedPattern || cloneSource) && !unreadable && !elementCheck.error && hasChemistry && !outsideNote;
@@ -1279,7 +1308,8 @@ function Submission() {
               form.setFields([{ name: 'precursor_formulas', errors: [] }, { name: 'elements', errors: [] }]);
               // File-name formulas are filled in only as expected formulas or precursors; in
               // Known-phase refinement they are offered instead (often the precursors of a product).
-              const named = (patternInspection?.filename_chemistry?.formulas || []).join(', ');
+              // Several files: the first file's name does not speak for the others.
+              const named = seriesMode ? '' : (patternInspection?.filename_chemistry?.formulas || []).join(', ');
               const current = (values.precursor_formulas || '').trim();
               if (changed.analysis_mode === 'known_mixture' && autoFormulas.current !== null && current === autoFormulas.current) {
                 form.setFieldValue('precursor_formulas', '');
@@ -1306,8 +1336,8 @@ function Submission() {
                   <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} />
                 </Form.Item>
                 {!cloneSource && !loadingClone ? (
-                  <Form.Item label="Several files" tooltip="Analyse several patterns with identical settings, grouped as a series (for example a temperature or time series). Dropping several files on the pattern field turns this on.">
-                    <Switch checked={seriesMode} onChange={toggleSeriesMode} aria-label="Several files" disabled={Boolean(batch?.running || verifying)} />
+                  <Form.Item label="Series" tooltip="Files that vary one condition (for example temperature or time), grouped, ordered and plotted together in Series. Without it, several files dropped on the pattern field run as separate analyses.">
+                    <Switch checked={seriesMode && grouped} onChange={toggleSeriesMode} aria-label="Series" disabled={Boolean(batch?.running || verifying)} />
                   </Form.Item>
                 ) : null}
               </div>
@@ -1321,28 +1351,31 @@ function Submission() {
               ) : null}
               {seriesMode ? (
                 <>
-                  <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Please enter a series name.' }, { max: 120 }]}
+                  {grouped ? <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Please enter a series name.' }, { max: 120 }]}
                     tooltip="The files appear together under this name in Series; filled in from the file names.">
                     <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
-                  </Form.Item>
+                  </Form.Item> : null}
                   <Form.Item label="XRD patterns" name="series_files" valuePropName="fileList" getValueFromEvent={event => uniqueFiles(event?.fileList)}
                     rules={[{ required: true, type: 'array', min: 2, message: 'Please add at least two XRD patterns.' }]}
                     tooltip="XRDML is recommended: its acquisition metadata can select the closest instrument profile and wavelength automatically.">
                     <Dragger multiple maxCount={MAX_SERIES_FILES} beforeUpload={() => false} onChange={info => onSeriesFilesChange({ ...info, fileList: uniqueFiles(info?.fileList) })}
                       showUploadList={!seriesRows.length} accept={PATTERN_ACCEPT}>
                       <p className="ant-upload-drag-icon"><UploadOutlined /></p>
-                      <p className="ant-upload-text">Select all measured XRD files of the series</p>
+                      <p className="ant-upload-text">{grouped ? 'Select all measured XRD files of the series' : 'Add XRD patterns'}</p>
                       <p className="ant-upload-hint">2 to {MAX_SERIES_FILES} files with the same format and acquisition settings</p>
                     </Dragger>
                   </Form.Item>
                   {seriesPreview?.error ? <Alert type="warning" showIcon message="Series order preview unavailable" description={seriesPreview.error} /> : null}
-                  {otherChemistry.length ? <Alert type="warning" showIcon
+                  {otherChemistry.length || (perFileChemistry && seriesRows.length) ? <Alert type={perFileChemistry ? 'info' : 'warning'} showIcon
                     message={perFileChemistry ? 'Each file runs with the elements of its own name'
                       : `${otherChemistry.length} of ${seriesRows.length} file names point to other elements than ${usedElements.join(', ') || 'the ones entered'}`}
                     description={<>
-                      {perFileChemistry ? 'A file without chemistry in its name runs with the elements entered under Chemistry.'
-                        : `${otherChemistry.map(row => `${row.filename} (${row.elements.filter(symbol => !usedElements.includes(symbol)).join(', ')})`).join('; ')}.`}
-                      {!SEARCH_MODES.includes(analysisMode) ? null : <div><Switch size="small" checked={perFileSwitch} onChange={setPerFileChemistry} aria-label="Use each file's own elements" />
+                      {!perFileChemistry ? `${otherChemistry.map(row => `${row.filename} (${row.elements.filter(symbol => !usedElements.includes(symbol)).join(', ')})`).join('; ')}.`
+                        : hasChemistry ? 'A file without chemistry in its name runs with the elements entered under Chemistry.'
+                          : noChemistryFiles.length ? `No chemistry in the name of ${noChemistryFiles.join(', ')}: enter its elements under Chemistry.`
+                            : 'Elements entered under Chemistry apply to every file instead.'}
+                      {/* Nothing entered: there is nothing else to run with, so no switch. */}
+                      {!SEARCH_MODES.includes(analysisMode) || (perFileChemistry && !hasChemistry) ? null : <div><Switch size="small" checked={perFileChemistry} onChange={setPerFileChemistry} aria-label="Use each file's own elements" />
                         <span style={{ marginLeft: 8 }}>Use each file's own elements (from its name)</span></div>}
                     </>} /> : null}
                   {seriesRows.length ? (
@@ -1385,8 +1418,8 @@ function Submission() {
                         </Tooltip>
                       </div> : null}
                       <Typography.Text type="secondary">
-                        {perFileChemistry ? 'Each file runs with the elements of its name, with identical other settings; the variable is parsed from the file names for plotting only.'
-                          : 'Each file runs with identical settings and the listed elements; the variable is parsed from the file names for plotting only.'}
+                        {`${grouped ? 'Each file runs' : 'Each file becomes its own analysis'}${perFileChemistry ? ' with the elements of its name and identical other settings'
+                          : ' with identical settings and the listed elements'}${grouped ? '; the variable is parsed from the file names for plotting only.' : '.'}`}
                       </Typography.Text>
                     </div>
                   ) : null}
@@ -1483,8 +1516,10 @@ function Submission() {
                   rules={[
                     { validator: (_, value) => (checkElements(value).error ? Promise.reject(new Error(checkElements(value).error)) : Promise.resolve()) },
                     // Search-match and Rietveld phase search take the same input: elements, or formulas to derive them from.
-                    ({ getFieldValue }) => ({ validator: (_, value) => (SEARCH_MODES.includes(getFieldValue('analysis_mode')) && !perFileChemistry && !checkElements(value).symbols.length
-                      && !splitList(getFieldValue('precursor_formulas')).length ? Promise.reject(new Error('Enter the elements, or the expected formulas.')) : Promise.resolve()) }),
+                    ({ getFieldValue }) => ({ validator: (_, value) => (SEARCH_MODES.includes(getFieldValue('analysis_mode')) && (!perFileChemistry || noChemistryFiles.length)
+                      && !checkElements(value).symbols.length && !splitList(getFieldValue('precursor_formulas')).length
+                      ? Promise.reject(new Error(noChemistryFiles.length ? `Enter the elements for ${noChemistryFiles.join(', ')} (no chemistry in its name).` : 'Enter the elements, or the expected formulas.'))
+                      : Promise.resolve()) }),
                     // A search-match ranks a listed formula whatever the elements: it must not name another element.
                     ({ getFieldValue }) => ({ validator: (_, value) => {
                       const outside = getFieldValue('analysis_mode') === 'search_match' ? formulaOutside(value, getFieldValue('precursor_formulas')) : null;
@@ -1680,6 +1715,7 @@ function Submission() {
                 <dt>Pattern</dt><dd>{patternSummary}</dd>
                 <dt>Mode</dt><dd>{MODE_LABELS[analysisMode] || analysisMode}</dd>
                 <dt>Elements</dt><dd>{elementCheck.error ? <span className="invalid">{elementCheck.error}</span>
+                  : perFileChemistry ? `From each file name${elementSummary ? `; otherwise ${elementSummary}` : ''}`
                   : elementSummary || missing(formulaSummary || !SEARCH_MODES.includes(analysisMode) ? 'From the formulas' : 'Not entered')}</dd>
                 {formulaSummary ? <><dt>{FORMULA_LABELS[analysisMode] || 'Formulas'}</dt><dd>{formulaSummary}</dd></> : null}
                 <dt>Instrument</dt><dd>{selectedInstrument ? instrumentLabel(selectedInstrument) : missing('Not selected')}</dd>
@@ -1704,8 +1740,10 @@ function Submission() {
                   </Button>
                   <p className="dara-run-action-note">{batch?.running ? 'Identifying: each file\'s result appears in its row'
                     : batchDone ? <>{`${batchDone.filter(entry => entry.state === 'done').length} of ${batchDone.length} identified · `}
-                      {batchSaved ? <a href={`/series/?id=${encodeURIComponent(batch.seriesId)}`}>Open in Series</a> : 'nothing saved'}</>
-                      : seriesCount < 2 ? 'Needs at least two files' : 'One identification per file with the suggested phases, saved as a series'}</p>
+                      {!batchSaved ? 'nothing saved' : batch.seriesId ? <a href={`/series/?id=${encodeURIComponent(batch.seriesId)}`}>Open in Series</a>
+                        : <a href="/results/">Open Results</a>}</>
+                      : seriesCount < 2 ? 'Needs at least two files'
+                        : `One identification per file with the suggested phases${grouped ? ', saved as a series' : ''}`}</p>
                 </div> : <div>
                   <Button type="primary" size="large" block onClick={openSearchMatch} disabled={!quickReady}>
                     {quick.ranked ? 'Open search-match' : <>Search-match<span className="cost">· seconds</span></>}
@@ -1723,14 +1761,15 @@ function Submission() {
                   <Button type="primary" size="large" block onClick={() => onSubmit()} loading={spinning}
                     // Nothing to analyse yet: no pattern (a rerun reuses the original one) and no series files.
                     disabled={spinning || loadingClone || unreadable || (phaseSet && !phaseSet.phases) || (seriesMode ? !seriesCount : !watchedPattern && !cloneSource)}>
-                    {seriesMode ? `Run series${seriesCount ? ` (${seriesCount} files)` : ''}` : 'Run analysis'}
+                    {!seriesMode ? 'Run analysis' : grouped ? `Run series${seriesCount ? ` (${seriesCount} files)` : ''}` : `Run analysis (${seriesCount} files)`}
                     {runtimeText ? <span className="cost">{`· ${runtimeText}`}</span> : null}
                   </Button>
                 </div>
               </div>}
               {submittedTasks.length ? <ul className="dara-run-submitted" aria-label="Submitted from this page">
                 {submittedTasks.map(task => <li key={task.id}>
-                  Submitted: <a href={`/task/?id=${task.id}`}>{`Task ${task.id}`}</a>{task.name ? ` · ${task.name}` : ''}
+                  {task.count ? <>Submitted: <a href="/results/">{`${task.count} analyses`}</a></>
+                    : <>Submitted: <a href={`/task/?id=${task.id}`}>{`Task ${task.id}`}</a>{task.name ? ` · ${task.name}` : ''}</>}
                 </li>)}
               </ul> : null}
             </Card>

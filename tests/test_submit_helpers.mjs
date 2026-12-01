@@ -162,3 +162,14 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.equal(batchKept({ running: false, rows }, []), false);
   console.log('batch kept ok');
 }
+
+{
+  // Several files: each file's own chemistry unless elements were entered for all (fileChemistryPlan)
+  const { fileChemistryPlan } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  const rows = [{ filename: 'ZnO_1.xy', elements: ['Zn', 'O'] }, { filename: 'sample_7.xy', elements: [] }, { filename: 'x.xy', elements: [], pending: true }];
+  assert.deepEqual(fileChemistryPlan({ searchMode: true, chosen: false, entered: false, rows }), { perFile: true, missing: ['sample_7.xy'] });
+  assert.deepEqual(fileChemistryPlan({ searchMode: true, chosen: false, entered: true, rows }), { perFile: false, missing: [] }); // typed for all
+  assert.deepEqual(fileChemistryPlan({ searchMode: true, chosen: true, entered: true, rows }), { perFile: true, missing: [] }); // typed ones fill the gaps
+  assert.deepEqual(fileChemistryPlan({ searchMode: false, chosen: true, entered: false, rows }), { perFile: false, missing: [] }); // entered phases stay
+  console.log('file chemistry plan ok');
+}

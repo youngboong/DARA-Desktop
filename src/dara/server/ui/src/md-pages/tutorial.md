@@ -102,12 +102,12 @@ An identification is marked **Peak matching only · not verified by a fit**. **R
 
 To change the phases of a saved identification, open its task and click **Edit phases (Search-match)**: the search-match opens again on the stored pattern with those phases selected. Saving makes a new task; the first one is kept.
 
-### Several files: Identify all
+### More than one file: Identify all
 
-Drop several files on the pattern field (or switch on **Several files**). In the Identify mode the main action becomes **Identify all (N)**: each file gets a search-match with the same settings, and its suggested phases (the suggestion without the weak picks, as "Use suggestion" would tick) are saved as one identification per file. The files are grouped as a series under the series name (filled in from the file names), so they appear together in Results and Series.
+Drop or select several files on the pattern field: they are listed one per row, and each runs as its own analysis. In the Identify mode the main action becomes **Identify all (N)**: each file gets a search-match with the same settings, and its suggested phases (the suggestion without the weak picks, as "Use suggestion" would tick) are saved as one identification per file in Results. With **Series** switched on, the files are also grouped as a series under the series name (filled in from the file names), so they appear together in Series.
 
 - The files table shows each file's result as it arrives: the task and its phases, or why the file failed (for example an unreadable file or another radiation). The other files go on.
-- Files of different samples: switch on **Use each file's own elements** in the note above the table, and each file is searched with the elements of its own name.
+- Each file is searched with the elements of its own name. Elements entered under Chemistry apply to every file instead; **Use each file's own elements** in the note above the table brings back each file's own, with the entered ones only for files without chemistry in their name.
 - Each row says *not verified*: tick the files to check and click **Verify selected with Rietveld** to queue a Known-phase refinement of each (minutes per file).
 - Each identification can be changed afterwards with **Edit phases (Search-match)**.
 
@@ -197,7 +197,7 @@ The assessment describes what the data support. It is not a statement that a res
 
 ## Series
 
-Drop several files on the pattern field, or switch on "Several files" on the Submit page, to analyse 2 to 50 patterns with identical settings. The series name is filled in from the file names. For files of different samples, "Use each file's own elements" runs each file with the elements of its own name. A temperature, time or similar variable in the file names (for example `ZnO_300C_60min.xy`) is used to order the samples and to label the x axis. The Series page tracks progress and plots phase fractions, lattice parameters, and Rwp/GOF against the variable.
+Several files dropped on the pattern field run as separate analyses (2 to 50 at once): after **Run analysis** each one appears in Results and the form starts over. Switch on **Series** on the Submit page when the files vary one condition: they run with identical settings and are grouped under the series name, filled in from the file names. Each file runs with the elements of its own name unless elements are entered under Chemistry. A temperature, time or similar variable in the file names (for example `ZnO_300C_60min.xy`) is used to order the samples and to label the x axis. The Series page tracks progress and plots phase fractions, lattice parameters, and Rwp/GOF against the variable.
 
 ## Figures and exports
 

@@ -154,6 +154,18 @@ def test_per_file_chemistry_takes_each_file_name(fake):
     assert by_name["sample_7.xy"]["elements"] == '["Zn", "O"]'  # no chemistry in the name: the form's
 
 
+def test_ungrouped_files_become_plain_tasks_in_file_order(fake):
+    """Several files without Series: ordinary tasks, no series name needed and none recorded."""
+    body = _submit(["ZnO_700C.xy", "CoO-ZnO_300C.xy"], grouped=False, series_name="", per_file_chemistry=True)
+    assert body == {"message": "submitted", "task_ids": [101, 102]}
+    assert [job.name for job, _ in fake.queued] == ["ZnO_700C.xy", "CoO-ZnO_300C.xy"]
+    assert all("series" not in job.metadata for job, _ in fake.queued)
+    assert json.loads(fake.built[1][2]["elements"]) == ["Co", "O", "Zn"]  # per-file chemistry still applies
+    with pytest.raises(HTTPException) as too_few:
+        _submit(["only.xy"], grouped=False)
+    assert "Submit 2 to" in too_few.value.detail
+
+
 @pytest.mark.parametrize("mode", ["known_mixture", "reaction"])
 def test_per_file_chemistry_never_replaces_entered_phases(fake, mode):
     """Known-phase and Reaction runs refine the entered phases: the flag is ignored."""

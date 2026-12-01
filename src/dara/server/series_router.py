@@ -103,8 +103,8 @@ def _prefixed(exc: HTTPException, filename: str) -> HTTPException:
 @router.post("/submit-series")
 async def submit_series(
     user: Annotated[str, Form()],
-    series_name: Annotated[str, Form()],
     pattern_files: Annotated[list[UploadFile], File()],
+    series_name: Annotated[str, Form()] = "",
     precursor_formulas: Annotated[str, Form()] = "[]",
     elements: Annotated[str, Form()] = "[]",
     analysis_mode: Annotated[str, Form()] = "",
@@ -128,22 +128,26 @@ async def submit_series(
     max_analysis_minutes: Annotated[Optional[float], Form()] = None,
     phase_set_task_id: Annotated[Optional[int], Form()] = None,
     per_file_chemistry: Annotated[bool, Form()] = False,
+    grouped: Annotated[bool, Form()] = True,
 ):
     """Validate and build every job first, then queue them all in series order.
 
     ``per_file_chemistry``: each file runs with the elements and formulas its name gives (a batch
     of different samples); a name without chemistry runs with the form's elements and formulas. Only
     the modes that search the element system take it: the phases entered for a Known-phase or
-    Reaction run are never replaced by a file name."""
+    Reaction run are never replaced by a file name.
+
+    ``grouped=False``: a batch of independent files. Each file becomes an ordinary task, queued in
+    file order; no series is recorded and ``series_name`` is not needed."""
     per_file_chemistry = per_file_chemistry and analysis_mode in PER_FILE_CHEMISTRY_MODES
     name = (series_name or "").strip()
-    if not 1 <= len(name) <= 120:
+    if grouped and not 1 <= len(name) <= 120:
         raise HTTPException(status_code=400, detail="Series name must be 1 to 120 characters")
     files = list(pattern_files or [])
     if not MIN_SERIES_FILES <= len(files) <= MAX_SERIES_FILES:
         raise HTTPException(
             status_code=400,
-            detail=f"A series needs {MIN_SERIES_FILES} to {MAX_SERIES_FILES} pattern files",
+            detail=f"{'A series needs' if grouped else 'Submit'} {MIN_SERIES_FILES} to {MAX_SERIES_FILES} pattern files",
         )
     filenames = [Path(item.filename or "pattern.xy").name for item in files]
     duplicates = sorted({item for item in filenames if filenames.count(item) > 1})
@@ -220,6 +224,9 @@ async def submit_series(
     except Exception as exc:
         logger.warning("Series submission failed", exc_info=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not grouped:
+        return {"message": "submitted", "task_ids": [_queue(job, user) for job in jobs]}
 
     parsed = parse_series_variables(filenames)
     order = series_order(filenames, parsed["variables"])
