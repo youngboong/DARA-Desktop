@@ -1217,6 +1217,76 @@ def quick_ranking(
 
 
 # --------------------------------------------------------------------------- #
+# candidate cap for the Rietveld phase search
+# --------------------------------------------------------------------------- #
+#: (formula, space group) rows of the ranking whose structures the phase search refines.
+#: On the 40-sample benchmark (scripts/check_quick_rank.py --mp, 95 truth phases) a truth phase
+#: ranked at most 26th, and at most 14th when it is not a listed precursor (those are kept anyway).
+SEARCH_KEEP_ROWS = 30
+
+
+def _stem_key(stem: str) -> tuple[str, str]:
+    """(reduced formula, space group) of a reference file stem ``Fe2O3_167_(cod_1)-0``."""
+    parts = stem.split("_")
+    return _reduced(parts[0]), parts[1] if len(parts) > 1 else ""
+
+
+def search_candidate_cap(
+    angles,
+    intensities,
+    sticks: dict[str, tuple],
+    stems,
+    *,
+    keep_rows: int = SEARCH_KEEP_ROWS,
+    protected=(),
+    wavelength="Cu",
+    wmin=None,
+    wmax=None,
+    excluded_ranges=None,
+) -> tuple[set[str], dict]:
+    """Stems the phase search can skip: structures outside the ``keep_rows`` best ranking rows.
+
+    Rows are (formula, space group) groups ranked by their best quick-ranking score against the
+    measured pattern; every structure of a kept row stays. Protected stems, stems without
+    simulated sticks and stems that cannot be scored are always kept. Returns
+    ``(dropped_stems, report)``; nothing is dropped when the pattern cannot be ranked.
+    """
+    stems = list(stems)
+    report = {"keep_rows": keep_rows, "before": len(stems), "after": len(stems), "dropped": 0, "rows": 0}
+    ctx, caveat = _context(angles, intensities, wavelength=wavelength, wmin=wmin, wmax=wmax,
+                           excluded_ranges=excluded_ranges)
+    if ctx is None:
+        report["reason_not_applied"] = caveat
+        return set(), report
+    best: dict[tuple, float] = {}
+    scored: dict[str, tuple] = {}
+    for stem in stems:
+        raw = sticks.get(stem)
+        if raw is None:
+            continue
+        two_theta, intensity, d = (np.asarray(v, float) for v in raw)
+        ok = np.isfinite(two_theta) & np.isfinite(intensity) & np.isfinite(d) & (d > 0) & (intensity > 0)
+        if not ok.any():
+            continue
+        merged = _merge_reflections(two_theta[ok], intensity[ok], d[ok], CONFIG.merge_deg)
+        try:
+            result = _score(ctx, Candidate(source="", formula="", spacegroup=None, path=Path(stem), sticks=merged))
+        except Exception:  # noqa: BLE001 - an unscored structure is kept
+            continue
+        if result is None:
+            continue
+        key = _stem_key(stem)
+        scored[stem] = key
+        best[key] = max(best.get(key, float("-inf")), result["score"])
+    rows = sorted(best, key=lambda key: -best[key])
+    kept_rows = set(rows[:keep_rows])
+    protected = set(protected)
+    dropped = {stem for stem, key in scored.items() if key not in kept_rows and stem not in protected}
+    report.update({"after": len(stems) - len(dropped), "dropped": len(dropped), "rows": len(rows)})
+    return dropped, report
+
+
+# --------------------------------------------------------------------------- #
 # reference ids -> CIFs ("Refine selected")
 # --------------------------------------------------------------------------- #
 def reference_path(ref: str) -> Path:

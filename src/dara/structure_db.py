@@ -173,6 +173,23 @@ def is_molecular_organic(formula: str) -> bool:
     return not any(element.is_metal or element.is_metalloid for element in elements)
 
 
+_GAS_ELEMENTS = frozenset({"H", "N", "O", "F", "Cl", "He", "Ne", "Ar", "Kr", "Xe", "Rn"})
+
+
+@functools.lru_cache(maxsize=4096)
+def is_gas_element(formula: str) -> bool:
+    """Solid form of an element that is a gas at room conditions (``O17.28``, ``N2``).
+
+    COD lists high-pressure and cryogenic structures of oxygen and nitrogen under formulas
+    that ``COMMON_GASES`` does not catch; they are never phases of a measured powder.
+    """
+    try:
+        symbols = {element.symbol for element in Composition(str(formula)).elements}
+    except Exception:
+        return False
+    return len(symbols) == 1 and symbols <= _GAS_ELEMENTS
+
+
 def atomic_write_text(path: Path | str, text: str) -> None:
     """Write ``text`` to ``path`` via a temporary file and an atomic rename.
 
@@ -346,7 +363,7 @@ class StructureDatabase(MSONable, metaclass=ABCMeta):
         """
         selected = []
         for formula, code, sg, e_hull in all_data:
-            if exclude_gases and formula in COMMON_GASES:
+            if exclude_gases and (formula in COMMON_GASES or is_gas_element(formula)):
                 logger.info("Skipping common gas: %s", formula)
                 continue
             if exclude_organics and is_molecular_organic(formula):
@@ -1218,7 +1235,7 @@ def cod_candidate_rows(
     rows: list[tuple] = []
     seen: set = set()
     for formula, code, sg, e_hull in data:
-        if formula in COMMON_GASES:
+        if formula in COMMON_GASES or is_gas_element(formula):
             continue
         if e_hull is not None and e_hull > e_hull_filter:
             continue

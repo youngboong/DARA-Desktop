@@ -3,6 +3,8 @@ from __future__ import annotations
 import time
 import warnings
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from itertools import zip_longest
 from numbers import Number
 from pathlib import Path
@@ -76,6 +78,35 @@ def cluster_threads(n_jobs: int) -> int:
         cpus = max(1, int(RAY_NUM_CPUS))
     return min(batch_threads(n_jobs, total_cpus=cpus), cpus)
 
+
+def cluster_cpus() -> int:
+    """CPUs of the ray cluster (``RAY_NUM_CPUS`` when ray is not running)."""
+    try:
+        return max(1, int(ray.cluster_resources().get("CPU", RAY_NUM_CPUS)))
+    except Exception:  # noqa: BLE001 - ray not initialised
+        return max(1, int(RAY_NUM_CPUS))
+
+
+def bgmn_cores(cores: int | None = None) -> int:
+    """BGMN refinements the search runs at once at most: half the cores.
+
+    Measured on a 12-thread laptop CPU (i5-1335U): 6 screening fits at once finished a
+    screening sooner than 11, because every fit slows down and the slowest one sets the wall time.
+    """
+    return max(1, int((RAY_NUM_CPUS if cores is None else cores) or 1) // 2)
+
+
+def bgmn_slots_per_worker(cpus: int | None = None, cores: int | None = None) -> int:
+    """BGMN refinements one ray worker runs side by side, in threads.
+
+    ``ray_init_options`` starts fewer workers than cores when free memory is low (a worker
+    costs ~0.5 GB, a BGMN process ~20 MB), which left most cores idle. Each worker then runs
+    several BGMN processes, never more than ``bgmn_cores`` in all; with that many workers or
+    more this is 1 (one refinement per worker, as before).
+    """
+    cpus = cluster_cpus() if cpus is None else max(1, int(cpus))
+    return max(1, bgmn_cores(cores) // cpus)
+
 #: Minimum relative Rwp improvement (parent -> child) required for a branch
 #: flagged by the intensity-order heuristic to survive anyway.
 MATERIAL_RWP_IMPROVEMENT = 0.08
@@ -116,6 +147,28 @@ def remote_do_refinement_no_saving(
         logger.debug(f"Refinement failed for {cif_paths}, the reason is RPB = 100.")
         return None
     return result
+
+
+@ray.remote
+def remote_refine_chunk(
+    pattern_path: Path,
+    chunk: list[list[RefinementPhase]],
+    wavelength,
+    instrument_profile,
+    phase_params,
+    refinement_params,
+    bgmn_timeout: float | None = None,
+) -> list[RefinementResult | None]:
+    """``remote_do_refinement_no_saving`` for several phase lists at once, side by side in threads."""
+    refine = remote_do_refinement_no_saving._function
+    with ThreadPoolExecutor(max(1, len(chunk))) as pool:
+        return list(pool.map(
+            lambda phases: refine(
+                pattern_path, phases, wavelength, instrument_profile, phase_params, refinement_params,
+                bgmn_timeout,
+            ),
+            chunk,
+        ))
 
 
 @ray.remote
@@ -223,6 +276,27 @@ def batch_refinement(
     refinement_params: dict[str, float] | None = None,
     bgmn_timeout: float | None = None,
 ) -> list[RefinementResult]:
+    slots = bgmn_slots_per_worker()
+    if slots > 1 and cif_paths:
+        # Fewer Ray workers than cores: each task runs a chunk of refinements in threads.
+        cpus = cluster_cpus()
+        total = cpus * slots
+        threads = min(total, max(BGMN_N_THREADS, total // len(cif_paths)))
+        per_task = max(1, slots // threads)
+        params = {**(refinement_params or {}), "n_threads": threads}
+        handles = [
+            remote_refine_chunk.options(num_cpus=min(cpus, -(-threads // slots))).remote(
+                pattern_path,
+                cif_paths[start : start + per_task],
+                wavelength,
+                instrument_profile,
+                phase_params,
+                params,
+                bgmn_timeout,
+            )
+            for start in range(0, len(cif_paths), per_task)
+        ]
+        return [result for chunk in ray.get(handles) for result in chunk]
     threads = cluster_threads(len(cif_paths))
     params = {**(refinement_params or {}), "n_threads": threads}
     handles = [
@@ -393,6 +467,11 @@ def run_screening(
             {"file": phases[i].path.name, "reason": outcomes[i][2]} for i in failed[:50]
         ],
         "not_screened_candidates": [phases[i].path.name for i in sorted(not_screened)[:200]],
+        "slowest_candidates": [
+            {"file": phases[i].path.name, "s": _json_seconds(o[1]), "outcome": o[0], "weight": weight_class(i),
+             "n_reflections_est": reflections(i)}
+            for i, o in sorted(outcomes.items(), key=lambda item: -item[1][1])[:5]
+        ],
     }
     return {phase: results[i] for i, phase in enumerate(phases)}, report
 
@@ -1623,21 +1702,41 @@ class SearchTree(BaseSearchTree):
                 self.refinement_params,
             )
 
-        results, report = run_screening(
-            phases,
-            make_args,
-            timeouts=self.screening_timeouts,
-            weights=weights,
-            priority=self.screening_priority,
-            deadline=self.screening_deadline,
-            submit=lambda args, timeout: remote_screen_refinement.options(
-                num_cpus=min(BGMN_N_THREADS, cluster_threads(1))
-            ).remote(*args, bgmn_timeout=timeout),
-            wait=lambda refs: ray.wait(refs, num_returns=len(refs), timeout=1.0),
-            get=ray.get,
-            cancel=lambda ref: ray.cancel(ref, force=False),
-            progress=report_progress,
-        )
+        slots = bgmn_slots_per_worker()
+        if slots > 1:
+            # Fewer ray workers than cores: screen in threads of this process, one BGMN each.
+            pool = ThreadPoolExecutor(cluster_cpus() * slots)
+            screen = remote_screen_refinement._function
+            calls = {
+                "submit": lambda args, timeout: pool.submit(screen, *args, bgmn_timeout=timeout),
+                "wait": lambda futures: wait_futures(futures, timeout=1.0, return_when=FIRST_COMPLETED),
+                "get": lambda future: future.result(),
+                "cancel": lambda future: future.cancel(),
+            }
+        else:
+            pool = None
+            calls = {
+                "submit": lambda args, timeout: remote_screen_refinement.options(
+                    num_cpus=min(BGMN_N_THREADS, cluster_threads(1))
+                ).remote(*args, bgmn_timeout=timeout),
+                "wait": lambda refs: ray.wait(refs, num_returns=len(refs), timeout=1.0),
+                "get": ray.get,
+                "cancel": lambda ref: ray.cancel(ref, force=False),
+            }
+        try:
+            results, report = run_screening(
+                phases,
+                make_args,
+                timeouts=self.screening_timeouts,
+                weights=weights,
+                priority=self.screening_priority,
+                deadline=self.screening_deadline,
+                progress=report_progress,
+                **calls,
+            )
+        finally:
+            if pool is not None:  # queued fits are dropped; running ones end within their time limit
+                pool.shutdown(wait=False, cancel_futures=True)
         # Single-phase Rwp of every reference that was screened (known-phase mode picks by it).
         report["rwp_by_reference"] = {
             phase.path.stem: float(result.lst_data.rwp) for phase, result in results.items() if result is not None

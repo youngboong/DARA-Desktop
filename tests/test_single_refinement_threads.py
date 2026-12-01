@@ -44,3 +44,36 @@ def test_request_never_exceeds_the_real_cluster(monkeypatch):
 
     monkeypatch.setattr(tree.ray, "cluster_resources", not_initialised)
     assert tree.cluster_threads(1) == 12
+
+
+def test_small_cluster_runs_several_refinements_per_worker(monkeypatch):
+    import dara.search.tree as tree
+
+    monkeypatch.setattr(tree, "RAY_NUM_CPUS", 12)
+    monkeypatch.setattr(tree.ray, "cluster_resources", lambda: {"CPU": 2.0})  # memory-capped cluster
+    assert tree.bgmn_slots_per_worker() == 3  # 2 workers x 3 BGMN: half the cores
+    assert tree.bgmn_slots_per_worker(cpus=12) == 1  # full cluster: one refinement per worker
+
+    calls = []
+
+    class Remote:
+        def options(self, num_cpus):
+            self.num_cpus = num_cpus
+            return self
+
+        def remote(self, pattern, chunk, wavelength, profile, phase_params, params, timeout):
+            calls.append((self.num_cpus, len(chunk), params["n_threads"]))
+            return [f"fit{len(calls)}-{i}" for i in range(len(chunk))]
+
+    monkeypatch.setattr(tree, "remote_refine_chunk", Remote())
+    monkeypatch.setattr(tree.ray, "get", lambda handles: handles)
+    out = tree.batch_refinement("p.xy", [["a"]] * 30)
+    assert len(out) == 30 and calls == [(1, 3, 1)] * 10
+    calls.clear()
+    tree.batch_refinement("p.xy", [["a"]] * 4)
+    assert calls == [(1, 3, 1), (1, 1, 1)]
+    calls.clear()
+    tree.batch_refinement("p.xy", [["a"]])
+    assert calls == [(2, 1, 6)]  # a lone fit gets the spare cores as BGMN threads
+    monkeypatch.setattr(tree.ray, "cluster_resources", lambda: {"CPU": 8.0})
+    assert tree.bgmn_slots_per_worker() == 1  # 8 workers: one fit per worker, as before

@@ -70,6 +70,7 @@ class PrefilterOutcome:
     kept: list  # input objects, input order preserved, never copies
     report: dict  # JSON-safe, stored as candidate_summary["prefilter"]
     scores: dict[str, float | None] = field(default_factory=dict)  # stem -> K/net_max
+    sticks: dict[str, tuple] = field(default_factory=dict)  # stem -> simulated (two_theta, intensity, d)
 
 
 @dataclass
@@ -723,4 +724,7 @@ def prefilter_candidates(
         "Pre-filter kept %d of %d candidates (%d excluded, %.1f s).",
         len(kept), len(candidates), len(excluded), report["duration_s"],
     )
-    return PrefilterOutcome(kept=kept, report=report, scores=scores)
+    return PrefilterOutcome(
+        kept=kept, report=report, scores=scores,
+        sticks={stem: sim for stem, sim in simulations.items() if isinstance(sim, tuple)},
+    )

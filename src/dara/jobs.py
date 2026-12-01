@@ -842,6 +842,7 @@ class PhaseSearchMaker(Maker):
 
         from dara.search.prefilter import prefilter_candidates, resolve_prefilter_enabled
 
+        t_candidates = time.monotonic()
         enabled, reason = resolve_prefilter_enabled(
             candidate_prefilter, analysis_mode, explicit_cifs=cifs is not None or bool(fixed_stems)
         )
@@ -864,6 +865,24 @@ class PhaseSearchMaker(Maker):
             outcome.report["reason_not_applied"] = reason
         cif_paths = outcome.kept
         candidate_summary["prefilter"] = outcome.report
+        if outcome.sticks:
+            # Only structures of the best quick-ranking rows reach BGMN screening and the tree.
+            from dara.search.prefilter import stem_formula
+            from dara.search.quick_rank import search_candidate_cap
+
+            named = {known_phases.reduced_formula(formula) for formula in precursors} - {None}
+            stems = [Path(getattr(path, "path", path)).stem for path in cif_paths]
+            dropped, candidate_summary["ranking_cap"] = search_candidate_cap(
+                xrd_data.angles, xrd_data.intensities, outcome.sticks, stems,
+                protected={cif.name for cif in (additional_cifs or [])} | set(fixed_stems)
+                | {stem for stem in stems if stem_formula(stem) in named},
+                wavelength=search_kwargs.get("wavelength", "Cu"),
+                wmin=range_params.get("wmin"),
+                wmax=range_params.get("wmax"),
+                excluded_ranges=range_params.get("excluded_ranges"),
+            )
+            cif_paths = [path for path, stem in zip(cif_paths, stems) if stem not in dropped]
+        t_prefilter = time.monotonic()
 
         additional_cifs_name_set = {cif.name for cif in (additional_cifs or [])}
         if additional_cifs:
@@ -893,6 +912,7 @@ class PhaseSearchMaker(Maker):
             expansion_bgmn_timeout=expansion_bgmn_timeout,
             search_report=runtime_report,
         )
+        t_search = time.monotonic()
         screening_report = runtime_report.get("screening") or {}
         search_loop = runtime_report.get("search") or {}
         candidate_summary["screening"] = screening_report
@@ -1089,10 +1109,22 @@ class PhaseSearchMaker(Maker):
             stopped_at_stage = "search"
         elif final_refinement_skipped > 0:
             stopped_at_stage = "final_refinement"
+        t_end = time.monotonic()
         search_summary.update(
             {
+                # wall seconds per stage; "screening" includes peak detection and grouping
+                "stage_s": {
+                    "candidates": round(t_candidates - t_start, 1),
+                    "prefilter": round(t_prefilter - t_candidates, 1),
+                    "screening": search_loop.get("setup_s"),
+                    "tree_search": search_loop.get("tree_s"),
+                    "final_refinement": round(t_end - t_search, 1),
+                },
+                "tree_nodes_expanded": search_loop.get("nodes_expanded"),
+                "tree_fits": search_loop.get("tree_fits"),
+                "workers": search_loop.get("workers"),
                 "runtime_budget_s": budget,
-                "elapsed_s": round(time.monotonic() - t_start, 1),
+                "elapsed_s": round(t_end - t_start, 1),
                 "stopped_early": stopped_at_stage is not None,
                 "stopped_at_stage": stopped_at_stage,
                 "unexpanded_nodes": int(search_loop.get("unexpanded_nodes", 0) or 0),

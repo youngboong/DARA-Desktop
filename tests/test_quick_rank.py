@@ -752,3 +752,30 @@ def test_formula_outside_the_entered_elements_is_refused():
     with pytest.raises(HTTPException) as info:
         _elements_and_precursors('["Zn", "O"]', '["ZnO", "Fe2O3"]')
     assert info.value.status_code == 400 and info.value.detail.startswith("Fe2O3 contains Fe, which is not")
+
+
+def _raw_sticks(d, rel):
+    d = np.asarray(d, float)
+    return _two_theta(d), np.asarray(rel, float) * 100, d
+
+
+def test_search_candidate_cap_keeps_best_rows_protected_and_unscored():
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (B_D, B_I, 1200, 1.0)])
+    sticks = {
+        "Aa_1_(cod_1)-0": _raw_sticks(A_D, A_I), "Aa_1_(cod_5)-1": _raw_sticks(A_D, A_I),  # one row
+        "Bb_2_(cod_2)-0": _raw_sticks(B_D, B_I),
+        "Cc_3_(cod_3)-0": _raw_sticks(C_D, C_I),
+        "Ee_3_(cod_6)-0": _raw_sticks(C_D, C_I),  # a decoy the user listed
+    }
+    stems = [*sticks, "Ff_4_(cod_7)-0"]  # no sticks (simulation failed): kept
+    dropped, report = qr.search_candidate_cap(
+        x, y, sticks, stems, keep_rows=2, protected={"Ee_3_(cod_6)-0"}, wavelength="Cu")
+    assert dropped == {"Cc_3_(cod_3)-0"}
+    assert report["rows"] == 4 and report["after"] == len(stems) - 1
+
+
+def test_search_candidate_cap_keeps_everything_for_an_unrankable_pattern():
+    x = np.arange(10.0, 80.0, 0.01)
+    dropped, report = qr.search_candidate_cap(
+        x, np.full_like(x, 100.0), {"Cc_3_(cod_3)-0": _raw_sticks(C_D, C_I)}, ["Cc_3_(cod_3)-0"], keep_rows=0)
+    assert dropped == set() and report["reason_not_applied"]

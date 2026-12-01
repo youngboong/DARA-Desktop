@@ -194,7 +194,8 @@ def search_phases(
     phase_params = {**DEFAULT_PHASE_PARAMS, **phase_params}
     refinement_params = {**DEFAULT_REFINEMENT_PARAMS, **refinement_params}
 
-    # build the search tree
+    # build the search tree (peak detection, screening of every candidate, grouping)
+    t_setup = time.monotonic()
     search_tree = SearchTree(
         pattern_path=pattern_path,
         cif_paths=phases,
@@ -216,6 +217,7 @@ def search_phases(
     )
 
     max_worker = ray.cluster_resources()["CPU"]
+    t_tree = time.monotonic()
     loop_info = run_expansion_loop(
         search_tree,
         max_worker=max_worker,
@@ -227,6 +229,17 @@ def search_phases(
     # Drop the ObjectRef so the returned tree stays plain data and the store copy is freed.
     search_tree.__dict__.pop("_shared_phases_result", None)
     if search_report is not None:
+        loop_info = {
+            **loop_info,
+            "setup_s": round(t_tree - t_setup, 1),
+            "tree_s": round(time.monotonic() - t_tree, 1),
+            "workers": int(max_worker),
+            "nodes_expanded": sum(
+                1 for node in search_tree.nodes.values() if node.data.status == "expanded"
+            ),
+            # every node below the root is one BGMN fit of the tree search
+            "tree_fits": max(0, len(search_tree.nodes) - 1),
+        }
         search_report.update(
             {"screening": search_tree.screening_report, "search": loop_info}
         )

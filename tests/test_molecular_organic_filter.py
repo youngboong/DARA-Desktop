@@ -13,3 +13,11 @@ def test_carbon_compounds_without_metals_are_molecular(formula):
                                      "NaPH3C2N3O4", "not a formula", "C3N4", "C6N8"])
 def test_inorganic_and_metal_containing_phases_are_kept(formula):
     assert not is_molecular_organic(formula)
+
+
+@pytest.mark.parametrize("formula,gas", [("O17.28", True), ("O2", True), ("N2", True), ("Xe", True),
+                                         ("Zn", False), ("ZnO", False), ("S8", False), ("C", False)])
+def test_solid_forms_of_gas_elements_are_gases(formula, gas):
+    from dara.structure_db import is_gas_element
+
+    assert is_gas_element(formula) is gas

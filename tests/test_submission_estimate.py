@@ -347,7 +347,7 @@ COD_INFO = {
 def test_cod_candidate_rows_filters_like_the_job():
     rows = structure_db.cod_candidate_rows(["Bi", "O"], [], 0.05, database=FakeCOD(COD_INFO))
     ids = [row[1] for row in rows]
-    assert ids == [1, 3, 10, 11, 13]  # gas O2 and e_hull 0.2 dropped; None e_hull kept
+    assert ids == [1, 10, 11, 13]  # gas O2, solid O and e_hull 0.2 dropped; None e_hull kept
     assert rows[0] == ("Bi", 1, 166, 0.0)
 
 
@@ -356,7 +356,7 @@ def test_cod_candidate_rows_subsystems_and_precursor_union_is_unique():
     rows = structure_db.cod_candidate_rows(["Bi", "O", "V"], ["Bi2O3", "BiVO4"], 0.05, database=database)
     ids = [row[1] for row in rows]
     assert len(ids) == len(set(ids))
-    assert set(ids) == {1, 3, 10, 11, 13, 20, 30, 31}
+    assert set(ids) == {1, 10, 11, 13, 20, 30, 31}
 
 
 def test_cod_candidate_rows_formulas_only():
