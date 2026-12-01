@@ -774,6 +774,21 @@ def test_search_candidate_cap_keeps_best_rows_protected_and_unscored():
     assert report["rows"] == 4 and report["after"] == len(stems) - 1
 
 
+def test_search_candidate_cap_drops_computed_only_structures_and_does_not_rank_them():
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (B_D, B_I, 1200, 1.0)])
+    sticks = {
+        "Aa_1_(mp_mp-1)-0": _raw_sticks(A_D, A_I),  # computed-only: would be the best row
+        "Bb_2_(cod_2)-0": _raw_sticks(B_D, B_I),
+        "Cc_3_(cod_3)-0": _raw_sticks(C_D, C_I),
+        "Ee_3_(mp_mp-6)-0": _raw_sticks(C_D, C_I),  # computed-only but protected
+    }
+    dropped, report = qr.search_candidate_cap(
+        x, y, sticks, list(sticks), keep_rows=2, protected={"Ee_3_(mp_mp-6)-0"},
+        computed_only={"Aa_1_(mp_mp-1)-0", "Ee_3_(mp_mp-6)-0"}, wavelength="Cu")
+    assert dropped == {"Aa_1_(mp_mp-1)-0"}  # Cc keeps the second row Aa no longer takes
+    assert report["computed_only_dropped"] == 1 and report["rows"] == 3
+
+
 def test_search_candidate_cap_keeps_everything_for_an_unrankable_pattern():
     x = np.arange(10.0, 80.0, 0.01)
     dropped, report = qr.search_candidate_cap(

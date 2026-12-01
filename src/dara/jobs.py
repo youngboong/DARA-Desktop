@@ -869,13 +869,26 @@ class PhaseSearchMaker(Maker):
             # Only structures of the best quick-ranking rows reach BGMN screening and the tree.
             from dara.search.prefilter import stem_formula
             from dara.search.quick_rank import search_candidate_cap
+            from dara.structure_db import mp_cache_rows
+            from dara.structure_quality import reference_provenance
 
             named = {known_phases.reduced_formula(formula) for formula in precursors} - {None}
             stems = [Path(getattr(path, "path", path)).stem for path in cif_paths]
+            mp_rows = mp_cache_rows()
+            computed = {
+                stem for stem in stems
+                if mp_rows.get(reference_provenance(stem)["database_id"] or "", {}).get("theoretical")
+            }
+            # a precursor's computed polymorphs are kept only when it has no measured structure
+            measured = {stem_formula(stem) for stem in stems if stem not in computed}
             dropped, candidate_summary["ranking_cap"] = search_candidate_cap(
                 xrd_data.angles, xrd_data.intensities, outcome.sticks, stems,
                 protected={cif.name for cif in (additional_cifs or [])} | set(fixed_stems)
-                | {stem for stem in stems if stem_formula(stem) in named},
+                | {
+                    stem for stem in stems
+                    if stem_formula(stem) in named and (stem not in computed or stem_formula(stem) not in measured)
+                },
+                computed_only=computed,
                 wavelength=search_kwargs.get("wavelength", "Cu"),
                 wmin=range_params.get("wmin"),
                 wmax=range_params.get("wmax"),

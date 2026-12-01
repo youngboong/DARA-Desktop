@@ -1222,6 +1222,7 @@ def quick_ranking(
 #: (formula, space group) rows of the ranking whose structures the phase search refines.
 #: On the 40-sample benchmark (scripts/check_quick_rank.py --mp, 95 truth phases) a truth phase
 #: ranked at most 26th, and at most 14th when it is not a listed precursor (those are kept anyway).
+#: That ranking left computed-only (theoretical) Materials Project structures out, and so does the cap.
 SEARCH_KEEP_ROWS = 30
 
 
@@ -1239,6 +1240,7 @@ def search_candidate_cap(
     *,
     keep_rows: int = SEARCH_KEEP_ROWS,
     protected=(),
+    computed_only=(),
     wavelength="Cu",
     wmin=None,
     wmax=None,
@@ -1248,8 +1250,10 @@ def search_candidate_cap(
 
     Rows are (formula, space group) groups ranked by their best quick-ranking score against the
     measured pattern; every structure of a kept row stays. Protected stems, stems without
-    simulated sticks and stems that cannot be scored are always kept. Returns
-    ``(dropped_stems, report)``; nothing is dropped when the pattern cannot be ranked.
+    simulated sticks and stems that cannot be scored are always kept. ``computed_only`` stems
+    (theoretical Materials Project structures) are neither ranked nor kept unless protected:
+    their low-symmetry cells made single fits take minutes, and no benchmark truth phase needs one.
+    Returns ``(dropped_stems, report)``; nothing is dropped when the pattern cannot be ranked.
     """
     stems = list(stems)
     report = {"keep_rows": keep_rows, "before": len(stems), "after": len(stems), "dropped": 0, "rows": 0}
@@ -1258,9 +1262,13 @@ def search_candidate_cap(
     if ctx is None:
         report["reason_not_applied"] = caveat
         return set(), report
+    protected = set(protected)
+    computed = {stem for stem in stems if stem in set(computed_only) and stem not in protected}
     best: dict[tuple, float] = {}
     scored: dict[str, tuple] = {}
     for stem in stems:
+        if stem in computed:
+            continue
         raw = sticks.get(stem)
         if raw is None:
             continue
@@ -1280,9 +1288,10 @@ def search_candidate_cap(
         best[key] = max(best.get(key, float("-inf")), result["score"])
     rows = sorted(best, key=lambda key: -best[key])
     kept_rows = set(rows[:keep_rows])
-    protected = set(protected)
     dropped = {stem for stem, key in scored.items() if key not in kept_rows and stem not in protected}
-    report.update({"after": len(stems) - len(dropped), "dropped": len(dropped), "rows": len(rows)})
+    dropped |= computed
+    report.update({"after": len(stems) - len(dropped), "dropped": len(dropped), "rows": len(rows),
+                   "computed_only_dropped": len(computed)})
     return dropped, report
 
 
