@@ -28,7 +28,7 @@ export function adoptedRwp(summary) {
 export function adoptedLabel(adopted) {
   if (adopted === 'best') return { text: 'v1', title: 'Automatic fit (v1) adopted' };
   if (Number.isInteger(adopted) && adopted >= 0) {
-    return { text: `#${adopted + 1}`, title: `Search candidate #${adopted + 1} (stored order) adopted` };
+    return { text: `#${adopted + 1}`, title: `Search candidate #${adopted + 1} adopted` };
   }
   const version = typeof adopted === 'string' ? /^version:([2-9]|[1-9]\d+)$/.exec(adopted) : null;
   return version ? { text: `v${version[1]}`, title: `Version ${version[1]} adopted` } : null;
@@ -174,7 +174,7 @@ export function rowStatusLine(entry) {
     const percent = Number.isFinite(entry.progress?.percent) ? entry.progress.percent : null;
     const stage = entry.progress?.stage;
     if (!stage && percent === null) return null;
-    return { tone: 'info', percent, text: [stage, percent === null ? null : `${percent}%`].filter(Boolean).join(' · ') };
+    return { tone: 'info', percent, text: [stage, percent === null ? null : `${percent}%`].filter(Boolean).join(' ') };
   }
   if (entry?.state === 'READY') {
     return entry.queue_position ? { tone: 'neutral', text: `Position ${entry.queue_position} in the queue` } : null;
@@ -257,7 +257,7 @@ export function exportFilename(count, date = new Date()) {
 
 const OPTION_LABELS = { instrument_profile: 'Instrument profile', wavelength: 'Wavelength' };
 
-/** "Instrument profile: … · Wavelength: Cu" for the saved search options (ranges are shown separately). */
+/** "Instrument profile: …; Wavelength: Cu" for the saved search options (ranges are shown separately). */
 export function searchOptionsText(options) {
   if (!options || typeof options !== 'object') return '—';
   const parts = Object.entries(options)
@@ -266,7 +266,7 @@ export function searchOptionsText(options) {
       const label = OPTION_LABELS[key] || key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
       return `${label}: ${typeof value === 'object' ? JSON.stringify(value) : value}`;
     });
-  return parts.length ? parts.join(' · ') : '—';
+  return parts.length ? parts.join('; ') : '—';
 }
 
 /**

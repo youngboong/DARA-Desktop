@@ -37,8 +37,10 @@ export function cautionDisplay(item, fit = {}) {
     if (causes.length) text = `${label}: the weight fraction is uncertain because ${causes.join(' and ')}.`;
   } else if (label) {
     // The server names the phase by formula and space group; add the record where that repeats.
-    const plain = label.split(' · ').slice(0, 2).join(' · ');
-    if (label !== plain && text.startsWith(`${plain}:`)) text = `${label}${text.slice(plain.length)}`;
+    // (" · " joined the server's label before the comma form)
+    const parts = label.split(/ · |, /).slice(0, 2);
+    const plain = [parts.join(', '), parts.join(' · ')].find(head => text.startsWith(`${head}:`));
+    if (plain && label !== parts.join(', ')) text = `${label}${text.slice(plain.length)}`;
   }
   return splitUndefinedParameters(text);
 }

@@ -20,7 +20,9 @@ Per candidate (all numpy, no BGMN):
    is left (:func:`residual_maxima`, the rule of :func:`residual_step`); a pick with gain below
    0.08 is "weak". A row is passed over unless at least 2 of its lines predicted above the noise
    floor are present in the net pattern (``correlated``; Match!'s default minimum of correlated
-   peaks), and a doped entry of a formula the user entered gives way to that formula's row
+   peaks). A later pick is chosen on the residual outside the accepted phases' strong lines
+   (:func:`_masked`), so a misfit left inside them does not pick a phase; its gain is the unmasked
+   one. A doped entry of a formula the user entered gives way to that formula's row
    (:func:`_named_instead`).
 8. Grouping: same (formula, space group) is one row; same formula with another space group is a
    "polymorph"; a composition within 3.5 at% of a higher row is a "variant of X".
@@ -73,6 +75,11 @@ SCALE_PENALTY = 5.0
 STOP_GAIN = 0.03
 WEAK_GAIN = 0.08
 MAX_EXTRA_STEPS = 3
+# a later pick is chosen on the residual outside +-MASK_FWHM FWHM of the accepted phases' lines of at
+# least MASK_REL of their strongest (_masked). On the 40-sample benchmark 1.25-2 FWHM with the strong
+# lines lost no truth phase (1.5: +2 found, false picks unchanged); all lines (0.01) lost Fe7.784O12.
+MASK_FWHM = 1.5
+MASK_REL = 0.1
 # a pick needs at least this many correlated lines (Match!'s default "Min. no. of corr. peaks")
 MIN_CORRELATED = 2
 # a doped entry gives way to an entered formula that explains less by under this (the least gain
@@ -81,6 +88,7 @@ NAMED_SLACK = STOP_GAIN
 VARIANT_AT_FRACTION = 0.035
 MAX_ROWS = 60
 MAX_STICKS = 60
+FAILED_NAMED = 6  # structures named in the caveat of those whose sticks could not be calculated
 
 
 # --------------------------------------------------------------------------- #
@@ -264,7 +272,38 @@ def _cod_theoretical(path: Path) -> bool:
 
 
 _MP_ROWS_MEMO: dict[tuple, tuple[float, list[dict]]] = {}
-MP_MEMO_TTL_S = 3600.0
+MP_MEMO_TTL_S = 86400.0  # in memory and on disk (_mp_rows_path): MP entries change between releases
+
+
+def _mp_rows_path(key: tuple) -> Path:
+    """``<stick cache>/mp-pool/<hash>.json``: the listed MP rows of one query, kept across restarts."""
+    import hashlib
+
+    digest = hashlib.sha1(repr(key).encode()).hexdigest()[:20]
+    return stick_cache_dir() / "mp-pool" / f"{digest}.json"
+
+
+def _read_mp_rows(key: tuple) -> list[dict] | None:
+    import json
+
+    try:
+        data = json.loads(_mp_rows_path(key).read_text(encoding="utf-8"))
+        if data.get("key") == repr(key) and 0 <= time.time() - float(data["time"]) < MP_MEMO_TTL_S:
+            return list(data["rows"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # missing, stale or partial: query again
+    return None
+
+
+def _write_mp_rows(key: tuple, rows: list[dict]) -> None:
+    import json
+
+    from dara.structure_db import atomic_write_text
+
+    try:  # temp file + rename: concurrent writers of the same query leave one whole file
+        atomic_write_text(_mp_rows_path(key), json.dumps({"key": repr(key), "time": time.time(), "rows": rows}))
+    except OSError:
+        logger.debug("Could not keep the Materials Project rows on disk", exc_info=True)
 
 
 def mp_pool_rows(elements, e_hull_cutoff: float, limit: int, formulas=()) -> list[dict]:
@@ -284,6 +323,10 @@ def mp_pool_rows(elements, e_hull_cutoff: float, limit: int, formulas=()) -> lis
     memo = _MP_ROWS_MEMO.get(key)
     if memo is not None and time.monotonic() - memo[0] < MP_MEMO_TTL_S:
         return memo[1]
+    stored = _read_mp_rows(key)
+    if stored is not None:
+        _MP_ROWS_MEMO[key] = (time.monotonic(), stored)
+        return stored
     db = MaterialsProjectDatabase(max_structures=limit, e_hull_filter=e_hull_cutoff)
     systems = ["-".join(c) for n in range(1, len(names) + 1) for c in itertools.combinations(names, n)]
     docs = list(db._query(chemsys=systems))
@@ -307,8 +350,9 @@ def mp_pool_rows(elements, e_hull_cutoff: float, limit: int, formulas=()) -> lis
             continue
         seen.add(row["material_id"])
         rows.append(row)
-    if not db.offline_cache_used:  # an offline stand-in is not kept for the hour
+    if not db.offline_cache_used:  # an offline stand-in is not kept for the day
         _MP_ROWS_MEMO[key] = (time.monotonic(), rows)
+        _write_mp_rows(key, rows)
     return rows
 
 
@@ -354,6 +398,45 @@ def _fetch_missing(pool: Pool, sources: list[str], report, should_stop) -> bool:
     except lib.Cancelled:
         return True
     return False
+
+
+def _usable_sticks(cached):
+    """Merged ``(two_theta, intensity, d)`` of cached sticks, ``None`` when failed or empty."""
+    if cached is None or isinstance(cached, str):
+        return None
+    two_theta, intensity, d = (np.asarray(v, float) for v in cached)
+    ok = np.isfinite(two_theta) & np.isfinite(intensity) & np.isfinite(d) & (d > 0) & (intensity > 0)
+    return _merge_reflections(two_theta[ok], intensity[ok], d[ok], CONFIG.merge_deg) if ok.any() else None
+
+
+def stick_range(angles, wmin=None, wmax=None) -> tuple[float, float]:
+    """2θ range the sticks of a pattern are taken over: the analysis range +-6°."""
+    x = np.asarray(angles, float)
+    lo = float(np.nanmin(x)) if wmin is None else float(wmin)
+    hi = float(np.nanmax(x)) if wmax is None else float(wmax)
+    return max(1.0, lo - 6.0), min(178.0, hi + 6.0)
+
+
+def candidate_records(candidates) -> list[dict]:
+    """JSON rows of ranked candidates (no sticks), for :func:`cached_candidates`."""
+    return [{"source": c.source, "formula": c.formula, "spacegroup": c.spacegroup, "path": str(c.path),
+             "e_above_hull": c.e_above_hull, "theoretical": bool(c.theoretical)} for c in candidates]
+
+
+def cached_candidates(records, wavelength, two_theta_range) -> list[Candidate] | None:
+    """Candidates of :func:`candidate_records` with their sticks from the stick cache; ``None`` when
+    a structure or its sticks are no longer cached (rank again)."""
+    lam1, _ = wavelength_lines(wavelength)
+    out = []
+    for row in records:
+        path = Path(row["path"])
+        sticks = _usable_sticks(cached_sticks(row["source"], lam1, two_theta_range))
+        if sticks is None or not path.is_file():
+            return None
+        out.append(Candidate(source=row["source"], formula=row["formula"], spacegroup=row.get("spacegroup"),
+                             path=path, e_above_hull=row.get("e_above_hull"),
+                             theoretical=bool(row.get("theoretical")), sticks=sticks))
+    return out
 
 
 def build_pool(
@@ -447,6 +530,7 @@ def build_pool(
             + ("could not be downloaded" if fetch else "are not downloaded yet")
             + " and were not ranked."
         )
+    failed: list[str] = []
     for index, entry in enumerate(entries):
         if should_stop is not None and should_stop():
             break
@@ -459,17 +543,19 @@ def build_pool(
             pool.simulated += 1
         else:
             pool.cached += 1
-        if cached is None or isinstance(cached, str):
+        entry.sticks = _usable_sticks(cached)
+        if entry.sticks is None:
             pool.failed += 1
+            failed.append(f"{entry.formula} ({entry.source})")
             continue
-        two_theta, intensity, d = (np.asarray(v, float) for v in cached)
-        ok = np.isfinite(two_theta) & np.isfinite(intensity) & np.isfinite(d) & (d > 0) & (intensity > 0)
-        if not ok.any():
-            pool.failed += 1
-            continue
-        entry.sticks = _merge_reflections(two_theta[ok], intensity[ok], d[ok], CONFIG.merge_deg)
         pool.candidates.append(entry)
         pool.sources[entry.kind] = pool.sources.get(entry.kind, 0) + 1
+    if failed:
+        shown = ", ".join(failed[:FAILED_NAMED]) + (f" and {len(failed) - FAILED_NAMED} more" if len(failed) > FAILED_NAMED else "")
+        pool.caveats.append(
+            f"The reflections of {len(failed)} reference structure{'s' if len(failed) != 1 else ''} could not be "
+            f"calculated from the CIF, so {'they were' if len(failed) != 1 else 'it was'} not ranked: {shown}."
+        )
     return pool
 
 
@@ -544,6 +630,21 @@ def _context(angles, intensities, *, wavelength, wmin, wmax, excluded_ranges,
         fwhm=estimate_fwhm(x, residual, profile.step), lam1=lam1, lam2=lam2, window=window,
         net_window=net_window, observed=residual,
     ), None
+
+
+def _masked(ctx: _Context, lines) -> _Context:
+    """``ctx`` whose residual is zero within ``MASK_FWHM`` FWHM of the accepted phases' ``lines``.
+
+    The greedy combination chooses its next pick on this: a misfit left inside an accepted phase's
+    peaks is not evidence of another phase (a phase whose strongest line sits in the accepted
+    triplet would otherwise win on it). The gain it reports stays the unmasked one."""
+    lines = np.sort(np.asarray(lines, float))
+    if not MASK_FWHM or not lines.size:
+        return ctx
+    edges = np.r_[-np.inf, lines, np.inf]
+    i = np.searchsorted(edges, ctx.x)
+    near = np.minimum(ctx.x - edges[i - 1], edges[i] - ctx.x) < MASK_FWHM * ctx.fwhm
+    return replace(ctx, residual=np.where(near, 0.0, ctx.residual))
 
 
 def _subtract(ctx: _Context, model) -> None:
@@ -787,14 +888,14 @@ def rank(
     rows = score_all(set())
     ranking = [_row_payload(i + 1, row, lam1, profile.lo, profile.hi) for i, row in enumerate(rows[:max_rows])]
 
-    combination, picked, explained_total, lines = [], set(), 0.0, []
+    combination, picked, explained_total, lines, masks = [], set(), 0.0, [], []
     # a residual step may regroup to another member; report the ranking row's representative
     representative = {row["key"]: row["candidate"] for row in rows}
     stage_rows = rows
     named = {_reduced(f) for f in named}
     for step in range(MAX_EXTRA_STEPS + 1):
         if step:
-            stage_rows = score_all(picked, flags=False)
+            stage_rows = _score_rows(_masked(ctx, np.concatenate(masks)), usable, picked, flags=False)
         top = next((row for row in stage_rows if row["best"]["model"] is None
                     or (step and row["best"]["explained"] < STOP_GAIN)
                     or row["best"]["correlated"] >= MIN_CORRELATED), None)
@@ -809,6 +910,10 @@ def rank(
         if instead is not top:
             picked.add(top["key"])  # the doped entry is the same phase: not a later pick
             top = instead
+        if step:  # chosen on the masked residual; its gain and model are the whole residual's
+            unmasked = _score(ctx, top["candidate"])
+            if unmasked is not None and unmasked["model"] is not None:
+                top = {**top, "best": unmasked}
         gain = top["best"]["explained"]
         explained_total += gain
         cand = representative.get(top["key"], top["candidate"])
@@ -820,6 +925,7 @@ def rank(
         })
         picked.add(top["key"])
         lines.append(_line_positions(ctx, top["candidate"], top["best"]))
+        masks.append(_line_positions(ctx, top["candidate"], top["best"], MASK_REL))
         _subtract(ctx, top["best"]["model"])
         if not residual_maxima(ctx, np.concatenate(lines)):
             break  # as an analyst stops searching again: no significant unexplained peak is left
@@ -938,9 +1044,9 @@ def _decimated(x, values) -> dict:
             "net": [round(float(v), 2) for v in values[::stride]]}
 
 
-def _line_positions(ctx: _Context, cand: Candidate, result: dict) -> np.ndarray:
+def _line_positions(ctx: _Context, cand: Candidate, result: dict, min_rel: float = 0.01) -> np.ndarray:
     """K-alpha1 and K-alpha2 positions of a scored candidate's displayed sticks (rel >= 0.01)."""
-    keep = result["rel"] >= 0.01
+    keep = result["rel"] >= min_rel
     d = cand.sticks[2][keep]
     return np.concatenate([_positions(d, result["scale"], result["shift"], lam)[0]
                            for lam in (ctx.lam1, ctx.lam2) if lam])
@@ -1158,10 +1264,7 @@ def quick_ranking(
 
     started = time.perf_counter()
     lam1, _ = wavelength_lines(wavelength)
-    x = np.asarray(angles, float)
-    lo = float(np.nanmin(x)) if wmin is None else float(wmin)
-    hi = float(np.nanmax(x)) if wmax is None else float(wmax)
-    two_theta_range = (max(1.0, lo - 6.0), min(178.0, hi + 6.0))
+    two_theta_range = stick_range(angles, wmin, wmax)
     stopped = should_stop or (lambda: False)
     if stopped():
         raise Cancelled()

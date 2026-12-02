@@ -155,12 +155,28 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   const { batchKept } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
   const rows = { a: { state: 'done', taskId: 1 }, b: { state: 'failed', taskId: 2, error: 'fizzled' } };
   assert.equal(batchKept({ running: false, rows }, ['a', 'b']), true); // a failed task is still a saved task
-  assert.equal(batchKept({ running: true, rows }, ['a', 'b']), false);
+  assert.equal(batchKept({ running: true, rows }, ['a', 'b']), true); // all sent: the server runs them
+  assert.equal(batchKept({ running: true, rows: { ...rows, b: { state: 'sending' } } }, ['a', 'b']), false);
   assert.equal(batchKept({ running: false, rows: { ...rows, b: { state: 'failed', error: 'HTTP 500' } } }, ['a', 'b']), false); // never sent
   assert.equal(batchKept({ running: false, rows }, ['a', 'b', 'c']), false); // a file added after the batch
   assert.equal(batchKept(null, ['a']), false);
   assert.equal(batchKept({ running: false, rows }, []), false);
   console.log('batch kept ok');
+}
+
+{
+  // Leaving the Submit page: an accepted or sent submission never asks; only unsent work does (submitLeave)
+  const { submitLeave } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  assert.deepEqual(submitLeave({}), { unload: false, inApp: null }); // nothing loaded (also after a success reset)
+  assert.deepEqual(submitLeave({ loaded: true, files: true, submitting: true }), { unload: true, inApp: null }); // request in flight
+  assert.equal(submitLeave({ loaded: true, files: true }).inApp, 'The loaded files and the settings are not kept.');
+  assert.equal(submitLeave({ loaded: true, ranking: true }).inApp, 'The loaded pattern, the settings and the search-match ranking are not kept.');
+  const batch = { running: true, rows: { a: { state: 'running', taskId: 1 }, b: { state: 'queued' } } };
+  assert.equal(submitLeave({ loaded: true, files: true, batch }).inApp, 'Files not sent yet are skipped.');
+  // every file sent: the identifications run on the server, the files are kept
+  assert.deepEqual(submitLeave({ batch: { running: true, rows: { a: { state: 'running', taskId: 1 } } } }), { unload: false, inApp: null });
+  assert.equal(submitLeave({ verifying: true }).inApp, 'Files not sent yet are skipped.');
+  console.log('submit leave ok');
 }
 
 {

@@ -54,11 +54,11 @@ export function NameCell({ entry, href, sourceHref = id => `/task/?id=${id}` }) 
 export function VerdictCell({ entry }) {
   const verdict = verdictView(entry);
   if (verdict) {
-    return <Tooltip title={`${verdict.title}. Open the task for the reasons.`}>
+    return <Tooltip title={verdict.title}>
       <Tag color={toneColor(verdict.tone)}>{verdict.text}</Tag></Tooltip>;
   }
   if (entry.state === 'COMPLETED' && isIdentificationEntry(entry)) {
-    return <Tooltip title="Phases accepted from a search-match without refinement: no Rwp, amounts by RIR."><Tag>Identification</Tag></Tooltip>;
+    return <Tag>Identification</Tag>;
   }
   return <StateTag state={entry.state} />;
 }
@@ -89,12 +89,12 @@ export function resultColumns({ hrefOf, sourceHref, sorter = () => ({}) }) {
     },
     verdict: { title: 'Verdict', key: 'verdict', width: 118, ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
     rwp: {
-      title: <Tooltip title="Rwp of the adopted fit, or of the automatic fit when nothing is adopted"><span>Rwp (%)</span></Tooltip>,
+      title: 'Rwp (%)',
       key: 'rwp', width: 84, className: 'dara-num', onCell: metricCell, ...sorter('rwp'),
       render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? null : formatFixed(adoptedRwp(entry.summary))),
     },
     gof: {
-      title: <Tooltip title="Goodness of fit = Rwp / Rexp of the adopted fit; near 1 is ideal for counting statistics."><span>GOF</span></Tooltip>,
+      title: 'GOF',
       key: 'gof', width: 70, className: 'dara-num', onCell: metricCell, ...sorter('gof'),
       render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? null : formatFixed(entry.summary?.gof)),
     },

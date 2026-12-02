@@ -19,9 +19,9 @@ export function withoutPhaseSet(search) {
   return text ? `?${text}` : '';
 }
 
-/** "Phases from Task 12: ZrO2 · P2_1/c, Li2CO3 · C2/c" (``phases``: [{formula, spacegroup}]). */
+/** "Phases from Task 12: ZrO2 (P2_1/c), Li2CO3 (C2/c)" (``phases``: [{formula, spacegroup}]). */
 export function phaseSetLabel(taskId, phases) {
-  const text = (phases || []).map(item => (item.spacegroup ? `${item.formula} · ${item.spacegroup}` : item.formula)).join(', ');
+  const text = (phases || []).map(item => (item.spacegroup ? `${item.formula} (${item.spacegroup})` : item.formula)).join(', ');
   return `Phases from Task ${taskId}: ${text}`;
 }
 

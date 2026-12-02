@@ -92,23 +92,37 @@ def _job_view(job_id: str, job: dict) -> dict:
             "phase": phase, "done": done, "total": total, "wavelength_mismatch": mismatch}
 
 
-async def _start_and_wait(params: dict, key_parts, wavelength_mismatch: dict | None = None) -> dict:
+def _reusable(job) -> bool:
+    if job is None or job["status"] == "error":
+        return False  # a failed ranking is tried again
+    # a finished one goes stale: the library or the MP key may have changed since
+    return job["status"] != "done" or time.monotonic() - job["finished"] <= REUSE_DONE_S
+
+
+async def _start_and_wait(params: dict, key_parts, wavelength_mismatch: dict | None = None, stored=None) -> dict:
+    """``stored()``: ``(result, candidates)`` of a ranking kept with a task for these inputs, or
+    ``None``; it stands in for a new ranking when no reusable job exists."""
     job_id = hashlib.sha1(json.dumps(key_parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    kept = None
+    if stored is not None:
+        with _JOBS_LOCK:
+            exists = _reusable(_JOBS.get(job_id))
+        kept = None if exists else await asyncio.to_thread(stored)
     with _JOBS_LOCK:
         job = _JOBS.get(job_id)
-        if job is not None and job["status"] == "error":
-            job = None  # a failed ranking is tried again
-        elif job is not None and job["status"] == "done" and time.monotonic() - job["finished"] > REUSE_DONE_S:
-            job = None  # the library or the MP key may have changed since
+        if not _reusable(job):
+            job = None
         if job is None:
             job = {"status": "pending", "started": time.monotonic(), "result": None, "error": None, "task": None,
                    "progress": ("listing", 0, 0), "cancel": threading.Event(), "params": params,
                    "wavelength_mismatch": wavelength_mismatch}
+            if kept is not None:
+                job.update(status="done", result=kept[0], candidates=kept[1], finished=time.monotonic())
             _JOBS[job_id] = job
             while len(_JOBS) > _JOBS_MAX:
                 _, evicted = _JOBS.popitem(last=False)  # least recently used
                 evicted["cancel"].set()  # an evicted pending ranking stops at its next check
-            fresh = True
+            fresh = kept is None
         else:
             _JOBS.move_to_end(job_id)
             fresh = False
@@ -139,6 +153,75 @@ async def _start_and_wait(params: dict, key_parts, wavelength_mismatch: dict | N
     if task is not None and not task.done():
         await asyncio.wait({task}, timeout=WAIT_S)
     return _job_view(job_id, job)
+
+
+STORED_RANKING = "search-match.json"  # in the task's folder (deleted with the task)
+_STORED_VERSION = 1
+
+
+def _ranking_inputs(params: dict) -> dict:
+    """The ranking inputs of ``params`` without the pattern (a task's pattern is fixed), as JSON
+    gives them back; a wavelength in nm compares as a number."""
+    inputs = {key: value for key, value in params.items() if key not in ("angles", "intensities")}
+    try:
+        inputs["wavelength"] = float(inputs["wavelength"])
+    except (TypeError, ValueError, KeyError):
+        pass
+    return json.loads(json.dumps(inputs, sort_keys=True, default=str))
+
+
+def _ranking_path(uuid) -> Path:
+    from dara.server.task_control_router import task_directory
+
+    return task_directory(uuid) / STORED_RANKING
+
+
+def store_ranking(uuid, params: dict, result: dict, candidates) -> None:
+    """Keep a finished ranking (``result`` as the job holds it) with the task ``uuid`` so reopening
+    its search-match (:func:`quick_ranking_task`) with the same inputs does not rank again. The
+    candidates are kept as rows; their sticks are read back from the stick cache."""
+    from dara.search.quick_rank import candidate_records
+    from dara.structure_db import atomic_write_text
+
+    view = {key: value for key, value in result.items()
+            if not key.startswith("_") and key not in ("status", "job_id", "wavelength_mismatch")}
+    try:
+        atomic_write_text(_ranking_path(uuid), json.dumps({
+            "version": _STORED_VERSION, "inputs": _ranking_inputs(params), "result": view,
+            "candidates": candidate_records(candidates or [])}))
+    except (OSError, ValueError, TypeError):  # a convenience: reopening ranks again
+        logger.warning("Could not keep the search-match of task %s", uuid, exc_info=True)
+
+
+def stored_ranking(uuid, params: dict):
+    """``(result, candidates)`` kept with the task ``uuid`` (:func:`store_ranking`) when it was
+    ranked with these ``params``; ``None`` otherwise or when a structure is no longer cached."""
+    from dara.search.quick_rank import cached_candidates, stick_range
+
+    try:
+        data = json.loads(_ranking_path(uuid).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if data.get("version") != _STORED_VERSION or data.get("inputs") != _ranking_inputs(params):
+        return None
+    candidates = cached_candidates(data.get("candidates") or [], params["wavelength"],
+                                   stick_range(params["angles"], params["wmin"], params["wmax"]))
+    return None if not candidates else (data["result"], candidates)
+
+
+def done_job_for(pattern, sources) -> dict | None:
+    """The most recently used finished job of the same pattern whose ranking lists every one of
+    ``sources`` (the ranking a "Save identification" accepted phases from), or ``None``."""
+    wanted = set(sources)
+    angles, intensities = [float(v) for v in pattern.angles], [float(v) for v in pattern.intensities]
+    with _JOBS_LOCK:
+        jobs = list(_JOBS.values())[::-1]
+    for job in jobs:
+        if (job["status"] == "done" and job.get("candidates") and not job["cancel"].is_set()
+                and job["params"]["angles"] == angles and job["params"]["intensities"] == intensities
+                and wanted <= {row["source"] for row in (job.get("result") or {}).get("ranking") or []}):
+            return job
+    return None
 
 
 def _exists(ref: str) -> bool:
@@ -383,7 +466,16 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
         background=background_param(request.background if request.background is not None else search.get("background")),
     )
     key = [f"task:{task_id}:{record.get('uuid')}", {k: v for k, v in params.items() if k not in ("angles", "intensities")}]
-    return await _start_and_wait(params, key, _mismatch(pattern, record["job"].get("name") or "", params["wavelength"]))
+    uuid = record.get("uuid")
+
+    def stored():  # the ranking an identification was saved from, if made with these inputs
+        try:
+            return stored_ranking(uuid, params)
+        except ValueError:  # a legacy record without a UUID keeps nothing
+            return None
+
+    return await _start_and_wait(params, key, _mismatch(pattern, record["job"].get("name") or "", params["wavelength"]),
+                                 stored=stored)
 
 
 @router.get("/quick-ranking/{job_id}")

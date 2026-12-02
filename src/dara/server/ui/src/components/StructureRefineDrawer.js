@@ -130,7 +130,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
     { title: 'Refine', key: 'refine', width: 64, render: (_, site) => site.free?.length
       ? <Checkbox aria-label={`Refine coordinates of ${site.label}`} checked={draft.positions.includes(site.index)} onChange={event => setPositions(site.index, event.target.checked)} />
       : <Tooltip title={NO_FREE}><span><Checkbox disabled aria-label={`${site.label} has no free coordinate`} /></span></Tooltip> },
-    { title: 'Site', render: (_, site) => `${site.label} · ${site.multiplicity}${String(site.wyckoff).replace(/^\d+/, '')}` },
+    { title: 'Site', render: (_, site) => `${site.label} (${site.multiplicity}${String(site.wyckoff).replace(/^\d+/, '')})` },
     { title: 'Element', render: (_, site) => site.species.map(item => (item.occupancy < 1 ? `${item.element} ${item.occupancy.toFixed(2)}` : item.element)).join(', ') },
     ...['x', 'y', 'z'].map((axis, index) => ({
       title: axis, key: axis, className: 'dara-num', width: 64,
@@ -142,8 +142,6 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
 
   return <Drawer title="Refine structure" placement="right" width={DRAWER_WIDTH} open={open} onClose={onClose}
     keyboard={false} mask={false} destroyOnClose={false} className="dara-peak-drawer">
-    <Alert type="info" showIcon style={{ marginBottom: 12 }}
-      message="Structure results are indicative: laboratory X-ray data fix atomic positions and occupancies only roughly." />
     <Typography.Title level={5} style={{ marginTop: 0 }}>Phase</Typography.Title>
     {loading ? <Spin size="small" /> : <Select aria-label="Phase to refine" style={{ width: '100%', marginBottom: 12 }} value={phase} placeholder="Choose a phase"
       onChange={value => { setPhase(value); setDraft(EMPTY); }}
@@ -161,8 +159,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
       description={<Space direction="vertical" size={2}>{phases.map(name => <span key={name}>
         {renderPhase ? renderPhase(name) : name}: {refusalLine(info[name]?.refusals?.[0])}</span>)}</Space>} /> : null}
     {current?.eligible ? <>
-      <Typography.Title level={5} style={{ marginBottom: 0 }}>Sites</Typography.Title>
-      <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>Starting values come from the database CIF.</Text>
+      <Typography.Title level={5}>Sites</Typography.Title>
       <Table size="small" pagination={false} rowKey="index" dataSource={sites} columns={siteColumns} scroll={{ x: 'max-content' }} style={{ marginBottom: 16 }} />
       <Typography.Title level={5}>Thermal displacement (B)</Typography.Title>
       <Radio.Group value={draft.thermal} onChange={event => setDraft(previous => ({ ...previous, thermal: event.target.value }))} style={{ marginBottom: 16 }}>
@@ -173,7 +170,6 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
         </Space>
       </Radio.Group>
       <Typography.Title level={5}>Occupancy</Typography.Title>
-      <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>Occupancies on a site always sum to 1.</Text>
       {draft.occupancy.map((item, index) => <ConstraintRow key={index} item={item} sites={sites}
         onChange={next => setDraft(previous => ({ ...previous, occupancy: previous.occupancy.map((old, i) => (i === index ? next : old)) }))}
         onRemove={() => setDraft(previous => ({ ...previous, occupancy: previous.occupancy.filter((_, i) => i !== index) }))} />)}

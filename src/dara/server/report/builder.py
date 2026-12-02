@@ -24,7 +24,7 @@ FIGURE_CAPTION = (
     "grey). Shaded intervals were excluded from refinement."
 )
 HKL_CAPTION = " Miller indices (hkl) label the strongest reflections."
-NOT_VERIFIED = "Peak matching only · not verified by a fit"  # the status of an identification (also on its page)
+NOT_VERIFIED = "Peak matching only, not verified by a fit"  # the status of an identification (also on its page)
 LIMITATIONS = (
     "Weight fractions refer to the crystalline phases in the model; amorphous or unidentified "
     "phases are not quantified. The esd values are least-squares estimates without systematic "
@@ -446,14 +446,15 @@ def _value_esd(value, esd, *, plain_decimals: int = 5, esd_digits: int = 2) -> s
 def _plain_name(phase: str, symbol: str | None = None) -> str:
     """Readable plain-text phase name; a merely appended space-group symbol is dropped."""
     label = _plain_label(phase)
-    if symbol and label.endswith(f" · {symbol}"):
-        return label[: -len(f" · {symbol}")]
+    for joint in (", ", " · "):  # " · ": labels written before the comma form
+        if symbol and label.endswith(f"{joint}{symbol}"):
+            return label[: -len(f"{joint}{symbol}")]
     match = re.match(r"^(.+?)_(\d+)_\(", phase)
     if match:
         from dara.plot import display_formula_of
 
         formula = display_formula_of(phase) or match.group(1)
-        if label.startswith(formula + " · "):
+        if label.startswith((formula + ", ", formula + " · ")):
             return formula
     return label
 
@@ -467,7 +468,7 @@ def _name_html(phase: str) -> str:
     if match:
         plain = display_formula_of(phase) or match.group(1)
         formula = re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(plain))
-        if shown.startswith(formula + " · "):
+        if shown.startswith((formula + ", ", formula + " · ")):
             return formula
     return shown
 
@@ -581,9 +582,11 @@ def _merged_notes(notes: list[tuple[str, str]], all_names: list[str]) -> list[st
         by_text.setdefault(text, [])
         if name not in by_text[text]:
             by_text[text].append(name)
+    # Names such as "Hematite, Fe2O3" hold a comma, so such a list is split with semicolons.
+    joint = "; " if any(", " in name for name in all_names) else ", "
     return [
         escape(
-            ("All phases" if len(all_names) > 1 and set(names) == set(all_names) else ", ".join(names))
+            ("All phases" if len(all_names) > 1 and set(names) == set(all_names) else joint.join(names))
             + f": {text}"
         )
         for text, names in by_text.items()
@@ -1141,7 +1144,7 @@ def _build_report_html(
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
     parts = [
         f'<h1>XRD phase analysis — <span class="fn">{H.wbr_after_underscores(str(name))}</span></h1>',
-        f'<p class="byline">Task {task_id} · {today} · DARA {escape(_dara_version())}</p>',
+        f'<p class="byline">Task {task_id}, {today}, DARA {escape(_dara_version())}</p>',
     ]
     shown = _result_shown(selection, selection_label, is_final, adopted, document)
     if shown:
@@ -1234,8 +1237,7 @@ def _build_report_html(
         weight = _pm(weight_text(details.get("weight_percent"), details.get("weight_esd_percent")))
         verdict = escape((phases_confidence.get(phase) or {}).get("label") or "—")
         phase_rows.append([
-            # "Hematite ·" then "Fe2O3" when the name must wrap, never a lone "· Fe2O3".
-            _name_html(phase).replace(" · ", " · "), _spacegroup_cell(meta), weight + marks.get(phase, ""),
+            _name_html(phase), _spacegroup_cell(meta), weight + marks.get(phase, ""),
             _lattice_cell(details), _crystallite_cell(details, phase_results.get(phase)),
             _microstrain_cell(details), verdict, _reference_cell(phase),
         ])
@@ -1475,7 +1477,7 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
     parts = [
         f'<h1>XRD phase identification — <span class="fn">{H.wbr_after_underscores(str(name))}</span></h1>',
-        f'<p class="byline">Task {task_id} · {today} · DARA {escape(_dara_version())}</p>',
+        f'<p class="byline">Task {task_id}, {today}, DARA {escape(_dara_version())}</p>',
     ]
 
     # ---- 1 summary ----------------------------------------------------------------------

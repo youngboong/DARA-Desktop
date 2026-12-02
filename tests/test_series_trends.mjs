@@ -5,7 +5,7 @@ import {
 } from '../src/dara/server/ui/src/components/seriesTrends.mjs';
 
 const lattice = (a, esd) => ({ a: { value: a, esd }, c: { value: a * 1.6, esd: esd * 2 } });
-const zno = (wt, esd, a) => ({ name: 'ZnO_186_(cod_1)-0', label: 'Zincite · ZnO', weight_percent: wt, weight_esd_percent: esd, lattice: lattice(a, 0.0001) });
+const zno = (wt, esd, a) => ({ name: 'ZnO_186_(cod_1)-0', label: 'Zincite, ZnO', weight_percent: wt, weight_esd_percent: esd, lattice: lattice(a, 0.0001) });
 const item = (id, order, value, state, phases, extra = {}) => ({
   task_id: id, name: `s${id}`, order,
   variable: value === null ? null : { raw: `${value}C`, value, unit: '°C' },
@@ -23,8 +23,9 @@ let axis = xAxis(items);
 assert.deepEqual(axis.values, [300, 500, 700]);
 assert.equal(axis.title, 'Temperature (°C)', 'the quantity with its unit');
 assert.equal(axis.unit, '°C');
-assert.equal(plotlyPhaseLabel('Fe2O3 · R-3c'), 'Fe<sub>2</sub>O<sub>3</sub> · <i>R</i>3̄<i>c</i>');
-assert.equal(plotlyPhaseLabel('Zincite · ZnO'), 'Zincite · ZnO', 'a mineral name stays as written');
+assert.equal(plotlyPhaseLabel('Fe2O3, R-3c'), 'Fe<sub>2</sub>O<sub>3</sub>, <i>R</i>3̄<i>c</i>');
+assert.equal(plotlyPhaseLabel('Fe2O3 · R-3c'), 'Fe<sub>2</sub>O<sub>3</sub>, <i>R</i>3̄<i>c</i>', 'an old " · " label reads too');
+assert.equal(plotlyPhaseLabel('Zincite, ZnO'), 'Zincite, ZnO', 'a mineral name stays as written');
 assert.equal(axis.usesVariable, true);
 const noVariable = xAxis([item(1, 0, null, 'COMPLETED', []), item(2, 1, 5, 'COMPLETED', [])]);
 assert.deepEqual(noVariable.values, [1, 2]);
@@ -37,11 +38,11 @@ assert.equal(xAxis(undefined).values.length, 0);
 
 // --- phases ----------------------------------------------------------------------
 const traces = phaseTraces(items);
-assert.deepEqual(traces.map(trace => trace.label), ['Zincite · ZnO', 'Zn2SiO4']);
-assert.deepEqual(traces[0], { label: 'Zincite · ZnO', x: [300, 500], y: [90, 100], err: [0.5, 0.2] });
+assert.deepEqual(traces.map(trace => trace.label), ['Zincite, ZnO', 'Zn2SiO4']);
+assert.deepEqual(traces[0], { label: 'Zincite, ZnO', x: [300, 500], y: [90, 100], err: [0.5, 0.2] });
 // A phase missing from one sample is a gap (null), never a zero.
 assert.deepEqual(traces[1], { label: 'Zn2SiO4', x: [300, 500], y: [10, null], err: [0.4, null] });
-assert.deepEqual(phaseLabels(items), ['Zincite · ZnO', 'Zn2SiO4']);
+assert.deepEqual(phaseLabels(items), ['Zincite, ZnO', 'Zn2SiO4']);
 // Merge by label across different reference names, with a name fallback.
 const merged = phaseTraces([
   item(1, 0, 1, 'COMPLETED', [{ name: 'A_1', label: 'Anatase', weight_percent: 5 }]),
@@ -54,10 +55,10 @@ assert.deepEqual(merged[1].y, [null, 7]);
 assert.deepEqual(phaseTraces([{ task_id: 1, order: 0, state: 'COMPLETED', summary: { schema: 1 } }]), []);
 
 // --- lattice ---------------------------------------------------------------------
-assert.deepEqual(latticeTraces(items, 'Zincite · ZnO', 'a'), { label: 'Zincite · ZnO', parameter: 'a', x: [300, 500], y: [3.25, 3.26], err: [0.0001, 0.0001] });
+assert.deepEqual(latticeTraces(items, 'Zincite, ZnO', 'a'), { label: 'Zincite, ZnO', parameter: 'a', x: [300, 500], y: [3.25, 3.26], err: [0.0001, 0.0001] });
 const missingLattice = latticeTraces(items, 'Zn2SiO4', 'a');
 assert.deepEqual(missingLattice.y, [null, null]);
-assert.deepEqual(latticeTraces(items, 'Zincite · ZnO', 'beta').y, [null, null]);
+assert.deepEqual(latticeTraces(items, 'Zincite, ZnO', 'beta').y, [null, null]);
 
 // --- fit -------------------------------------------------------------------------
 const fit = fitTraces(items);

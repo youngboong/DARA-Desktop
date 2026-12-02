@@ -160,46 +160,101 @@ class IdentificationDocument(MSONable):
             logger.debug("Unexplained peaks of the identification unavailable", exc_info=True)
             return None
 
-    def figure(self):
-        """Plotly figure: observed, background and each phase's reflections as sticks on the
-        background at their matched positions and heights (no calculated curve, no difference)."""
+    def phase_label(self, phase: dict) -> str:
+        """Legend text of an accepted phase: formula, short space-group symbol and reference code
+        ("CoWO<sub>4</sub>, <i>P</i>2/<i>c</i>, mp-19092"), as the phase table names it."""
+        import re
+        from html import escape
+
+        from dara.plot import display_formula_of, spacegroup_html, spacegroup_symbol
+        from dara.server.report.figures import phase_card
+
+        formula = display_formula_of(phase["name"]) or phase.get("formula") or phase["name"]
+        parts = [re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(str(formula)))]
+        try:
+            parts.append(spacegroup_html(spacegroup_symbol(phase["spacegroup"])))
+        except (TypeError, ValueError, KeyError):
+            pass
+        card = phase_card(phase["name"])
+        if card:
+            parts.append(escape(card))
+        return ", ".join(parts)
+
+    def figure(self, peaks=None):
+        """Plotly figure as a search-match program shows its result: the measured pattern (a line)
+        over its background, and under it one strip per accepted phase with its reference sticks at
+        the matched positions (relative heights), plus a strip of the observed peak positions
+        (``peaks``: 2θ of the task's observed peaks) with the unexplained ones in the accent colour,
+        which are also marked under the pattern. No calculated curve or difference (no fit)."""
         import plotly.graph_objects as go
 
-        from dara.plot import AXIS, FONT, GRID, phase_display_name
+        from dara.plot import AXIS, FONT, GRID
 
         fit = self.final_result
-        x, bkg = fit.plot_data.x, fit.plot_data.y_bkg
+        x, bkg = np.asarray(fit.plot_data.x, float), np.asarray(fit.plot_data.y_bkg, float)
+        lo, hi = float(x.min()), float(x.max())
+        open_peaks = [p[0] for p in self.unexplained_peaks or [] if lo <= p[0] <= hi]
+        peaks = [float(p) for p in (peaks if peaks is not None else []) if lo <= float(p) <= hi]
+        accent = "#cf1322"
+        rows = len(self.phases)
         fig = go.Figure()
-        fig.add_trace(go.Scatter(x=x, y=fit.plot_data.y_obs, mode="markers", name="Observed",
-                                 marker=dict(color="rgba(0,0,0,.75)", size=3, symbol="circle")))
-        fig.add_trace(go.Scatter(x=x, y=bkg, mode="lines", name="Background", opacity=0.8,
-                                 line=dict(color="#8c8c8c", width=1, dash="dash")))
+        fig.add_trace(go.Scatter(x=x, y=fit.plot_data.y_obs, mode="lines", name="Observed",
+                                 line=dict(color="rgba(0,0,0,.85)", width=1)))
+        fig.add_trace(go.Scatter(x=x, y=bkg, mode="lines", name="Background", hoverinfo="skip",
+                                 line=dict(color="#c8c8c8", width=1)))
+
+        def sticks(tt, base, top):  # vertical lines as one trace: bottom, top, gap per line
+            return np.repeat(tt, 3), np.column_stack([base, top, np.full(np.shape(tt), np.nan)]).ravel()
+
+        # strip rows (axis y2), top down: observed peaks (row `rows`), then the phases in legend order
         for i, phase in enumerate(self.phases):
             r = phase["reflections"]
             tt, height = np.asarray(r["two_theta"], float), np.asarray(r["intensity"], float)
-            base = np.interp(tt, x, bkg)
-            gap = np.full(tt.shape, np.nan)
-            label = phase_display_name(phase["name"])
-            data = [[h, k, l, value] for (h, k, l), value in zip(r["hkl"], height)]
+            rel = height / height.max() if height.size and height.max() > 0 else height
+            base = float(rows - 1 - i)
+            label = self.phase_label(phase)
+            data = [[h, k, l, value, 100 * share] for (h, k, l), value, share in zip(r["hkl"], height, rel)]
+            sx, sy = sticks(tt, np.full(tt.shape, base), base + 0.85 * rel)
             fig.add_trace(go.Scatter(
-                x=np.repeat(tt, 3), y=np.column_stack([base, base + height, gap]).ravel(), mode="lines",
-                line=dict(color=COLORS[i % len(COLORS)], width=1.5), name=label, legendgroup=phase["name"],
-                meta="reference-sticks", customdata=[row for row in data for _ in range(3)],
+                x=sx, y=sy, xaxis="x2", yaxis="y2", mode="lines", line=dict(color=COLORS[i % len(COLORS)], width=1.5),
+                name=label, legendgroup=phase["name"], meta="reference-sticks",
+                customdata=[row for row in data for _ in range(3)],
                 hovertemplate=("2θ %{x:.4f}°<br>hkl (%{customdata[0]} %{customdata[1]} %{customdata[2]})"
-                               "<br>Net height: %{customdata[3]:.4g}<extra>" + label + "</extra>"),
+                               "<br>Relative intensity: %{customdata[4]:.1f} %<extra>" + label + "</extra>"),
             ))
+        explained = [p for p in peaks if not any(abs(p - q) <= 0.02 for q in open_peaks)]
+        for values, color, name in ((explained, "rgba(0,0,0,.55)", "Observed peak"), (open_peaks, accent, "Unexplained peak")):
+            if values:
+                sx, sy = sticks(np.asarray(values), np.full(len(values), rows + 0.1), np.full(len(values), rows + 0.6))
+                fig.add_trace(go.Scatter(x=sx, y=sy, xaxis="x2", yaxis="y2", mode="lines", showlegend=False, name=name,
+                                         line=dict(color=color, width=1.5 if color == accent else 1), meta="observed-peaks",
+                                         hovertemplate="2θ %{x:.3f}°<extra>" + name + "</extra>"))
+        if open_peaks:  # under the pattern too (the page's marker band): where the badge's peaks are
+            fig.add_trace(go.Scatter(
+                x=open_peaks, y=[0.0] * len(open_peaks), mode="markers", name="Unexplained peaks", meta="diagnostic",
+                marker=dict(color=accent, symbol="triangle-up", size=9),
+                hovertemplate="2θ %{x:.3f}°<br>Not explained by the accepted phases<extra>Unexplained peak</extra>"))
+        strip = min(0.45, 0.07 * (rows + 0.6))
+        ticks = [rows + 0.35] + [rows - 1 - i + 0.4 for i in range(rows)]
+        names = ["Peaks"] + [f'<span style="color:{COLORS[i % len(COLORS)]}">{phase.get("formula") or ""}</span>'
+                             for i, phase in enumerate(self.phases)]
+        frame = dict(showline=True, linewidth=1, linecolor=AXIS, mirror=True)
         fig.update_layout(
-            autosize=True, height=640, margin=dict(l=80, r=24, t=40, b=60), hovermode="closest",
+            autosize=True, height=640 + 40 * rows, margin=dict(l=80, r=24, t=40, b=60), hovermode="closest",
             dragmode="zoom", plot_bgcolor="white", legend_title="",
             font=dict(family=FONT, size=12, color="rgba(0,0,0,.88)"),
-            xaxis=dict(range=[float(min(x)), float(max(x))], showline=True, linewidth=1, linecolor=AXIS,
-                       mirror=True, showgrid=False, title=dict(text="2θ (°)", standoff=8)),
-            yaxis=dict(showline=True, linewidth=1, linecolor=AXIS, mirror=True, title="Intensity", gridcolor=GRID),
+            xaxis=dict(range=[lo, hi], domain=[0, 1], anchor="y", showgrid=False, title=dict(text=""), **frame),
+            yaxis=dict(domain=[strip + 0.06, 1], title="Intensity", gridcolor=GRID, **frame),
+            xaxis2=dict(range=[lo, hi], domain=[0, 1], anchor="y2", matches="x", showgrid=False,
+                        title=dict(text="2θ (°)", standoff=8), **frame),
+            yaxis2=dict(domain=[0, strip], range=[0, rows + 0.7], fixedrange=True, showgrid=False, zeroline=False,
+                        tickmode="array", tickvals=ticks, ticktext=names, ticks="", **frame),
             legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", groupclick="togglegroup",
                         font=dict(size=12), borderwidth=0, bgcolor="rgba(0,0,0,0)"),
         )
         fig.update_xaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5)
-        fig.update_yaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5)
+        fig.update_yaxes(tickwidth=1, tickcolor=AXIS, ticklen=5)
+        fig.update_layout(yaxis_ticks="outside")
         return fig
 
 

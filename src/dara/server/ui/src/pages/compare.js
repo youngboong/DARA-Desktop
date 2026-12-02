@@ -28,8 +28,8 @@ const MAP_COLORS = [[0, '#f7f8f5'], [0.25, '#c5d6e3'], [0.55, '#7ea3c0'], [0.8, 
 const AXIS = { showline: true, mirror: true, ticks: 'outside', zeroline: false };
 const VIEWS = [
   { value: 'stack', label: 'Overlay / stack' },
-  { value: 'map', label: <Tooltip title="2θ against pattern with the intensity as colour, as for in-situ and series measurements"><span>Map</span></Tooltip> },
-  { value: 'difference', label: <Tooltip title="A − k·B: what one pattern has that the other has not"><span>Difference</span></Tooltip> },
+  { value: 'map', label: 'Map' },
+  { value: 'difference', label: 'Difference' },
 ];
 // At most about 40 characters; the end that tells a series apart ("…--8min") stays.
 const shortName = pattern => {
@@ -203,7 +203,7 @@ function MeasuredComparePage({ location }) {
     } };
   }
   const overlapNote = view === 'map' && map?.grid.differs
-    ? `The measured 2θ ranges differ: the map shows their common range ${map.grid.range[0].toFixed(2)}–${map.grid.range[1].toFixed(2)}° at the finest step (${map.grid.step.toFixed(4)}°), each pattern interpolated linearly.`
+    ? `The measured 2θ ranges differ: the map shows only their common range ${map.grid.range[0].toFixed(2)}–${map.grid.range[1].toFixed(2)}°.`
     : null;
 
   const crumb = seriesId ? { href: `/series/?id=${encodeURIComponent(seriesId)}`, text: 'Series' }
@@ -212,7 +212,7 @@ function MeasuredComparePage({ location }) {
   return <Layout hasSider={false} title="Compare patterns">
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
       <Space wrap align="center"><Typography.Title level={2} style={{ margin: 0, fontSize: 'var(--dara-font-20)', fontWeight: 400 }}><a key={mounted ? 'client' : 'server'} href={crumb.href}>{crumb.text}</a>{' › '}<span style={{ fontWeight: 600 }}>Compare patterns</span></Typography.Title>
-        {ready ? <Tooltip title={`Original measured patterns, not calculated fits. ${NAVIGATION_HELP} Click a legend item to hide or show a sample. Controls change the view only.`}>
+        {ready ? <Tooltip title={NAVIGATION_HELP}>
           <InfoCircleOutlined aria-label="About this comparison" style={{ color: 'var(--dara-text-hint)' }} />
         </Tooltip> : null}</Space>
       {loading ? <Spin /> : null}
@@ -227,7 +227,7 @@ function MeasuredComparePage({ location }) {
         <div className="dara-empty-actions"><Button type="primary" href={crumb.href}>{`Go to ${crumb.text}`}</Button><Button href="/">Submit a pattern</Button></div>
       </div>) : null}
       {ready ? errors.map(error => <Alert key={error} type="error" message={error} showIcon />) : null}
-      {ready && (wavelengths.size > 1 || missingRadiation) && patterns.length > 1 && <Alert type="warning" showIcon message="Check the radiation before comparing peak positions." description="The saved analysis wavelengths differ or are not recorded for every sample. Equal 2θ does not imply equal d-spacing when wavelengths differ." />}
+      {ready && (wavelengths.size > 1 || missingRadiation) && patterns.length > 1 && <Alert type="warning" showIcon message="Check the radiation before comparing peak positions." description="The saved analysis wavelengths differ or are not recorded for every sample." />}
       {ready && patterns.some(pattern => pattern.dropped_points > 0) && <Alert type="warning" showIcon message="Non-finite points were omitted from the comparison view." />}
       {ready && <div className="dara-toolbar" style={{ marginBottom: 0 }}>
         {patterns.length > 1 ? <div className="dara-toolbar-group">
@@ -248,7 +248,7 @@ function MeasuredComparePage({ location }) {
             <Select size="small" aria-label={`Pattern ${name}`} value={pair[index]} style={{ width: 220 }} dropdownMatchSelectWidth={false}
               onChange={value => setPair(previous => (index ? [previous[0], value] : [value, previous[1]]))}
               options={patterns.map(pattern => ({ value: pattern.task_id, label: shortName(pattern) }))} /></label>)}
-          <label className="dara-toolbar-item"><Tooltip title="B is multiplied by k before it is subtracted. Auto: the k that minimises Σ(A − k·B)² over the common range."><span>k</span></Tooltip>
+          <label className="dara-toolbar-item"><Tooltip title="Difference = A − k·B. Auto: the k that minimises Σ(A − k·B)²."><span>k</span></Tooltip>
             <InputNumber size="small" aria-label="Scale factor of B" min={0} step={0.05} value={difference ? Number(difference.k.toPrecision(5)) : null}
               disabled={scale === 'auto'} onChange={value => setScale(Number.isFinite(value) ? value : 1)} style={{ width: 96 }} /></label>
           <Checkbox checked={scale === 'auto'} onChange={event => setScale(event.target.checked ? 'auto' : Number((difference?.k ?? 1).toPrecision(5)))}>Auto</Checkbox>

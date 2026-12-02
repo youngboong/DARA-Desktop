@@ -158,12 +158,12 @@ def phase_display_name(reference: str) -> str:
     common = COMMON_PHASE_NAMES.get((formula, group))
     formula = re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(shown or formula))
     if common:
-        return f"{common} · {formula}"
+        return f"{common}, {formula}"
     # Unknown common names still show formula and crystallographic identity.
     try:
         symbol = spacegroup_symbol(group)
         symbol = re.sub(r"_(\d)", r"<sub>\1</sub>", escape(symbol))
-        return f"{formula} · {symbol}"
+        return f"{formula}, {symbol}"
     except ValueError:
         return formula
 

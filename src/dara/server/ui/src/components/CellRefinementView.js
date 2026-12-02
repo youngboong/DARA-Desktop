@@ -43,7 +43,7 @@ function PhaseCell({ phase, labelOf = null }) {
   return <section className="dara-cell-phase" aria-label={`Unit cell of ${phase.phase_label || phase.phase}`}>
     <div className="dara-cell-head">
       <strong><ChemicalFormula formula={phaseText(phase, labelOf)} /></strong>
-      <span className="dara-footnote" style={{ display: 'inline' }}>{facts.join(' · ')}</span>
+      <span className="dara-footnote" style={{ display: 'inline' }}>{facts.join(', ')}</span>
     </div>
     {phase.parameters ? <Table size="small" rowKey="key" pagination={false} columns={PARAMETER_COLUMNS} dataSource={parameterRows(phase)} />
       : <Text type="secondary"><FormulaText text={phase.note || 'The cell could not be refined from the peaks of this phase.'} /></Text>}
@@ -95,6 +95,5 @@ export default function CellRefinementView({ taskId, sel, model, active, onPhase
     </div> : null}
     {(body.phases || []).length ? <div className="dara-cell-grid">{body.phases.map(phase => <PhaseCell key={phase.phase} phase={phase} labelOf={phaseLabel} />)}</div>
       : <Alert type="info" showIcon message="No phase of this fit has assigned peaks to refine." />}
-    <Text className="dara-footnote">From peak positions of the profile fits; the Rietveld cell uses the whole pattern.</Text>
   </>;
 }

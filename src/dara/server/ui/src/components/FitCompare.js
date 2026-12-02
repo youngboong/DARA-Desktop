@@ -142,7 +142,7 @@ export default function FitCompare({ taskId, a, b, open, onClose, onAdoptB, adop
         xBounds={view.full} onRelayout={view.onRelayout} onDoubleClick={() => view.reset()}
         config={{ responsive: true, displaylogo: false, ...NAVIGATION_CONFIG, toImageButtonOptions: { format: 'svg', filename: `task_${taskId}_fit_compare` } }} />
       {regions.length ? <Space wrap style={{ marginTop: 8 }}>
-        <Tooltip title="Model-disagreement regions, not proof of unique diagnostic reflections. Click to zoom.">
+        <Tooltip title="Model-disagreement regions, not proof of unique diagnostic reflections">
           <span>Largest differences:</span>
         </Tooltip>
         {regions.map(region => <Button key={region.two_theta} size="small" onClick={() => {

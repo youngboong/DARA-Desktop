@@ -37,17 +37,17 @@ export function SpaceGroupSymbol({ symbol }) {
 }
 
 /** A formula with its digits as subscripts: "Li2CO3" -> Li<sub>2</sub>CO<sub>3</sub>. Plain text in, nodes out.
- *  Labels joined with " · " ("Y2O3 · Ia-3", "Hematite · Fe2O3") are rendered piece by piece; a trailing
+ *  Labels joined with ", " ("Y2O3, Ia-3", "Hematite, Fe2O3"; " · " in labels stored before) are rendered piece by piece; a trailing
  *  " (R-3c)" or " #2" keeps its digits. */
 export default function ChemicalFormula({ formula }) {
   const [, head, tail] = /^([\s\S]*?)(\s[#(][\s\S]*)?$/.exec(String(formula || ''));
-  const segments = head.split(' · ');
-  return <>{segments.map((segment, index) => <React.Fragment key={index}>{index ? ' · ' : ''}<Segment text={segment} /></React.Fragment>)}{tail}</>;
+  const segments = head.split(/ · |, /);
+  return <>{segments.map((segment, index) => <React.Fragment key={index}>{index ? ', ' : ''}<Segment text={segment} /></React.Fragment>)}{tail}</>;
 }
 
 const FORMULA_WORD = /^((?:[A-Z][a-z]?\d*(?:\.\d+)?){2,})([.,;:)]*)$/;
 
-/** Server prose ("Ambiguous evidence for Y2O3 · Ia-3.") with formula words set as formulas. */
+/** Server prose ("Ambiguous evidence for Y2O3, Ia-3.") with formula words set as formulas. */
 export function FormulaText({ text }) {
   return <>{String(text ?? '').split(/(\s+)/).map((word, index) => {
     const match = /\d/.test(word) ? FORMULA_WORD.exec(word) : null;

@@ -1137,7 +1137,8 @@ def _rerun_settings(record: dict, kwargs: dict, pattern) -> dict:
             "use_cod",
             "CODDatabase" in classes or (not dbs and not kwargs.get("cifs") and not kwargs.get("additional_cifs")),
         ),
-        "use_mp": ranked.get("use_mp", "MaterialsProjectDatabase" in classes),
+        # an identification that stored no choice was ranked with MP (quick_ranking_task's default)
+        "use_mp": ranked.get("use_mp", "MaterialsProjectDatabase" in classes or (mode == "identification" and not classes)),
         "mp_e_hull_cutoff": ranked.get(
             "mp_e_hull_cutoff", kwargs.get("database_e_hull_filter", mp_db.get("e_hull_filter", 0.05))
         ),
@@ -4003,7 +4004,12 @@ def _plot_json(uuid: str, idx: int | None) -> str:
     if getattr(document, "analysis_mode", None) == "identification":
         if idx is not None:
             raise HTTPException(status_code=404, detail="Index out of range")
-        figure = document.figure()  # observed, background, reference sticks
+        try:  # the observed peaks of the peak table (cached when the task finished)
+            peaks = list(quick_refine.task_peaks(uuid, document)["2theta"])
+        except Exception:  # noqa: BLE001 - the figure goes without its peak strip
+            logger.debug("Observed peaks of task %s unavailable for the plot", uuid, exc_info=True)
+            peaks = None
+        figure = document.figure(peaks)  # observed, background, reference strips, peaks
     elif idx is None:
         if document.final_result is None:
             raise HTTPException(status_code=404, detail="Final result not found")

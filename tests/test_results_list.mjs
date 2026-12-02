@@ -55,7 +55,7 @@ test('verdicts, states and the line under the name', () => {
   assert.equal(verdictView(done({ analysis_mode: 'identification' })), null);
   assert.equal(verdictView({ state: 'RUNNING' }), null);
   assert.deepEqual(rowStatusLine({ state: 'RUNNING', progress: { stage: 'Screening reference phases', percent: 45 } }),
-    { tone: 'info', percent: 45, text: 'Screening reference phases · 45%' });
+    { tone: 'info', percent: 45, text: 'Screening reference phases 45%' });
   assert.equal(rowStatusLine({ state: 'RUNNING' }), null, 'nothing beyond the Running tag yet');
   assert.equal(rowStatusLine({ state: 'RUNNING', progress: { percent: 10 } }).text, '10%');
   assert.equal(rowStatusLine({ state: 'READY', queue_position: 3 }).text, 'Position 3 in the queue');

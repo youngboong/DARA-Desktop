@@ -36,7 +36,7 @@ function RirTable({ taskId, sel, identification, phaseLabel = null }) {
       if (!text) return <Text type="secondary">{row.note || 'no usable line'}</Text>;
       return <span style={{ whiteSpace: 'nowrap' }}>{text}{row.scaled_from_strongest
         ? <Tooltip title={row.note || 'The strongest line is not clean: scaled from this line by the calculated relative intensities'}>
-          <Text type="secondary"> · scaled</Text></Tooltip> : null}</span>;
+          <Text type="secondary"> (scaled)</Text></Tooltip> : null}</span>;
     } },
     { title: 'RIR wt%', dataIndex: 'weight_percent_rir', className: 'dara-num', render: percent },
     // An identification has no Rietveld fit to compare with.
@@ -66,8 +66,7 @@ function RirTable({ taskId, sel, identification, phaseLabel = null }) {
  */
 export default function RirSemiQuant({ taskId, sel, identification = false, phaseLabel = null }) {
   return <Collapse ghost destroyInactivePanel className="dara-rir">
-    <Collapse.Panel key="rir" header={<span>{identification ? 'RIR details (I/Ic, lines used)' : 'Semi-quantitative check (RIR, I/Ic)'} {identification ? null
-      : <Text type="secondary" className="dara-footnote" style={{ display: 'inline' }}>beside the Rietveld weight fractions</Text>}</span>}>
+    <Collapse.Panel key="rir" header={identification ? 'RIR details (I/Ic, lines used)' : 'Semi-quantitative check (RIR, I/Ic)'}>
       <RirTable taskId={taskId} sel={sel} identification={identification} phaseLabel={phaseLabel} />
     </Collapse.Panel>
   </Collapse>;

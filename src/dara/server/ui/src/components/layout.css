@@ -458,7 +458,7 @@ code {
   color: var(--dara-review);
 }
 
-/* "Peak matching only · not verified by a fit" above the phase table, with any refinement's agreement. */
+/* The refinement's phase agreement above the identification's phase table. */
 .dara-ident-status {
   margin: 0 0 var(--dara-space-2);
   font-size: var(--dara-font-13);

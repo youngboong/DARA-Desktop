@@ -60,7 +60,7 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
   return (
     <section className="dara-caution-list" aria-label="Cautions" style={{ marginTop: 8, ...style }}>
       <div className="dara-caution-head">
-        <Tooltip title={`Automated checks, not a verdict${inBanner ? `; ${inBanner} stated in the summary above` : ''}`}>
+        <Tooltip title={inBanner ? `${inBanner} stated in the summary above` : null}>
           <Text strong>{`Cautions (${items.length + inBanner})`}</Text>
         </Tooltip>
         {actions && remedies.length >= 2 ? <Tooltip title={removeBlocked || 'Remove the phases these cautions name, in one refinement'}>

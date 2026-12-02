@@ -25,7 +25,7 @@ export function mpKeyTag(status) {
       tooltip: 'Materials Project queries require MP_API_KEY in the server environment; restart START.cmd to enter a key.',
     };
   }
-  if (status.valid === true) return { text: 'MP key valid', color: 'green', tooltip: status.checked_at ? `Checked ${status.checked_at}` : null };
+  if (status.valid === true) return { text: 'MP key valid', color: 'green', tooltip: null };
   if (status.valid === false) return { text: 'MP key rejected', color: 'red', tooltip: status.error || null };
   return {
     text: 'MP key not verified',

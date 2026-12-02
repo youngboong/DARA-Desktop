@@ -209,12 +209,11 @@ function ResultsPage({ location }) {
         if (key === 'retry') retryTask(entry.fw_id, false);
         if (key === 'retry-fix') Modal.confirm({
           title: `Retry task ${entry.fw_id} with the suggested fix (${remedy})?`,
-          content: 'A new task is queued; the failed task is kept.', okText: 'Retry with fix', cancelText: 'Cancel',
+          okText: 'Retry with fix', cancelText: 'Cancel',
           onOk: () => retryTask(entry.fw_id, true),
         });
         if (key === 'stop') Modal.confirm({
           title: entry.state === 'READY' ? `Remove task ${entry.fw_id} from the queue?` : `Stop task ${entry.fw_id}?`,
-          content: entry.state === 'READY' ? 'The task is cancelled before it starts.' : 'The analysis stops at its next check; candidates finished so far can still be downloaded.',
           okText: entry.state === 'READY' ? 'Remove from queue' : 'Stop', okButtonProps: { danger: true }, cancelText: 'Keep running',
           onOk: () => stopTask(entry),
         });
@@ -295,7 +294,7 @@ function ResultsPage({ location }) {
     if ((total || 0) <= 200) { exportAll(); return; }
     Modal.confirm({
       title: `Export all ${total} matching tasks?`,
-      content: `The table is built in parts of 50 tasks; a first export takes about 10–20 s per part (about ${Math.ceil(total / 50 * 15 / 60)} min here). Repeated exports are fast.`,
+      content: `A first export takes about ${Math.ceil(total / 50 * 15 / 60)} min.`,
       okText: 'Export', cancelText: 'Cancel', onOk: () => { exportAll(); },
     });
   };
@@ -387,7 +386,6 @@ function ResultsPage({ location }) {
   } else if (tasks && total === 0) {
     body = anyFilter || view.user ? <div className="dara-empty">
       <h3>{anyFilter ? 'No tasks match these filters' : `No tasks by ${view.user}`}</h3>
-      <p>{anyFilter ? 'Clear the filters to see every task, or submit a new pattern.' : 'Show the tasks of all users, or submit a new pattern.'}</p>
       <div className="dara-empty-actions">
         {anyFilter ? <Button type="primary" onClick={clearFilters}>Clear filters</Button>
           : <Button type="primary" onClick={() => { setUserText(''); update({ user: '', exact: false }); }}>Show all users</Button>}
@@ -395,7 +393,6 @@ function ResultsPage({ location }) {
       </div>
     </div> : <div className="dara-empty">
       <h3>No analyses yet</h3>
-      <p>Submit a powder pattern with the elements it may contain; its phases, fit and amounts appear here when the analysis finishes.</p>
       <div className="dara-empty-actions"><Button type="primary" href="/">Submit a pattern</Button><a href="/tutorial/">Read the tutorial</a></div>
     </div>;
   } else {
@@ -438,9 +435,7 @@ function ResultsPage({ location }) {
         <div className="dara-page-head">
           <h1>Results</h1>
           <span className="dara-page-note" aria-live="polite">
-            {exporting ? 'First export of these tasks can take up to a minute.'
-              : paused ? <>Updates paused <Button type="link" size="small" onClick={reload}>Retry</Button></>
-              : live ? 'Updating while tasks run' : null}
+            {paused ? <>Updates paused <Button type="link" size="small" onClick={reload}>Retry</Button></> : null}
           </span>
           <div className="dara-page-actions">
             <Tooltip title={compareTip}>
@@ -456,7 +451,7 @@ function ResultsPage({ location }) {
               onClick={() => (fit.ids.length ? exportIds(fit.ids, fit.skipped.length) : confirmExportAll())}>
               <TableOutlined />
               {exporting ? `Exporting ${exporting.done} / ${exporting.total}…`
-                : `Export table (CSV)${fit.ids.length ? ` · ${fit.ids.length}` : ''}`}
+                : fit.ids.length ? `Export ${plural(fit.ids.length, 'task')} (CSV)` : 'Export table (CSV)'}
             </Dropdown.Button>
             <Dropdown menu={bulkMenu} disabled={!selected.length || busy || zipping} trigger={['click']}>
               <Button loading={busy || zipping} title={hiddenSelected ? 'Selected tasks outside this page or filter are included in the actions' : undefined}>

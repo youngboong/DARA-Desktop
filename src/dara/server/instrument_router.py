@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -185,7 +186,7 @@ def _run_calibration(job, device, pattern_path, base):
         except Exception as error:  # noqa: BLE001
             curve = {"usable": False, "reason": f"FWHM curve failed: {error}"[:300]}
         day = datetime.now(timezone.utc).date().isoformat()
-        suffix = f" · calibrated ({job['standard']}, {day})"
+        suffix = f", calibrated ({job['standard']}, {day})"
         calibration = {"standard": job["standard"], "pattern": pattern_path.name, "source_profile": job["profile"],
                        "detw": round(fit["detw"], 5), "detw_start": fit["detw_start"], "rwp_start": fit["rwp_start"],
                        "rwp": fit["rwp"], "apparent_size_nm": fit["apparent_size_nm"],
@@ -198,7 +199,7 @@ def _run_calibration(job, device, pattern_path, base):
         notes = (f"DetW fitted to {job['standard']} ({pattern_path.name}): {fit['detw_start']:g} -> {fit['detw']:.4g} mm, "
                  f"Rwp {fit['rwp_start']:.2f} -> {fit['rwp']:.2f} %"
                  + (f", apparent size {fit['apparent_size_nm']:.0f} nm." if fit["apparent_size_nm"] else "."))
-        label = base["label"].split(" · calibrated (")[0]  # recalibration replaces the old suffix
+        label = re.split(r"(?: ·|,) calibrated \(", base["label"])[0]  # recalibration replaces the old suffix (either form)
         stored = _store(label[:120 - len(suffix)] + suffix, base["geometry"], base["radiation"], notes,
                         False, "", files, {"calibration": calibration})
         if curve["usable"]:

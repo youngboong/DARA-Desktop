@@ -209,7 +209,7 @@ def test_calibration_needs_device_file_and_keeps_original(tmp_path, monkeypatch)
     assert listed['jobs'][0]['pattern'] == 'si.xy' and listed['jobs'][0]['started_at']
     stored = done['result']
     calibration = stored['calibration']
-    assert stored['label'].startswith('Lab D8 · calibrated (LaB6, ') and stored['id'] != built['id']
+    assert stored['label'].startswith('Lab D8, calibrated (LaB6, ') and stored['id'] != built['id']
     assert abs(calibration['detw'] - 0.11) < 1e-4 and calibration['detw_start'] == 0.075
     assert calibration['rwp'] < calibration['rwp_start'] and calibration['apparent_size_nm'] == 900.0
     assert calibration['pattern'] == 'si.xy' and done['completed'] == done['total']

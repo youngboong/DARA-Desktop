@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, Input, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { EditOutlined, InfoCircleOutlined, SaveOutlined } from '@ant-design/icons';
+import { EditOutlined, SaveOutlined } from '@ant-design/icons';
 import { readRemembered, runAfterSuccess } from './submitHelpers.mjs';
 import { API, NOT_AVAILABLE, postJson, requestJson } from './QuickRefineProgress';
 import { DEFAULT_CONTROLS, RefinementControlsEditor } from './PracticalControls';
@@ -158,12 +158,7 @@ export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], sy
     <Modal title="Select phases" open={visible} width={850}
       onCancel={() => setVisible(false)} onOk={submit} okText="Refine and compare"
       okButtonProps={{ disabled: loading || !request || selected.length > 20 }}>
-      <Typography.Paragraph type="secondary">
-        Checked phases are refined together as a new version.{' '}
-        <Tooltip title="Uses the stored references of this task and the COD references added in its versions; the original result is kept. Check one reference per phase: equivalent CIFs are not extra components.">
-          <InfoCircleOutlined />
-        </Tooltip>
-      </Typography.Paragraph>
+      <Typography.Paragraph type="secondary">Check one reference per phase: equivalent CIFs are not extra components.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} /> : null}
       <Input.Search aria-label="Filter phase references" placeholder="Filter formula or COD / MP reference" value={filter} onChange={e => setFilter(e.target.value)} />
       <p style={{ marginTop: 8 }}>{`${selected.length} / 20`}</p>
@@ -229,7 +224,7 @@ export function RetryActions({ taskId, errorSummary }) {
         title: `${plan.label || remedy?.label || 'Retry with suggested fix'}?`,
         width: 520,
         content: <div>
-          <p>A new task is queued with these changes; the failed task is kept.</p>
+          <p>A new task is queued with these changes.</p>
           <ul>{Object.entries(plan.changes).map(([key, value]) => <li key={key}><code>{key}</code>{' → '}<code>{changeText(value)}</code></li>)}</ul>
         </div>,
         okText: 'Retry with fix',

@@ -133,7 +133,7 @@ def test_headings_present_in_order(plain):
     client, _, _ = plain
     html = client.get("/api/task/9/report?best=true").text
     assert re.search(r'<h1>XRD phase analysis — <span class="fn">Sample\.xy</span></h1>', html)
-    assert re.search(r"Task 9 · \d{4}-\d{2}-\d{2} · DARA ", html)
+    assert re.search(r"Task 9, \d{4}-\d{2}-\d{2}, DARA ", html)
     # numbered section headings; the notes section is omitted without notes
     assert _headings(html, 2) == [
         "1. Summary", "2. Experimental and methods", "3. Results", "4. Assessment",
@@ -642,10 +642,11 @@ def test_identical_notes_of_some_phases_list_those_phases(monkeypatch):
     notes = _note_paragraphs(client.get("/api/task/9/report?best=true").text)
     merged = [note for note in notes if note.endswith(f": {NO_STRAIN}")]
     assert len(merged) == 1 and not merged[0].startswith("All phases")
-    listed = merged[0][: -len(f": {NO_STRAIN}")].split(", ")
+    # Names such as "Hematite, Fe2O3" hold a comma, so the listed phases are split by semicolons.
+    listed = merged[0][: -len(f": {NO_STRAIN}")].split("; ")
     assert len(listed) == 2 and all("Cr" not in name for name in listed)
     differing = [note for note in notes if note.endswith(f": {other}")]
-    assert len(differing) == 1 and "Cr" in differing[0] and ", " not in differing[0].split(":")[0]
+    assert len(differing) == 1 and "Cr" in differing[0] and "; " not in differing[0].split(":")[0]
 
 
 def test_microstrain_column_dropped_without_a_detected_value(monkeypatch):

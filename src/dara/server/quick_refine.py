@@ -745,7 +745,7 @@ def record_label(request: QuickRefineRequest, base_version: dict | None) -> str:
     if request.origin == "refine_all" and not request.label and base_version:
         quick = (versions.display_label(base_version) or "").strip()
         if quick and not quick.endswith("all phases refined"):
-            return f"{quick} · all phases refined"
+            return f"{quick}, all phases refined"
     return default_label(request)
 
 
@@ -771,10 +771,10 @@ def structure_label(structure: QuickStructure) -> str:
 
 
 def le_bail_label(choices: dict) -> str:
-    """``Le Bail: Co3O4`` / ``Le Bail off: Co3O4`` (both joined by `` · ``)."""
+    """``Le Bail: Co3O4`` / ``Le Bail off: Co3O4`` (both joined by ``, ``)."""
     on = ", ".join(_short_name(stem) for stem, value in choices.items() if value)
     off = ", ".join(_short_name(stem) for stem, value in choices.items() if not value)
-    return " · ".join(part for part in (on and f"Le Bail: {on}", off and f"Le Bail off: {off}") if part)
+    return ", ".join(part for part in (on and f"Le Bail: {on}", off and f"Le Bail off: {off}") if part)
 
 
 def default_label(request: QuickRefineRequest) -> str:

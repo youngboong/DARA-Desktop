@@ -352,7 +352,6 @@ function BackgroundForm({ initial, jobId, open, onAccept, onPreview, shown, onSh
     </> : null}
     {previewError && !manual ? <p className="dara-qr-bg-error" role="alert">{`Curve preview unavailable: ${previewError}`}</p> : null}
     {points && !manual ? <p className="dara-qr-bg-note">{`Replaces the ${points} manual points.`}</p> : null}
-    <p className="dara-qr-bg-note">Search-match only; a Rietveld refinement fits its own background.</p>
     {manual ? <Button type="primary" size="small" onClick={onManual}>Edit points on the plot</Button>
       : <Button type="primary" size="small" onClick={() => onAccept(chosen)}>Accept and rank again</Button>}
   </div>;
@@ -360,14 +359,14 @@ function BackgroundForm({ initial, jobId, open, onAccept, onPreview, shown, onSh
 
 // Column definitions, shared by the candidate table and the side lists (one term per thing).
 const HELP = {
-  explains: 'Share of the measured net intensity this structure explains on its own (lattice-penalised). Not an amount: refine for wt%.',
+  explains: 'Share of the measured net intensity this structure explains on its own. Not an amount: refine for wt%.',
   rest: 'Share of the intensity the selected phases leave unexplained that this structure explains',
   peaks: 'Strong calculated peaks found in the pattern / strong peaks in range',
   peaksRest: 'Strong calculated peaks found in what the selected phases leave / strong peaks in range (peaks they cover do not count)',
   lattice: 'Lattice change that fits best (d scale − 1)',
   line: 'Relative intensity of this structure\'s line at the peak (% of its strongest line)',
   height: 'Net intensity left at the peak after the selected phases (counts)',
-  flags: 'picked: in the suggestion · weak: small share of the pattern · polymorph: other structures of the formula ranked · theoretical: computed only (MP) · variant of: same structure as a higher row',
+  flags: 'picked: in the suggestion; weak: small share of the pattern; polymorph: other structures of the formula ranked; theoretical: computed only (MP); variant of: same structure as a higher row',
 };
 
 /** "Ia-3 (206)" with the symbol set as a space group; a bare number when there is no symbol. */
@@ -400,8 +399,7 @@ function PeakCandidates({ peak, lookup, rows, selected, onAdd, onPreview, onClos
   if (!lookup) content = <p className="dara-qr-empty is-stale">Looking up candidates…</p>;
   else if (lookup.error) content = <p className="dara-qr-empty" role="alert">{lookup.error}</p>;
   else if (!found.length) {
-    content = <><p className="dara-qr-peak-none">No candidate in the pool has a line here</p>
-      <p className="dara-qr-empty">It may be a phase outside the entered elements or missing from COD / MP, a Kβ or tungsten line, or the sample holder.</p></>;
+    content = <p className="dara-qr-peak-none">No candidate in the pool has a line here</p>;
   } else {
     content = <ul onMouseLeave={() => onPreview(null)}>
       <li className="dara-qr-list-head"><span>Phase</span>
@@ -411,7 +409,7 @@ function PeakCandidates({ peak, lookup, rows, selected, onAdd, onPreview, onClos
       {found.map(row => <li key={row.key} onMouseEnter={() => onPreview(row)} onFocus={() => onPreview(row)}>
         <div className="dara-qr-phase">
           <div><ChemicalFormula formula={row.formula} /></div>
-          <div className="meta"><span className="dara-nowrap"><SpaceGroup row={row} /></span>{' · '}<span className="dara-nowrap">{row.sourceLabel}</span></div>
+          <div className="meta"><span className="dara-nowrap"><SpaceGroup row={row} /></span>{', '}<span className="dara-nowrap">{row.sourceLabel}</span></div>
         </div>
         <span className="dara-num" aria-label={`Line ${row.lineText} at ${row.line?.two_theta}°`}>{row.lineText}</span>
         <span className="dara-num" aria-label={`Peaks ${row.peaksText}`}>{row.peaksText}</span>
@@ -490,7 +488,7 @@ export function QuickRankingSummary({ quick }) {
   return <div className="dara-qr-summary">
     <div>
       <div><b>Search-match</b> <span className="dara-qr-summary-meta">
-        {count ? `${count} phase${count === 1 ? '' : 's'} ranked · ${quick.selected.length} selected` : 'no candidate ranked'}</span></div>
+        {count ? `${count} phase${count === 1 ? '' : 's'} ranked, ${quick.selected.length} selected` : 'no candidate ranked'}</span></div>
       {data.combination?.length ? <div>Suggested: <Suggestion combination={data.combination} /></div> : null}
     </div>
   </div>;
@@ -506,8 +504,10 @@ const Workspace = styled.section`
   .dara-qr-title h1 { margin: 0; font-size: var(--dara-font-20); font-weight: 600; line-height: 28px; }
   /* Focused on open so screen readers start here; it is not a control, so no focus ring. */
   .dara-qr-title h1:focus, .dara-qr-title h1:focus-visible { outline: none !important; }
-  .dara-qr-context { margin: 0; color: var(--dara-text-secondary); font-size: var(--dara-font-12); overflow-wrap: anywhere; }
-  .dara-qr-context > span + span::before { content: ' · '; }
+  .dara-qr-context {
+    display: flex; flex-wrap: wrap; gap: 0 16px;
+    margin: 0; color: var(--dara-text-secondary); font-size: var(--dara-font-12); overflow-wrap: anywhere;
+  }
   .dara-qr-head + * { margin-top: 12px; }
   > .ant-alert { margin-bottom: 12px; }
   .dara-qr-mismatch { max-width: none; }
@@ -724,7 +724,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
 
   const columns = [
     { title: 'Rank', dataIndex: 'rank', width: 64, className: 'dara-num', sorter: SORTERS.rank, defaultSortOrder: 'ascend',
-      render: (rank, row) => (altOf[row.key] ? <Tooltip title={`Alternative of ${altOf[row.key].map(other => `${other.formula} (rank ${other.rank})`).join(', ')}: the same strong peaks, so peak matching cannot tell them apart`}>
+      render: (rank, row) => (altOf[row.key] ? <Tooltip title={`Alternative of ${altOf[row.key].map(other => `${other.formula} (rank ${other.rank})`).join(', ')}`}>
         <span className="dara-qr-alt-rank">alt.</span></Tooltip> : rank) },
     { title: 'Formula', dataIndex: 'formula', render: formula => <ChemicalFormula formula={formula} /> },
     { title: 'Space group', dataIndex: 'spacegroupText', render: (_, row) => <span style={{ whiteSpace: 'nowrap' }}><SpaceGroup row={row} /></span> },
@@ -879,7 +879,6 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   } else if (state.status === 'idle') {
     body = <div className="dara-empty">
       <h3>Search-match cancelled</h3>
-      <p>Run it again to rank candidate structures for this pattern.</p>
       <Button type="primary" onClick={() => quick.start()}>Run search-match</Button>
     </div>;
   } else {
@@ -891,7 +890,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
             <div className="dara-qr-plot-head">
               <span>{peakPreview || focusedRow
                 ? <><span className="dara-qr-preview-mark" />Preview <b><ChemicalFormula formula={(peakPreview || focusedRow).formula} /></b>
-                  {` · ${(peakPreview || focusedRow).sourceLabel}`}{!peakPreview && selected.includes(focusedRow.key) ? ' (selected)' : ''}</>
+                  {`, ${(peakPreview || focusedRow).sourceLabel}`}{!peakPreview && selected.includes(focusedRow.key) ? ' (selected)' : ''}</>
                 : null}</span>
               <span className="dara-qr-plot-tools">
                 {/* What the plot shows: the net pattern or what the selected phases leave (one choice). */}
@@ -899,7 +898,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
                   <Radio.Group size="small" optionType="button" aria-label="Plot view" disabled={Boolean(withBackground)}
                     value={showResidual && left ? 'residual' : 'net'} onChange={event => setShowResidual(event.target.value === 'residual')}
                     options={[{ value: 'net', label: 'Pattern' },
-                      { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'Measured minus the selected phases' : 'Select phases first'}>Residual</Tooltip> }]} />
+                      { value: 'residual', disabled: !left, label: <Tooltip title={left ? null : 'Select phases first'}>Residual</Tooltip> }]} />
                 </Tooltip>
                 {/* One Background control: show the curve, the method (automatic, granularity / bending, manual points), rank again. */}
                 {data.background?.settings ? <Popover trigger="click" placement="bottomRight" title="Background" open={backgroundOpen && !points}
@@ -936,18 +935,16 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
             {pointsEdit ? <BackgroundCurvePanel side anchors={points.anchors} selected={points.selected}
               onChange={pointsEdit.onChange} onSelect={pointsEdit.onSelect} onRemove={pointsEdit.onRemove} error={pointsError}
               warnings={[...pointWarnings, ...(shownCurve?.error ? [`Curve preview unavailable: ${shownCurve.error}`] : [])]}
-              help="Drag a point · click the curve to add one · Alt+click a point or use the list to remove one. Search-match only."
+              help="Drag a point to move it, click the curve to add one, Alt+click a point or use the list to remove one."
               submitText="Accept and rank again" resetText="Back to automatic" canReset={!automatic}
               resetTitle={!automatic ? 'Rank again with the automatic background (default settings)' : 'This ranking already uses the automatic background'}
               onSubmit={() => rankWithPoints(points.anchors)} onReset={backToAutomatic} onCancel={() => setPoints(null)} /> : null}
             </div> : null}
           </section>
           <div className="dara-qr-toolbar">
-            <Tooltip title="Include structures computed only (Materials Project), not measured">
-              <label><Switch size="small" checked={quick.theoretical} onChange={quick.toggleTheoretical} />Theoretical structures</label>
-            </Tooltip>
+            <label><Switch size="small" checked={quick.theoretical} onChange={quick.toggleTheoretical} />Theoretical structures</label>
             <Button size="small" icon={<ReloadOutlined />} onClick={() => quick.start(undefined, { keepSelection: true })}>Run again</Button>
-            <Tooltip title={[poolSources(data), `${rows.length} rows: one per formula and space group`].filter(Boolean).join(' · ')}>
+            <Tooltip title={poolSources(data)}>
               <span className="dara-qr-pool">{poolText(data)}</span></Tooltip>
           </div>
           {caveats.length ? <div className="dara-caution-list" role="note"><ul>
@@ -957,7 +954,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
               rowSelection={{ selectedRowKeys: selected, onChange: setSelected, columnWidth: 36 }}
               rowClassName={row => (row.key === focused ? 'dara-row-shown' : '')}
               onRow={row => ({
-                tabIndex: 0, title: 'Preview in the plot; Space selects', 'aria-current': row.key === focused || undefined,
+                tabIndex: 0, 'aria-current': row.key === focused || undefined,
                 onFocus: () => setFocused(row.key), onKeyDown: event => onRowKey(event, row),
               })} />
           </div> : !data.profile ? <div className="dara-empty">
@@ -970,7 +967,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
           </div>}
         </div>
         {rows.length ? <aside className="dara-qr-panel dara-qr-selected" aria-label="Selected phases">
-          <h2>Selected phases <Tooltip title={`At most ${MAX_REFINE} phases`}><span>{`${selected.length} / ${MAX_REFINE}`}</span></Tooltip></h2>
+          <h2>Selected phases <span>{`${selected.length} / ${MAX_REFINE}`}</span></h2>
           {chosen.length ? <ul>
             <li className="dara-qr-list-head"><span /><span>Phase</span><Tooltip title={HELP.explains}><span className="dara-num">Explains</span></Tooltip><span /></li>
             {chosen.map(row => [<li key={row.key}>
@@ -983,13 +980,12 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
             <Button type="text" size="small" icon={<CloseOutlined />} aria-label={`Remove ${row.formula}`}
               onClick={() => setSelected(selected.filter(key => key !== row.key))} />
           </li>, groups[row.key] ? <li key={`${row.key}-alt`} className="dara-qr-alt">
-            <Tooltip title="The same strong peaks as the phase above: peak matching cannot tell them apart">
-              <span>{'Alternatives: '}</span></Tooltip>
+            <span>{'Alternatives: '}</span>
             {groups[row.key].map((other, index) => <React.Fragment key={other.key}>{index ? ', ' : ''}
               <ChemicalFormula formula={other.formula} />{` ${other.sourceLabel}`}</React.Fragment>)}
             <div><Tooltip title={selected.length + groups[row.key].length > MAX_REFINE
               ? `${selected.length} selected + ${groups[row.key].length} alternatives exceed ${MAX_REFINE} phases: remove ${selected.length + groups[row.key].length - MAX_REFINE} selected phase${selected.length + groups[row.key].length - MAX_REFINE === 1 ? '' : 's'} first`
-              : 'Known-phase Rietveld refinement of the selected phases with these alternatives (minutes): the fit tells them apart'}>
+              : null}>
               <Button size="small" loading={quick.refining} disabled={quick.identifying || selected.length + groups[row.key].length > MAX_REFINE}
                 onClick={() => quick.refine(onRefine, groups[row.key].map(other => other.key))}>Tell apart with Rietveld</Button>
             </Tooltip></div>
@@ -1021,7 +1017,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
         <h1 id="dara-qr-title" ref={heading} tabIndex={-1}>Search-match</h1>
         <p className="dara-qr-context">{context.filter(Boolean).map((item, index) => <span key={index}>{item}</span>)}</p>
       </div>
-      <Tooltip title={over ? `At most ${MAX_REFINE} phases per refinement` : 'Known-phase Rietveld refinement of the selected structures (minutes)'}>
+      <Tooltip title={over ? `At most ${MAX_REFINE} phases per refinement` : null}>
         <Button onClick={() => quick.refine(onRefine)} loading={quick.refining} disabled={!canRefine || quick.identifying}>
           {`Refine with Rietveld (${selected.length})`}
         </Button>
@@ -1033,9 +1029,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
       </Tooltip>
     </header>
     {mismatch?.recorded ? <Alert className="dara-qr-mismatch" type="warning" showIcon role="alert"
-      message={`The file was recorded with ${mismatch.recorded} radiation; this search-match uses ${mismatch.chosen}.`}
-      description="Peak positions scale with the wavelength, so the candidates below are matched at the wrong angles."
-      action={onUseRecorded && /^[A-Z][a-z]?$/.test(mismatch.recorded)
+      message={`The file was recorded with ${mismatch.recorded} radiation; this search-match uses ${mismatch.chosen}.`}      action={onUseRecorded && /^[A-Z][a-z]?$/.test(mismatch.recorded)
         ? <Button type="primary" onClick={() => onUseRecorded(mismatch.recorded)}>{`Use ${mismatch.recorded} and rank again`}</Button> : null} /> : null}
     {alert}
     {body}

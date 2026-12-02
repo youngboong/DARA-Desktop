@@ -63,18 +63,18 @@ def test_phase_display_name_uses_the_scoped_formula():
     from dara.server.report.builder import _name_html, _plain_name
     from dara.server.table_export import _phase_label
 
-    assert _display_name(ADP).startswith("PH6NO4 · ")
+    assert _display_name(ADP).startswith("PH6NO4, ")
     with display_formulas_scope({ADP: "NH4H2PO4"}):
-        assert phase_display_name(ADP).startswith("NH<sub>4</sub>H<sub>2</sub>PO<sub>4</sub> · ")
+        assert phase_display_name(ADP).startswith("NH<sub>4</sub>H<sub>2</sub>PO<sub>4</sub>, ")
         # another variant of the same record, and every server text helper
         assert display_formula_of("PH6NO4_19_(cod_9007583)-0") == "NH4H2PO4"
-        assert _display_name(ADP).startswith("NH4H2PO4 · ")
+        assert _display_name(ADP).startswith("NH4H2PO4, ")
         assert _phase_label(ADP).startswith("NH4H2PO4")
         assert _plain_name(ADP, "P2_12_12_1") == "NH4H2PO4"
         assert _name_html(ADP) == "NH<sub>4</sub>H<sub>2</sub>PO<sub>4</sub>"
-        assert _display_name("Na4P2O7_19_(cod_1522370)-0").startswith("Na4P2O7 · ")
+        assert _display_name("Na4P2O7_19_(cod_1522370)-0").startswith("Na4P2O7, ")
     # the scope ends with the block; identities never change
-    assert _display_name(ADP).startswith("PH6NO4 · ")
+    assert _display_name(ADP).startswith("PH6NO4, ")
     assert display_formula_of(ADP) is None
 
 

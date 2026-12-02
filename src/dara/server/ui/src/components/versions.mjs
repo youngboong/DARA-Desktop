@@ -87,13 +87,13 @@ export function referenceVariants(result) {
 
 /**
  * Label of a result merged into displayed candidate `number`, the server's wording
- * (`versions.merged_label`) with the short code: `C1 · other reference (cod_1010004)` for other
+ * (`versions.merged_label`) with the short code: `C1, other reference (cod_1010004)` for other
  * database records, `C1 (stored #2)` when only the phase order differs.
  */
 export function mergedLabel(number, member) {
   const differing = member?.differing_phases || [];
   return differing.length
-    ? `C${number} · other reference (${differing.map(recordOf).join(', ')})`
+    ? `C${number}, other reference (${differing.map(recordOf).join(', ')})`
     : `C${number} (stored #${member.source_index + 1})`;
 }
 
@@ -115,7 +115,7 @@ function memberLabel(found) {
 /** Human label for a selection. `data` = `{all_results, versions}`. */
 export function selectionLabel(sel, data = {}) {
   const parsed = parseSelection(sel);
-  if (parsed === 'best') return 'v1 · Automatic fit';
+  if (parsed === 'best') return 'v1 (automatic fit)';
   if (typeof parsed === 'number') {
     const found = displayedCandidateOf(data.all_results, parsed);
     if (!found) return `Search candidate #${parsed + 1}`;
@@ -219,7 +219,7 @@ const htmlFormula = formula => String(formula).replace(/&/g, '&amp;').replace(/<
   .replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>');
 
 /**
- * Plot traces with the server's legend formula (`PH<sub>6</sub>NO<sub>4</sub> · …`, from the
+ * Plot traces with the server's legend formula (`PH<sub>6</sub>NO<sub>4</sub>, …`, from the
  * name) replaced by the conventional one; traces are matched by `legendgroup` (the phase name).
  */
 export function relabelPhaseTraces(data) {
@@ -299,7 +299,7 @@ function identityRows(a, b) {
         base: displayFormula(names[0]),
         group: key,
         // One compound twice in a fit (two database records): named by its record, not "#1 / #2".
-        formula: `${displayFormula(names[0])}${size > 1 ? ` · ${names.map(name => databaseIdOf(name) || name).join(' / ')}` : ''}`,
+        formula: `${displayFormula(names[0])}${size > 1 ? ` (${names.map(name => databaseIdOf(name) || name).join(' / ')})` : ''}`,
         names,
         a: group.a[i]?.value ?? null,
         b: group.b[i]?.value ?? null,
@@ -406,7 +406,7 @@ export function phaseLabels(phases = [], symbolOf = () => null) {
     if (formulas.filter(f => f === formulas[i]).length < 2) return displayFormula(name);
     // Same formula and space group twice (two database records): the record tells them apart.
     const id = groups.filter(g => g === groups[i]).length > 1 ? databaseIdOf(name) : null;
-    return `${displayFormula(name)} (${[formatSpaceGroup(symbolOf(name), spacegroupOfPhase(name)), id].filter(Boolean).join(' · ')})`;
+    return `${displayFormula(name)} (${[formatSpaceGroup(symbolOf(name), spacegroupOfPhase(name)), id].filter(Boolean).join(', ')})`;
   });
 }
 
@@ -420,13 +420,13 @@ export function databaseIdOf(name) {
 }
 
 /**
- * Label of phase `name` within the phase list of one fit: `ZrO2 · P2₁/c`, with the database record
- * where that formula and space group occur more than once (`ZrO2 · P2₁/c · COD 1010912`).
+ * Label of phase `name` within the phase list of one fit: `ZrO2, P2₁/c`, with the database record
+ * where that formula and space group occur more than once (`ZrO2, P2₁/c, COD 1010912`).
  */
 export function distinctPhaseLabel(name, phases = [], symbolOf = () => null) {
   const repeated = (phases || []).filter(other => identityOf(other) === identityOf(name)).length > 1;
   const sg = spacegroupOfPhase(name) === null && !symbolOf(name) ? null : formatSpaceGroup(symbolOf(name), spacegroupOfPhase(name));
-  return [displayFormula(name), sg, repeated ? databaseIdOf(name) : null].filter(Boolean).join(' · ');
+  return [displayFormula(name), sg, repeated ? databaseIdOf(name) : null].filter(Boolean).join(', ');
 }
 
 /**
@@ -459,16 +459,16 @@ function spacegroupLabel(item, versions, symbolOf) {
 /**
  * Label of version row `item`; when another version has the same label (older versions named
  * only the formula they added), the added references' space groups are appended. Versions that
- * still share a label after that are told apart by a run number (` · run 2` from the second one on).
+ * still share a label after that are told apart by a run number (` (run 2)` from the second one on).
  */
 export function versionLabel(item, versions = [], symbolOf = () => null) {
   const label = spacegroupLabel(item, versions, symbolOf);
   if (!label) return label;
   const same = (versions || []).filter(other => other.version !== item.version
     && spacegroupLabel(other, versions, symbolOf) === label).concat(item).sort((a, b) => a.version - b.version);
-  // The oldest keeps the plain label; later ones read "· run 2", "· run 3".
+  // The oldest keeps the plain label; later ones read "(run 2)", "(run 3)".
   const run = same.findIndex(other => other.version === item.version) + 1;
-  return run > 1 ? `${label} · run ${run}` : label;
+  return run > 1 ? `${label} (run ${run})` : label;
 }
 
 /**
@@ -482,11 +482,11 @@ export function sameFitAs(item, versions = []) {
     && Math.abs(Number(other.rwp) - Number(item.rwp)) < 0.005 && other.n_unexplained === item.n_unexplained).sort((a, b) => a.version - b.version)[0] || null;
 }
 
-/** One line per database record for tooltips: `Fe2O3 · R-3c · COD 9000139` (raw name if unparsed). */
+/** One line per database record for tooltips: `Fe2O3, R-3c, COD 9000139` (raw name if unparsed). */
 export function phaseRecordLine(name, symbol = null) {
   const match = String(name || '').match(/^(.+?)_(\d+)_\(([^)]+)\)/);
   if (!match) return String(name || '');
-  return [displayFormula(name), formatSpacegroup(symbol, Number(match[2])), databaseIdOf(name)].join(' · ');
+  return [displayFormula(name), formatSpacegroup(symbol, Number(match[2])), databaseIdOf(name)].join(', ');
 }
 
 /**
@@ -518,7 +518,7 @@ export function alternativeOfVerdict(verdict) {
  * Link from a phase verdict's alternative (a stored candidate) to its fit: `{sel, text, title}`,
  * or `null` when there is none or it is the fit already shown (`displayed`). The server's
  * `candidate_number` is a stored index + 1 for results merged into a displayed candidate, so the
- * label comes from the displayed candidates (`C1 · other reference (cod_…)`).
+ * label comes from the displayed candidates (`C1, other reference (cod_…)`).
  */
 export function alternativeLink(alternative, allResults = [], displayed = null) {
   const index = alternative?.source_index;
@@ -605,7 +605,7 @@ const METRICS = [
   { key: 'n_unexplained', label: 'Significant unexplained', digits: 0, read: unexplainedCount },
 ];
 
-// Significant peaks only, as the task card's headline count ("9 significant · 8 minor").
+// Significant peaks only, as the task card's headline count ("9 significant, 8 minor").
 function unexplainedCount(summary) {
   const counts = summary?.peak_diagnostics?.counts_by_class;
   if (counts && typeof counts === 'object') return Number(counts.significant || 0);
@@ -723,10 +723,10 @@ export function refineAllRequest(n, versions = []) {
   return { base: `version:${n}`, origin: 'refine_all', label: refinedLabel(quickLabel) };
 }
 
-/** "Added Fe2O3" -> "Added Fe2O3 · all phases refined"; plain "All phases refined" without one. */
+/** "Added Fe2O3" -> "Added Fe2O3, all phases refined"; plain "All phases refined" without one ("Added X · all phases refined" read too). */
 export function refinedLabel(quickLabel) {
-  const text = String(quickLabel || '').replace(/\s*·\s*all phases refined$/i, '').trim();
-  return text ? `${text} · all phases refined` : 'All phases refined';
+  const text = String(quickLabel || '').replace(/(?:\s*·|,)\s*all phases refined$/i, '').trim();
+  return text ? `${text}, all phases refined` : 'All phases refined';
 }
 
 export const QUICK_CHECK_HINT = 'Quick check — base phases kept fixed; Rwp and wt% are approximate.';
@@ -838,7 +838,7 @@ export function selectOptionGroups(allResults = [], versions = [], { adoptable =
   const gone = adoptable && versionGone(versions, currentSel)
     ? [{ value: currentSel, label: `${selectionLabel(currentSel, { versions })} — adopt another fit`, disabled: true }] : [];
   return [
-    { label: 'Automatic', options: [{ value: 'best', label: 'v1 · Automatic fit' }] },
+    { label: 'Automatic', options: [{ value: 'best', label: 'v1 (automatic fit)' }] },
     { label: 'Candidates', options: (allResults || []).flatMap((r, i) => [
       { value: r.source_index ?? i, label: `C${i + 1} — Rwp ${r.rwp}%` },
       // the same phases refined with another database record, right after their candidate
@@ -892,8 +892,8 @@ export function runText(start, runtime) {
 /** Version label in the progressive form while the job runs ("Added X" → "Adding X"). */
 export function progressLabel(label) {
   const text = String(label || '');
-  // "Added X · all phases refined" is the full fit of a quick check: nothing is being added.
-  const refined = text.match(/^(.*?)\s*·\s*all phases refined$/i);
+  // "Added X, all phases refined" (" · " before) is the full fit of a quick check: nothing is being added.
+  const refined = text.match(/^(.*?)(?:\s*·|,)\s*all phases refined$/i);
   if (refined) return refined[1] ? `Refining all phases (${refined[1]})` : 'Refining all phases';
   if (/^all phases refined$/i.test(text)) return 'Refining all phases';
   for (const [done, doing] of [['Added ', 'Adding '], ['Removed ', 'Removing '], ['Swapped ', 'Swapping ']]) {
@@ -979,7 +979,7 @@ export function weightSpread(allResults = [], ratio = NEAR_RWP_RATIO) {
 export function phaseTableTsv(phases = [], { details = {}, symbolOf = () => null } = {}) {
   const rows = (phases || []).map(name => {
     const row = details?.[name] || {};
-    const label = distinctPhaseLabel(name, phases, symbolOf).split(' · ');
+    const label = distinctPhaseLabel(name, phases, symbolOf).split(', ');
     const record = (phases || []).filter(other => identityOf(other) === identityOf(name)).length > 1 ? databaseIdOf(name) : null;
     const amount = row.le_bail ? 'Le Bail' : finite(row.weight_percent) ? Number(row.weight_percent).toFixed(2) : '';
     return [[label[0], record].filter(Boolean).join(' '), formatSpaceGroup(symbolOf(name), spacegroupOfPhase(name)),

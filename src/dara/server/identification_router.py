@@ -183,6 +183,12 @@ async def create_identification(
         )
         work = _finish_automatic(index, record["uuid"], pattern, params, search_kwargs, element_list, precursors)
     else:
+        from dara.server.quick_rank_router import done_job_for, store_ranking
+
+        ranked = done_job_for(pattern, ids)  # the search-match the phases were accepted from
+        if ranked is not None:  # reopening it then shows this ranking at once
+            await asyncio.to_thread(store_ranking, record["uuid"], ranked["params"], ranked["result"],
+                                    ranked["candidates"])
         work = _finish(index, record["uuid"], pattern, ids, search_kwargs, element_list, precursors)
     task = asyncio.create_task(work)
     _FINISHING.add(task)
@@ -290,6 +296,10 @@ async def _finish_automatic(index, uuid, pattern, params, search_kwargs, element
         if alternates:
             current["job"]["metadata"]["submission_settings"]["alternatives"] = alternates
         store.update(current)
+    from dara.server.quick_rank_router import store_ranking
+
+    # reopening the search-match of this task shows this ranking without ranking again
+    await asyncio.to_thread(store_ranking, uuid, params, result, result.get("_candidates"))
     await _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors)
 
 

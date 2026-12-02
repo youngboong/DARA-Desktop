@@ -113,7 +113,7 @@ export default function BackgroundEditor({ busy, disabled, getView, onSubmit, ba
 export function BackgroundCurvePanel({
   anchors, selected = null, onChange, onSelect, onRemove, warnings = [], error = null, busy = false,
   canReset = false, onSubmit, onReset, onCancel, side = false,
-  help = 'Drag a point up or down · click the curve to add a point · Alt+click a point or press Delete to remove the selected one',
+  help = 'Drag a point up or down. Click the curve to add a point; Alt+click a point or press Delete to remove the selected one.',
   submitText = 'Refine as new version', resetText = 'Back to automatic',
   resetTitle = canReset ? "Refine with BGMN's automatic background polynomial" : 'This fit already uses the automatic background',
 }) {

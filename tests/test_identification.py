@@ -100,8 +100,29 @@ def test_identification_task_and_its_result_tools(server):
 
         plot = json.loads((await api_router.plot(task_id, None, None)).body)
         assert [trace["name"] for trace in plot["data"][:2]] == ["Observed", "Background"]
-        assert [trace.get("meta") for trace in plot["data"][2:]] == ["reference-sticks"] * 2
+        assert plot["data"][0]["mode"] == "lines"  # the measured pattern as a line
+        # one strip per phase under the pattern (axis y2), then the observed peaks' strip
+        assert [(trace.get("meta"), trace.get("yaxis")) for trace in plot["data"][2:]] == [
+            ("reference-sticks", "y2")] * 2 + [("observed-peaks", "y2")]
+        assert plot["data"][2]["name"] == "ZnO, <i>P</i>6<sub>3</sub><i>mc</i>, COD 9004178"  # as the table
+        assert " · " not in plot["data"][3]["name"] and "P42" not in plot["data"][3]["name"]
+        assert plot["layout"]["xaxis2"]["matches"] == "x" and plot["layout"]["yaxis2"]["domain"][1] < plot["layout"]["yaxis"]["domain"][0]
         assert not any(trace["name"] in ("Calculated", "Difference") for trace in plot["data"])
+        # an unexplained peak is marked under the pattern and in the accent colour of the peak strip
+        from monty.json import MontyDecoder
+
+        from dara.server.utils import get_result_store
+
+        with get_worker_store() as store:
+            uuid = store.query_one({"index": task_id})["uuid"]
+        with get_result_store() as store:
+            document = MontyDecoder().process_decoded(store.query_one({"uuid": uuid})["output"])
+        document.__dict__["unexplained_peaks"] = [[40.0, 50.0, 2.25]]  # the cached property's value
+        traces = document.figure([31.77, 40.0]).data
+        marked = next(trace for trace in traces if trace.meta == "diagnostic")
+        assert marked.name == "Unexplained peaks" and list(marked.x) == [40.0]
+        strips = [[float(v) for v in trace.x[::3]] for trace in traces if trace.meta == "observed-peaks"]
+        assert strips == [[31.77], [40.0]]  # explained, then unexplained (accent)
 
         peaks = await api_router.task_peaks(task_id, None)
         row = next(r for r in peaks["rows"] if r["phase"] == zno["name"] and (r["h"], r["k"], r["l"]) == (1, 0, 1))
@@ -196,7 +217,8 @@ def test_identification_keeps_the_search_match_databases_for_a_rerun(server):
         assert (settings["use_cod"], settings["use_mp"]) == (True, False)
         assert (settings["mp_e_hull_cutoff"], settings["max_mp_structures"]) == (0.1, 40)
         old = (await api_router.rerun_settings((await _create(server))["wf_id"]))["settings"]
-        assert (old["use_cod"], old["use_mp"], old["max_mp_structures"]) == (True, False, 100)  # as before
+        # no stored choice: MP on, as the task's search-match (quick_ranking_task) reranks it
+        assert (old["use_cod"], old["use_mp"], old["max_mp_structures"]) == (True, True, 100)
         assert settings["analysis_mode"] == "identification" and settings["reference_ids"] == IDS
         assert settings["background"]["method"] == "sonneveld_visser"  # the default, stored with the task
 
@@ -383,7 +405,7 @@ def test_identification_report_figure_and_bundle(server):
     assert headings == ["Summary", "Experimental and methods", "Results", "Assessment", "Limitations", "References"]
     assert "XRD phase identification" in html and "search-match" in html and "no structure was refined" in html
     assert "Search-match statistics." in html and "Semi-quantitative phase analysis." in html
-    assert "Peak matching only · not verified by a fit." in html
+    assert "Peak matching only, not verified by a fit." in html
     assert "wt% (RIR)" in html and "I/Ic" in html and "Crystallite size, Scherrer (nm)" in html
     assert "COD&nbsp;9004178" in html and "COD&nbsp;9007432" in html
     assert "Hubbard" in html and "Chung" in html and "Patterson" in html and "Crystallography Open Database" in html
@@ -452,7 +474,8 @@ def test_automatic_identification_takes_the_suggestion_and_joins_its_series(serv
     combination = [{"source": IDS[0], "weak": False}, {"source": IDS[1], "weak": False}, {"source": "cod:5", "weak": True}]
     calls = []
     monkeypatch.setattr(router_module, "_run", lambda params: calls.append(params) or {
-        "ranking": [], "combination": combination if params["elements"] != ["O"] else [], "caveats": []})
+        "ranking": [], "combination": combination if params["elements"] != ["O"] else [], "caveats": [],
+        "_candidates": [qr.Candidate(source=ref, formula="", spacegroup=None, path=qr.reference_path(ref)) for ref in IDS]})
     assert identification_router.suggested_ids({"combination": combination}) == IDS
 
     async def done(index):
@@ -478,6 +501,17 @@ def test_automatic_identification_takes_the_suggestion_and_joins_its_series(serv
         assert settings["reference_ids"] == IDS and settings["analysis_mode"] == "identification"
         payload = await api_router.result(first["wf_id"])
         assert len(payload["phases"]) == 2
+        # reopening its search-match shows the stored ranking at once: nothing is ranked again
+        router_module._JOBS.clear()
+        monkeypatch.setattr(router_module, "_run", lambda params: (_ for _ in ()).throw(AssertionError("ranked again")))
+        reopened = await router_module.quick_ranking_task(first["wf_id"])
+        assert reopened["status"] == "done" and reopened["combination"] == combination
+        job = router_module._JOBS[reopened["job_id"]]
+        assert [c.source for c in job["candidates"]] == IDS and all(c.sticks is not None for c in job["candidates"])
+        residual = await router_module.quick_ranking_residual(reopened["job_id"], router_module.ResidualRequest(selected=IDS[:1]))
+        assert residual["steps"][0]["source"] == IDS[0]  # the residual pool is rebuilt from the stick cache
+        other = await router_module.quick_ranking_task(first["wf_id"], router_module.TaskQuickRankingRequest(use_cod=False))
+        assert other["status"] in ("pending", "error")  # other inputs: ranked again, not the stored one
         failed = await done(second["wf_id"])
         assert failed["status"] == "FIZZLED" and failed["error"] == identification_router.NO_SUGGESTION
         listed = (await series_router.list_series())["series"]

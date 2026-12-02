@@ -89,10 +89,10 @@ assert.equal(overlayTraces(response, [], {}, 'nope').length, 1);
 assert.equal(poolText({ ...response, pool: { ...response.pool, downloaded: 12, unavailable: 3 } }), '54 candidates');
 assert.equal(poolText({ pool: { candidates: 1 } }), '1 candidate');
 
-// progress: phase, counts and time are optional (old servers send only elapsed_s)
-assert.equal(rankingProgress({ phase: 'downloading', done: 1200, total: 2000, elapsed_s: 8.4 }), 'Downloading structures · 1,200 of 2,000 · 8 s');
+// progress: phase and counts are optional; the elapsed time is not shown (old servers send only elapsed_s)
+assert.equal(rankingProgress({ phase: 'downloading', done: 1200, total: 2000, elapsed_s: 8.4 }), 'Downloading structures, 1,200 of 2,000');
 assert.equal(rankingProgress({ phase: 'simulating', total: 0, elapsed_s: 0.2 }), 'Simulating reference patterns');
-assert.equal(rankingProgress({ elapsed_s: 3 }), 'Ranking candidates · 3 s');
+assert.equal(rankingProgress({ elapsed_s: 3 }), 'Ranking candidates');
 assert.equal(rankingProgress(undefined), 'Ranking candidates');
 
 // sorting
@@ -117,8 +117,8 @@ assert.equal(requestKey([['pattern_file', file], ['elements', '["Fe"]']]), reque
 assert.notEqual(requestKey([['pattern_file', file]]), requestKey([['pattern_file', { ...file, size: 11 }]]));
 assert.notEqual(requestKey([['include_theoretical', 'true']]), requestKey([['include_theoretical', 'false']]));
 
-assert.equal(pollDelay(0), 700);
-assert.equal(pollDelay(10), 2000);
+assert.equal(pollDelay(0), 200); // the server long-polls 2 s: a short gap, no dead wait
+assert.equal(pollDelay(10), 200);
 
 // structure library helpers
 assert.deepEqual(parseElements('li, FE o;O  xx1 Zn'), ['Li', 'Fe', 'O', 'Zn']);
@@ -128,7 +128,7 @@ assert.equal(durationText(230.7), 'about 3 h 51 min');
 assert.equal(durationText(12), 'about 12 min');
 assert.equal(progressPercent({ done: 5, total: 20 }), 25);
 assert.equal(progressPercent({ done: 0, total: 0 }), null);
-assert.equal(progressText({ done: 1200, total: 20167, eta_s: 600, message: '' }), '1,200 of 20,167 · 10 min left');
+assert.equal(progressText({ done: 1200, total: 20167, eta_s: 600, message: '' }), '1,200 of 20,167, 10 min left');
 assert.equal(cachedText('COD', { total: 20167, cached: 1171 }), 'COD: 1,171 of 20,167 downloaded');
 assert.equal(cachedText('MP', { total: null, cached: null }), 'MP: not listed yet (listed when downloading)');
 assert.equal(jobOutcome({ running: true }), null);

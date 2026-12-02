@@ -16,11 +16,11 @@ const confidence = {
   [P[3]]: { level: 'weak', evidence: { sibling: { kind: 'polymorph', phase: P[0] } } },
 };
 const cautions = [
-  { code: 'insignificant_phase', level: 'warning', phase: P[3], message: 'ZrO2 · Pbcm: 0.41 wt% (± 0.03) is below 1 wt%, near the typical detection limit of laboratory XRD, so its presence may be hard to confirm.' },
-  { code: 'insignificant_phase', level: 'warning', phase: P[4], message: 'LiO8 · C1m1: 0.00 wt% is below 1 wt%, near the typical detection limit of laboratory XRD, so its presence may be hard to confirm.' },
-  { code: 'refinement_failed', level: 'warning', phase: P[4], message: 'LiO8 · C1m1: refinement failed (A, B, B1, BETA, C, GrainSize(1,1,1), k1, k2 undefined); its amount is not reliable.' },
-  { code: 'duplicate_phase', level: 'warning', phase: P[0], message: 'ZrO2 · P121/c1: Same compound as ZrO2 · P121/c1 (P121/c1); the split of its amount between the two entries is not reliable.' },
-  { code: 'duplicate_phase', level: 'warning', phase: P[1], message: 'ZrO2 · P121/c1: Same compound as ZrO2 · P121/c1 (P121/c1); the split of its amount between the two entries is not reliable.' },
+  { code: 'insignificant_phase', level: 'warning', phase: P[3], message: 'ZrO2, Pbcm: 0.41 wt% (± 0.03) is below 1 wt%, near the typical detection limit of laboratory XRD, so its presence may be hard to confirm.' },
+  { code: 'insignificant_phase', level: 'warning', phase: P[4], message: 'LiO8, C1m1: 0.00 wt% is below 1 wt%, near the typical detection limit of laboratory XRD, so its presence may be hard to confirm.' },
+  { code: 'refinement_failed', level: 'warning', phase: P[4], message: 'LiO8, C1m1: refinement failed (A, B, B1, BETA, C, GrainSize(1,1,1), k1, k2 undefined); its amount is not reliable.' },
+  { code: 'duplicate_phase', level: 'warning', phase: P[0], message: 'ZrO2, P121/c1: Same compound as ZrO2, P121/c1 (P121/c1); the split of its amount between the two entries is not reliable.' },
+  { code: 'duplicate_phase', level: 'warning', phase: P[1], message: 'ZrO2, P121/c1: Same compound as ZrO2, P121/c1 (P121/c1); the split of its amount between the two entries is not reliable.' },
   { code: 'lattice_at_bound', level: 'warning', phase: P[0], message: 'ZrO2 · P121/c1: lattice parameter a, beta ended within 10% of its refinement limit; the reference structure may not match.' },
   { code: 'correlated_residuals', level: 'info', phase: null, message: 'Durbin–Watson 0.65 < 1 indicates strongly correlated residuals; esd values are likely underestimated.' },
 ];
@@ -40,16 +40,16 @@ assert.deepEqual(cautionRemedies(cautions, { weights, confidence, phases: [P[2]]
 // Caution text: one space-group format, the database record where formula + space group repeat, no raw BGMN list.
 const fit = { phases: P, symbolOf, symbols, confidence, details: {} };
 assert.equal(cautionDisplay(cautions[3], fit).text,
-  'ZrO2 · P2₁/c · COD 1010912: same compound as ZrO2 · P2₁/c · COD 2300296; the split of the amount between the two entries is not reliable.');
-assert.deepEqual(cautionDisplay(cautions[2], fit), { text: 'LiO8 · Cm: refinement failed; its amount is not reliable.', parameters: 'A, B, B1, BETA, C, GrainSize(1,1,1), k1, k2' });
-assert.equal(cautionDisplay(cautions[5], fit).text.startsWith('ZrO2 · P2₁/c · COD 1010912: lattice parameter a, beta'), true);
-assert.equal(cautionDisplay(cautions[0], fit).text.startsWith('ZrO2 · Pbcm: 0.41 wt%'), true);
-const uncertain = { code: 'weight_uncertain', phase: P[2], message: 'Li2CO3 · C12/c1: the weight fraction is uncertain (ambiguous identification or lattice held at the database values).' };
+  'ZrO2, P2₁/c, COD 1010912: same compound as ZrO2, P2₁/c, COD 2300296; the split of the amount between the two entries is not reliable.');
+assert.deepEqual(cautionDisplay(cautions[2], fit), { text: 'LiO8, Cm: refinement failed; its amount is not reliable.', parameters: 'A, B, B1, BETA, C, GrainSize(1,1,1), k1, k2' });
+assert.equal(cautionDisplay(cautions[5], fit).text.startsWith('ZrO2, P2₁/c, COD 1010912: lattice parameter a, beta'), true, 'a message stored with " · " reads too');
+assert.equal(cautionDisplay(cautions[0], fit).text.startsWith('ZrO2, Pbcm: 0.41 wt%'), true);
+const uncertain = { code: 'weight_uncertain', phase: P[2], message: 'Li2CO3, C12/c1: the weight fraction is uncertain (ambiguous identification or lattice held at the database values).' };
 assert.equal(cautionDisplay(uncertain, { ...fit, details: { [P[2]]: { refinement_status: { codes: ['lattice_fixed'] } } } }).text,
-  'Li2CO3 · C2/c: the weight fraction is uncertain because the lattice was held at the database values.');
+  'Li2CO3, C2/c: the weight fraction is uncertain because the lattice was held at the database values.');
 assert.equal(cautionDisplay(uncertain, { ...fit, confidence: { [P[2]]: { level: 'ambiguous' } } }).text,
-  'Li2CO3 · C2/c: the weight fraction is uncertain because the identification is ambiguous.');
-assert.equal(cautionDisplay(uncertain, fit).text, 'Li2CO3 · C2/c: the weight fraction is uncertain (ambiguous identification or lattice held at the database values).',
+  'Li2CO3, C2/c: the weight fraction is uncertain because the identification is ambiguous.');
+assert.equal(cautionDisplay(uncertain, fit).text, 'Li2CO3, C2/c: the weight fraction is uncertain (ambiguous identification or lattice held at the database values).',
   'kept when the payload does not say which');
 assert.deepEqual(splitUndefinedParameters('Refinement of X failed (A, k1 undefined); its amount is not reliable.'),
   { text: 'Refinement of X failed; its amount is not reliable.', parameters: 'A, k1' });

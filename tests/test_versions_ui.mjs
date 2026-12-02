@@ -31,7 +31,7 @@ const data = {
   all_results: [{ source_index: 0, rwp: 6.5 }, { source_index: 4, rwp: 7.1 }],
   versions: [{ version: 1, label: 'Original analysis' }, { version: 3, label: 'Added Fe3O4' }],
 };
-assert.equal(selectionLabel('best', data), 'v1 · Automatic fit');
+assert.equal(selectionLabel('best', data), 'v1 (automatic fit)');
 assert.equal(selectionLabel(4, data), 'C2 — Rwp 7.1%');
 // an index in no displayed row: name the stored number, not a displayed position
 assert.equal(selectionLabel(9, data), 'Search candidate #10');
@@ -46,7 +46,7 @@ const merged = {
     { source_index: 2, rwp: 7.0, merged_results: [] },
   ],
 };
-assert.equal(selectionLabel(0, merged), 'C1 · other reference (cod_1010004) — Rwp 7.35%');
+assert.equal(selectionLabel(0, merged), 'C1, other reference (cod_1010004) — Rwp 7.35%');
 assert.equal(selectionLabel(3, merged), 'C1 (stored #4) — Rwp 7.4%');
 assert.equal(selectionLabel(1, merged), 'C1 — Rwp 6.87%');
 assert.equal(selectionLabel(2, merged), 'C2 — Rwp 7%');
@@ -58,7 +58,7 @@ assert.deepEqual(referenceVariants(merged.all_results[0]).map(m => m.source_inde
 const mergedOptions = selectOptionGroups(merged.all_results, [])[1].options;
 // the other record follows its candidate; a reordering of the same references is not listed
 assert.deepEqual(mergedOptions.map(o => o.value), [1, 0, 2]);
-assert.equal(mergedOptions[1].label, 'C1 · other reference (cod_1010004) — Rwp 7.35%');
+assert.equal(mergedOptions[1].label, 'C1, other reference (cod_1010004) — Rwp 7.35%');
 assert.equal(selectionLabel('version:3', data), 'v3 — Added Fe3O4');
 // A version missing from the loaded list was deleted (replaced quick check, deleted version).
 assert.equal(selectionLabel('version:7', data), 'v7 (deleted)');
@@ -158,7 +158,8 @@ assert.equal(etaText({ status: 'queued', ahead: 1, ahead_label: 'Baseline (curre
   'Waiting for Baseline (current code) (running 1 min 35 s)');
 assert.equal(etaText({ status: 'queued', ahead: 2, ahead_label: 'Removed X', ahead_elapsed_s: 0 }), 'Waiting for Removed X + 1 more');
 assert.equal(progressLabel('Added Bi4O7 (peak search)'), 'Adding Bi4O7 (peak search)');
-assert.equal(progressLabel('Added Fe2O3 · all phases refined'), 'Refining all phases (Added Fe2O3)');
+assert.equal(progressLabel('Added Fe2O3, all phases refined'), 'Refining all phases (Added Fe2O3)');
+assert.equal(progressLabel('Added Fe2O3 · all phases refined'), 'Refining all phases (Added Fe2O3)', 'a stored " · " label reads too');
 assert.equal(progressLabel('All phases refined'), 'Refining all phases');
 assert.equal(progressLabel('Swapped A for B'), 'Swapping A for B');
 assert.equal(progressLabel('Baseline (current code)'), 'Baseline (current code)');
@@ -276,7 +277,7 @@ assert.equal(isQuickCheck(quickRows, 'version:2'), true);
 assert.equal(isQuickCheck(quickRows, 'version:3'), false);
 assert.equal(isQuickCheck(quickRows, 'best'), false);
 assert.equal(isQuickCheck(quickRows, 0), false);
-assert.deepEqual(refineAllRequest(2, [{ version: 2, label: 'Added Fe2O3' }]), { base: 'version:2', origin: 'refine_all', label: 'Added Fe2O3 · all phases refined' });
+assert.deepEqual(refineAllRequest(2, [{ version: 2, label: 'Added Fe2O3' }]), { base: 'version:2', origin: 'refine_all', label: 'Added Fe2O3, all phases refined' });
 assert.equal(refineAllRequest(2).label, 'All phases refined');
 
 // the adopted-fit select never offers a quick check
@@ -377,7 +378,7 @@ console.log('missing bases ok');
     .map(row => [row.key, row.a, row.b]), [['name:BiFeO3', 60, 55], ['name:Other', null, 45]]);
   // two phases of one compound in a fit are paired by weight and numbered
   const two = weightRows({ weight_percent: { [A1]: 20, [A2]: 70, [B]: 10 } }, { weight_percent: { [A1]: 80, [B]: 20 } });
-  assert.deepEqual(two.map(row => [row.formula, row.a, row.b]), [['Bi2O3 · COD 1010004 / COD 9012546', 70, 80], ['Bi2O3 · COD 9012546', 20, null], ['Nb16.8O42', 10, 20]]);
+  assert.deepEqual(two.map(row => [row.formula, row.a, row.b]), [['Bi2O3 (COD 1010004 / COD 9012546)', 70, 80], ['Bi2O3 (COD 9012546)', 20, null], ['Nb16.8O42', 10, 20]]);
   assert.equal(new Set(two.map(row => row.key)).size, 3);
   console.log('fit comparison weight rows ok');
 }
@@ -402,7 +403,7 @@ import {
   // a merged result is not "candidate 2"
   const merged = alternativeLink({ candidate_number: 2, source_index: 1 }, results, null);
   assert.equal(merged.text, 'View C1 (other reference)');
-  assert.equal(merged.title, 'Show C1 · other reference (cod_5)');
+  assert.equal(merged.title, 'Show C1, other reference (cod_5)');
   assert.equal(merged.sel, 1);
   assert.equal(alternativeLink({ source_index: 2 }, results, null).text, 'View C2');
   assert.equal(alternativeLink({ source_index: 2 }, results, 2), null, 'the fit already shown');
@@ -530,7 +531,7 @@ import { phaseSymbolLookup } from '../src/dara/server/ui/src/components/versions
 {
   const runs = [{ version: 3, label: "All phases refined" }, { version: 5, label: "All phases refined" }, { version: 6, label: "Other" }];
   assert.equal(versionLabel(runs[0], runs), "All phases refined");
-  assert.equal(versionLabel(runs[1], runs), "All phases refined · run 2");
+  assert.equal(versionLabel(runs[1], runs), "All phases refined (run 2)");
   assert.equal(versionLabel(runs[2], runs), "Other");
   console.log("duplicate version labels get a run number ok");
 }
@@ -548,8 +549,8 @@ import { phaseRecordLine, sameFitAs } from '../src/dara/server/ui/src/components
   assert.equal(sameFitAs(rows[0], rows), null, 'the earliest copy has no twin');
   assert.equal(sameFitAs(rows[2], rows), null, 'other phases');
   assert.equal(sameFitAs(rows[3], rows), null, 'other Rwp');
-  assert.equal(phaseRecordLine('Fe2O3_167_(cod_9000139)-0', 'R-3c'), 'Fe2O3 · R-3c · COD 9000139');
-  assert.equal(phaseRecordLine('LiCoO2_166_(icsd_51182)-None'), 'LiCoO2 · SG 166 · ICSD 51182');
+  assert.equal(phaseRecordLine('Fe2O3_167_(cod_9000139)-0', 'R-3c'), 'Fe2O3, R-3c, COD 9000139');
+  assert.equal(phaseRecordLine('LiCoO2_166_(icsd_51182)-None'), 'LiCoO2, SG 166, ICSD 51182');
   assert.equal(phaseRecordLine('custom'), 'custom');
 }
 
@@ -594,13 +595,13 @@ import { databaseIdOf, distinctPhaseLabel, formatSpaceGroup, formatSymbolsInText
   const zro2 = ['ZrO2_14_(cod_1010912)-0', 'ZrO2_14_(cod_2300296)-0', 'Li2CO3_15_(cod_2310703)-0', 'ZrO2_57_(cod_9005834)-None', 'LiO8_8_(mp_mp-1235059)-0'];
   const symbol = name => ({ 14: 'P12_1/c1', 15: 'C12/c1', 57: 'Pbcm', 8: 'C1m1' })[spacegroupOfPhase(name)];
   assert.equal(databaseIdOf(zro2[4]), 'MP mp-1235059');
-  assert.equal(distinctPhaseLabel(zro2[0], zro2, symbol), 'ZrO2 · P2₁/c · COD 1010912');
-  assert.equal(distinctPhaseLabel(zro2[3], zro2, symbol), 'ZrO2 · Pbcm');
-  assert.equal(distinctPhaseLabel(zro2[2], zro2, symbol), 'Li2CO3 · C2/c');
-  assert.deepEqual(phaseLabels(zro2, symbol), ['ZrO2 (P2₁/c · COD 1010912)', 'ZrO2 (P2₁/c · COD 2300296)', 'Li2CO3', 'ZrO2 (Pbcm)', 'LiO8']);
-  assert.equal(removeRequest(zro2[0], zro2, symbol).label, 'Remove ZrO2 (P2₁/c · COD 1010912)');
+  assert.equal(distinctPhaseLabel(zro2[0], zro2, symbol), 'ZrO2, P2₁/c, COD 1010912');
+  assert.equal(distinctPhaseLabel(zro2[3], zro2, symbol), 'ZrO2, Pbcm');
+  assert.equal(distinctPhaseLabel(zro2[2], zro2, symbol), 'Li2CO3, C2/c');
+  assert.deepEqual(phaseLabels(zro2, symbol), ['ZrO2 (P2₁/c, COD 1010912)', 'ZrO2 (P2₁/c, COD 2300296)', 'Li2CO3', 'ZrO2 (Pbcm)', 'LiO8']);
+  assert.equal(removeRequest(zro2[0], zro2, symbol).label, 'Remove ZrO2 (P2₁/c, COD 1010912)');
   assert.deepEqual(removeManyRequest([zro2[4], zro2[3], zro2[0]], zro2, symbol),
-    { phases: [], remove: [zro2[4], zro2[3], zro2[0]], origin: 'remove', label: 'Remove LiO8, ZrO2 (Pbcm), ZrO2 (P2₁/c · COD 1010912)' });
+    { phases: [], remove: [zro2[4], zro2[3], zro2[0]], origin: 'remove', label: 'Remove LiO8, ZrO2 (Pbcm), ZrO2 (P2₁/c, COD 1010912)' });
   console.log('space-group format and phase identity ok');
 }
 

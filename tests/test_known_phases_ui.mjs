@@ -14,7 +14,7 @@ assert.equal(withoutPhaseSet('?phase_set=12'), '');
 
 assert.equal(
   phaseSetLabel(12, [{ formula: 'ZrO2', spacegroup: 'P2_1/c' }, { formula: 'Li2CO3' }]),
-  'Phases from Task 12: ZrO2 · P2_1/c, Li2CO3',
+  'Phases from Task 12: ZrO2 (P2_1/c), Li2CO3',
 );
 
 assert.deepEqual(knownPhaseNotes([

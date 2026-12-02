@@ -52,7 +52,7 @@ function ChartBlock({ title, note, children }) {
 function PhaseChart({ items, axis }) {
   const traces = phaseTraces(items);
   if (!traces.length) {
-    return <Alert type="info" showIcon message="Phase fractions are not available yet" description="They appear once tasks are completed. Results stored by an older version are summarised when this page is opened." />;
+    return <Alert type="info" showIcon message="Phase fractions are not available yet" />;
   }
   return <Plotly
     data={traces.map(trace => ({
@@ -78,7 +78,7 @@ function LatticeChart({ items, axis }) {
         options={LATTICE_PARAMETERS.map(key => ({ value: key, label: PARAMETER_LABEL[key] }))} /></label>
     </Space>
     {trace.y.every(value => value === null)
-      ? <Alert type="info" showIcon message={`${PARAMETER_LABEL[parameter]} is not reported for this phase.`} description="Parameters fixed by the crystal system are not listed." />
+      ? <Alert type="info" showIcon message={`${PARAMETER_LABEL[parameter]} is not reported for this phase.`} />
       : <Plotly
         data={[{ type: 'scatter', mode: 'lines+markers', name: `${plotlyPhaseLabel(selected)} — ${parameter}`, x: trace.x, y: trace.y, error_y: errorBars(trace.err), connectgaps: false }]}
         layout={baseLayout(axis, PARAMETER_LABEL[parameter], { showlegend: false })}
@@ -247,7 +247,7 @@ function SeriesDetail({ id, onName }) {
   if (data === null) {
     return <div className="dara-empty" role="alert">
       <h3>{error?.notFound ? 'Series not found' : 'The series could not be loaded'}</h3>
-      <p>{error?.notFound ? 'It may have been deleted, or the link is incomplete.' : `${error?.text} Retrying in ${error?.retryIn} s.`}</p>
+      {error?.notFound ? null : <p>{`${error?.text} Retrying in ${error?.retryIn} s.`}</p>}
       <div className="dara-empty-actions">
         {error?.notFound ? null : <Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry now</Button>}
         <Button type={error?.notFound ? 'primary' : 'default'} href="/series/">All series</Button>
@@ -330,11 +330,9 @@ function SeriesDetail({ id, onName }) {
       src={figureHref({ ...figureStyle, format: 'svg', widthMm: 170 })} /> : null}
     {figureReady ? <FigureExportDialog title="Stacked patterns figure" open={figureOpen} onClose={() => setFigureOpen(false)}
       style={figureStyle} onStyle={setFigureStyle} hrefOf={figureHref} /> : null}
-    {identifiedOnly ? <Alert type="info" showIcon message="Identifications: peak matching only, not verified by a fit"
-      description="No refined wt%, lattice parameters or Rwp to plot. Refine with Rietveld on a task page verifies its phases." /> : <>
-    {done < 2 ? <Alert type="info" showIcon message="Trend charts need at least two completed tasks."
-      description={<><a href="/results/">Results</a> shows every task's progress; <a href="/?series=1">submit another series</a>.</>} /> : null}
-    <ChartBlock title="Phase fractions" note="Relative to the modelled crystalline phases. Error bars are e.s.d.; a gap means the phase is not in that result.">
+    {identifiedOnly ? <Alert type="info" showIcon message="Refine these tasks with Rietveld to plot trends." /> : <>
+    {done < 2 ? <Alert type="info" showIcon message="Trend charts need at least two completed tasks." /> : null}
+    <ChartBlock title="Phase fractions" note="Relative to the modelled crystalline phases.">
       <PhaseChart items={items} axis={axis} />
     </ChartBlock>
     <ChartBlock title="Lattice parameters">
@@ -362,13 +360,12 @@ function SeriesList() {
   return <>
     <div className="dara-page-head"><h1>Series</h1></div>
     {data?.length ? <Typography.Paragraph type="secondary">
-      Patterns analysed one by one with the same settings. Switch on Series on the Submit page to start one.
+      Switch on Series on the Submit page to start one.
     </Typography.Paragraph> : null}
     {error ? <div className="dara-empty" role="alert"><h3>The series list could not be loaded</h3><p>{error}</p>
       <Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry</Button></div> : null}
     {error ? null : data !== undefined && !data.length ? <div className="dara-empty">
       <h3>No series yet</h3>
-      <p>Submit several patterns of one sample (for example a temperature or time series) with identical settings, then follow their phases here.</p>
       <Button type="primary" href="/?series=1">Submit a series</Button>
     </div> : data === undefined ? <Spin /> : <Table size="small" rowKey="series_id" dataSource={data} pagination={{ pageSize: 20, hideOnSinglePage: true }}
       locale={{ emptyText: <>No series have been submitted yet. <a href="/?series=1">Submit a series</a>.</> }}
@@ -385,7 +382,7 @@ function SeriesList() {
 export default function SeriesPage({ location }) {
   const id = new URLSearchParams(location.search).get('id');
   const [name, setName] = React.useState('');
-  return <Layout hasSider={false} title={id && name ? `Series · ${name}` : 'Series'}>
+  return <Layout hasSider={false} title={id && name ? `${name} series` : 'Series'}>
     {id ? <SeriesDetail id={id} onName={setName} /> : <SeriesList />}
   </Layout>;
 }

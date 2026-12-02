@@ -794,3 +794,107 @@ def test_search_candidate_cap_keeps_everything_for_an_unrankable_pattern():
     dropped, report = qr.search_candidate_cap(
         x, np.full_like(x, 100.0), {"Cc_3_(cod_3)-0": _raw_sticks(C_D, C_I)}, ["Cc_3_(cod_3)-0"], keep_rows=0)
     assert dropped == set() and report["reason_not_applied"]
+
+
+def test_a_misfit_left_inside_an_accepted_phase_does_not_pick_a_phase(monkeypatch):
+    """The measured A has more intensity in two of its lines than its card: what is left inside them
+    is not another phase. Ww (lines only there) explains more of the residual than the true minor Bb,
+    but nothing outside A's lines; the next pick is chosen outside them and reports its whole gain."""
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), ([4.10, 2.71], [1.0, 0.5], 2000, 1.0), (B_D, B_I, 300, 1.0)])
+    cands = [_cand("cod:1", "Aa", A_D, A_I), _cand("cod:2", "Bb", B_D, B_I), _cand("cod:9", "Ww", [4.10, 2.71], [1.0, 0.5])]
+    out = qr.rank(x, y, cands, wavelength="Cu")
+    assert [c["formula"] for c in out["combination"]] == ["Aa", "Bb"]
+    ctx, _ = qr._context(x, y, wavelength="Cu", wmin=None, wmax=None, excluded_ranges=None)
+    qr._subtract(ctx, qr._score(ctx, cands[0])["model"])
+    assert out["combination"][1]["gain"] == pytest.approx(qr._score(ctx, cands[1])["explained"], abs=1e-3)  # unmasked
+    monkeypatch.setattr(qr, "MASK_FWHM", 0)  # without the mask the misfit picks Ww
+    assert [c["formula"] for c in qr.rank(x, y, cands, wavelength="Cu")["combination"]][:2] == ["Aa", "Ww"]
+
+
+def test_structures_whose_sticks_fail_are_named_in_a_caveat(fetch_caches, monkeypatch):
+    tmp, use_index = fetch_caches
+    use_index(["1000001", "1000002"])
+    (tmp / "cod").mkdir()
+    for code in ("1000001", "1000002"):
+        (tmp / "cod" / f"{code}.cif").write_text(FETCH_CIF)
+
+    def simulate(path, lam, rng):
+        if "1000002" in str(path):
+            raise ValueError("Invalid CIF file with no structures!")
+        return np.array([20.0, 30.0]), np.array([100.0, 50.0]), np.array([4.4, 3.0])
+
+    monkeypatch.setattr(qr, "simulate_reflections", simulate)
+    pool = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), use_mp=False)
+    assert pool.failed == 1 and len(pool.candidates) == 1
+    assert any("could not be calculated" in c and "Li2O (cod:1000002)" in c for c in pool.caveats)
+
+
+def test_mp_pool_rows_are_kept_on_disk_for_a_day(tmp_path, monkeypatch):
+    """A restarted server lists the same MP query from disk; an expired file is queried again."""
+    from types import SimpleNamespace
+
+    from pymatgen.core import Composition
+
+    from dara import structure_db
+
+    monkeypatch.setenv("DARA_STICK_CACHE_DIR", str(tmp_path))
+    calls = []
+
+    def query(self, *, formulas=None, chemsys=None, max_structures=None, **kwargs):
+        calls.append(chemsys)
+        return [{"material_id": "mp-1", "formula_pretty": "Li2O", "symmetry": {"number": 225},
+                 "energy_above_hull": 0.0, "theoretical": False,
+                 "structure": SimpleNamespace(composition=Composition("Li2O"))}]
+
+    monkeypatch.setattr(structure_db.MaterialsProjectDatabase, "_query", query)
+    qr._MP_ROWS_MEMO.clear()
+    first = qr.mp_pool_rows(["Li", "O"], 0.05, 100)
+    qr._MP_ROWS_MEMO.clear()  # a new server process
+    assert qr.mp_pool_rows(["Li", "O"], 0.05, 100) == first and len(calls) == 1
+    files = list((tmp_path / "mp-pool").glob("*.json"))
+    assert len(files) == 1 and not list((tmp_path / "mp-pool").glob("*.tmp"))
+    data = json.loads(files[0].read_text(encoding="utf-8"))
+    files[0].write_text(json.dumps({**data, "time": data["time"] - qr.MP_MEMO_TTL_S - 1}), encoding="utf-8")
+    qr._MP_ROWS_MEMO.clear()
+    qr.mp_pool_rows(["Li", "O"], 0.05, 100)
+    assert len(calls) == 2  # expired: asked again
+    qr.mp_pool_rows(["Li", "O"], 0.05, 50)
+    assert len(calls) == 3  # another query is another file
+    qr._MP_ROWS_MEMO.clear()
+
+
+def test_a_saved_identification_keeps_the_ranking_it_was_accepted_from(tmp_path, monkeypatch):
+    """"Save identification" finds the finished job of the same pattern that ranked the accepted
+    phases; the stored ranking stands in for a new one only for the same inputs and while the
+    structures' sticks are cached."""
+    from types import SimpleNamespace
+
+    from dara.server import quick_rank_router as router_module
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "srv" / "montydb"))
+    monkeypatch.setenv("DARA_STICK_CACHE_DIR", str(tmp_path / "sticks"))
+    cif = tmp_path / "a.cif"
+    cif.write_text(FETCH_CIF)
+    monkeypatch.setattr(qr, "simulate_reflections",
+                        lambda path, lam, rng: (np.array([20.0, 30.0]), np.array([100.0, 50.0]), np.array([4.4, 3.0])))
+    qr.simulate_sticks("cod:1", cif, L1, (14.0, 86.0))  # cached as the ranking leaves it
+    pattern = SimpleNamespace(angles=[20.0, 50.0, 80.0], intensities=[1.0, 2.0, 3.0])
+    params = {"angles": [20.0, 50.0, 80.0], "intensities": [1.0, 2.0, 3.0], "wavelength": "Cu", "wmin": None,
+              "wmax": None, "excluded_ranges": None, "elements": ["Li", "O"], "use_mp": True, "library_ids": []}
+    result = {"ranking": [{"source": "cod:1"}], "combination": [{"source": "cod:1"}], "caveats": []}
+    cand = qr.Candidate(source="cod:1", formula="Li2O", spacegroup=225, path=cif)
+    router_module._JOBS.clear()
+    router_module._JOBS["j"] = {"status": "done", "candidates": [cand], "cancel": threading.Event(), "params": params,
+                                "result": result}
+    job = router_module.done_job_for(pattern, ["cod:1"])
+    assert job is router_module._JOBS["j"] and router_module.done_job_for(pattern, ["cod:2"]) is None
+    uuid = "12345678-1234-5678-1234-567812345678"
+    router_module.store_ranking(uuid, job["params"], {**result, "_candidates": [cand], "status": "done"}, [cand])
+    result_back, candidates = router_module.stored_ranking(uuid, params)
+    assert result_back == result and [c.source for c in candidates] == ["cod:1"] and candidates[0].sticks is not None
+    assert router_module.stored_ranking(uuid, {**params, "use_mp": False}) is None  # other inputs
+    kept = router_module.stored_ranking
+    router_module._JOBS.clear()
+    view = asyncio.run(router_module._start_and_wait(params, ["k"], stored=lambda: kept(uuid, params)))
+    assert view["status"] == "done" and view["combination"] == result["combination"]
+    router_module._JOBS.clear()

@@ -168,7 +168,7 @@ const summary = unexplainedSummary(classified);
 assert.equal(summary.significant, 1);
 assert.equal(summary.noise, 2);
 assert.equal(summary.total, 6);
-assert.equal(summary.text, 'Unexplained 1 significant · 2 minor · 1 instrument');
+assert.equal(summary.text, 'Unexplained 1 significant, 2 minor, 1 instrument');
 assert.equal(summary.color, 'volcano');
 assert.equal(unexplainedSummary({ counts_by_class: { noise: 3, minor: 1, significant: 0, instrument: 0, total: 4 } }).color, 'default', 'minor peaks alone are not a warning');
 assert.equal(unexplainedSummary({ counts_by_class: { noise: 3, minor: 0, significant: 0, instrument: 0 } }).text, 'Unexplained 0 significant');
@@ -179,10 +179,10 @@ assert.ok(unexplainedTooltipLines({ missing_classified: [
   { two_theta: 30, rel_height: 0.01, snr: 6, class: 'minor', hint: { formula: 'MgO' } },
 ] }).every((line, index) => index === 0 ? /consistent with Fe3O4$/.test(line) : /consistent with trace MgO$/.test(line)));
 assert.deepEqual(unexplainedTooltipLines(classified), [
-  '32.43° · 0.8% · S/N 6.1 · instrument · Kβ line of 36.00°',
-  '33.44° · 3.8% · S/N 5.4 · minor · consistent with trace Fe2O3 (R-3c)',
-  '37.65° · 0.8% · S/N 11.4 · instrument · W Lα1 line of 39.24°',
-  '46.58° · 2.7% · S/N 15.3 · significant',
+  '32.43°, 0.8%, S/N 6.1, instrument, Kβ line of 36.00°',
+  '33.44°, 3.8%, S/N 5.4, minor, consistent with trace Fe2O3 (R-3c)',
+  '37.65°, 0.8%, S/N 11.4, instrument, W Lα1 line of 39.24°',
+  '46.58°, 2.7%, S/N 15.3, significant',
   '2 weak features within noise',
 ]);
 assert.deepEqual(unexplainedTooltipLines({ counts_by_class: { noise: 1, minor: 0, significant: 0, instrument: 0 } }),

@@ -84,7 +84,7 @@ def test_groups_merge_records_but_keep_polymorphs(document):
     assert api_router.displayed_number_of(document, 3) == 3
     assert api_router.displayed_number_of(document, 9) is None
     assert versions.candidate_label(document, 1) == "Candidate 1"
-    assert versions.candidate_label(document, 0) == "Candidate 1 · other reference (cod_9012546)"
+    assert versions.candidate_label(document, 0) == "Candidate 1, other reference (cod_9012546)"
     assert versions.candidate_label(document, 2) == "Candidate 2"
 
 
@@ -153,7 +153,7 @@ def test_archive_of_a_merged_result(document, monkeypatch):
         readme = output.read("README.txt").decode()
     assert exported["search_result_number"] == 1
     assert exported["reference_variant_of"] == 1
-    assert "Selected search hypothesis: Candidate 1 · other reference (cod_9012546)" in readme
+    assert "Selected search hypothesis: Candidate 1, other reference (cod_9012546)" in readme
     assert written == [""]
 
     written.clear()
@@ -167,7 +167,7 @@ def test_table_marks_the_representative_row_for_an_adopted_merged_result(documen
     summary = api_router.summarize_document(JOB, document, persist_summary=False)
     rows = table_export.task_table_rows(4, {"review": {"selection": 0}}, summary)
     adopted = {row["candidate"] for row in rows if row["adopted"] == "yes"}
-    assert adopted == {"1 · other reference (cod_9012546)"}
+    assert adopted == {"1, other reference (cod_9012546)"}
     rows = table_export.task_table_rows(4, {"review": {"selection": 1}}, summary)
     assert {row["candidate"] for row in rows if row["adopted"] == "yes"} == {"1"}
 

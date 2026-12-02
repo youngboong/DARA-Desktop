@@ -441,3 +441,17 @@ def test_short_labels_keep_only_the_part_that_differs():
     assert short_labels(["CoO-ZnO_900C_60min", "CoO-ZnO_1000C_60min", "CoO-ZnO_1100C_60min"]) == ["900C", "1000C", "1100C"]
     assert short_labels(["sample_a", "sample_a"]) == ["sample_a", "sample_a"]  # nothing differs: names kept whole
     assert short_labels(["only one"]) == ["only one"]
+
+
+def test_jobs_are_built_off_the_event_loop_in_file_order(fake, monkeypatch):
+    """Reading and building 20 patterns takes seconds: it runs in a worker thread, so other
+    requests are served meanwhile; the jobs keep the file order."""
+    import threading
+
+    threads = []
+    build = fake.build
+    monkeypatch.setattr(series_router, "_build_job",
+                        lambda *a, **k: threads.append(threading.current_thread()) or build(*a, **k))
+    _submit(["b.xy", "a.xy"], grouped=False)
+    assert threads and threading.main_thread() not in threads
+    assert [name for name, _, _ in fake.built] == ["b.xy", "a.xy"]

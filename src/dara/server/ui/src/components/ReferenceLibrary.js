@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Typography, Upload } from 'antd';
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip, Upload } from 'antd';
 import { DeleteOutlined, UploadOutlined, WarningOutlined } from '@ant-design/icons';
 import { libraryOptionText, mpKeyTag, responseDetailText, validationText } from './libraryHelpers.mjs';
 
@@ -76,9 +76,6 @@ function LibraryManager({ library, open, onClose }) {
   };
 
   return <Modal title="Reference CIF library" open={open} onCancel={onClose} footer={null} width={900}>
-    <Typography.Paragraph type="secondary">
-      CIF files kept here can be selected for any analysis without uploading them again. Files are checked when they are added; warnings are advisory.
-    </Typography.Paragraph>
     {error ? <Alert type="error" showIcon closable message={error} onClose={() => setError('')} style={{ marginBottom: 12 }} /> : null}
     <Space wrap style={{ marginBottom: 12 }}>
       <Input placeholder="Note (optional)" value={note} onChange={event => setNote(event.target.value)} style={{ width: 280 }} maxLength={200} aria-label="Library note" />
@@ -87,7 +84,7 @@ function LibraryManager({ library, open, onClose }) {
       </Upload>
     </Space>
     <Table size="small" rowKey="id" dataSource={library.items} pagination={{ pageSize: 8, hideOnSinglePage: true }} scroll={{ x: 760 }}
-      locale={{ emptyText: 'The library is empty.' }}
+      locale={{ emptyText: 'No CIFs yet.' }}
       columns={[
         { title: 'Formula', dataIndex: 'formula', render: value => value || '—' },
         { title: 'SG', dataIndex: 'spacegroup_number', render: value => value ?? '—' },

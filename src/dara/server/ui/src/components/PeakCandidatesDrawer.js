@@ -140,7 +140,7 @@ function CandidateList({ search, peaks, limit, previewRef, onPreview, onAdd, bus
           </Space>}
           description={<Text type="secondary">
             {`${candidate.matched?.length ?? 0}/${peaks.length} peak${peaks.length === 1 ? '' : 's'}`}
-            {candidate.n_strong ? ` · ${candidate.strong_unobserved ?? 0} of ${candidate.n_strong} strong lines absent` : ''}
+            {candidate.n_strong ? `, ${candidate.strong_unobserved ?? 0} of ${candidate.n_strong} strong lines absent` : ''}
           </Text>} />
       </List.Item>;
     }} />

@@ -72,12 +72,6 @@ export function useVersions(taskId) {
   return { versions, available, loading, error, refresh, remove, baselineStale };
 }
 
-/** Version numbers below the newest that the list does not show (numbers are never reused). */
-const missingVersions = versions => {
-  const shown = new Set(versions.map(item => item.version));
-  return Array.from({ length: Math.max(0, ...shown) }, (_, i) => i + 1).filter(n => !shown.has(n));
-};
-
 const fixed = (value, digits = 2) => (value == null || !Number.isFinite(Number(value)) ? '—' : Number(value).toFixed(digits));
 
 function createdText(value) {
@@ -122,7 +116,7 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
   const isAdoptedRow = n => adopted === `version:${n}` || (n === 1 && adopted === 'best');
   const rows = versions.map(item => ({ ...item, key: item.version }));
   const columns = [
-    { title: missingVersions(versions).length ? <Tooltip title={`Not listed: ${missingVersions(versions).map(n => `v${n}`).join(', ')} (deleted, or quick checks replaced by their full refinement).`}><span>Version</span></Tooltip> : 'Version',
+    { title: 'Version',
       dataIndex: 'version', width: 90, className: 'dara-tray-code', render: (n, row) => <Space size={4} direction="vertical">
       <Tooltip title={createdText(row.created_at)}><span className="dara-code">{`v${n}`}</span></Tooltip>
       {isAdoptedRow(n) ? <span className="dara-adopted-mark">Adopted</span> : null}
@@ -130,8 +124,7 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
     { title: 'Label', dataIndex: 'label', render: (label, row) => {
       const same = sameFitAs(row, versions);
       return <>{row.version === 1 ? 'Automatic fit' : versionLabel(row, versions, symbolOf) || '—'}
-        {same ? <Tooltip title="Same phases and Rwp: this route converged on an existing fit.">
-          <Text type="secondary">{` · same fit as v${same.version}`}</Text></Tooltip> : null}</>;
+        {same ? <Text type="secondary">{` (same fit as v${same.version})`}</Text> : null}</>;
     } },
     { title: 'Origin', key: 'origin', render: (_, row) => <Space size={4} wrap>
       {originTag(row)}

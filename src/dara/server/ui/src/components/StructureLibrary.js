@@ -11,7 +11,8 @@ function EstimateLines({ estimate, status }) {
   return (
     <Descriptions size="small" column={1} bordered>
       <Descriptions.Item label="Structures">
-        {`COD ${estimate.counts.cod.toLocaleString('en-US')} · Materials Project ${estimate.mp_estimated ? '~' : ''}${estimate.counts.mp.toLocaleString('en-US')}`}
+        {`COD ${estimate.counts.cod.toLocaleString('en-US')}`}<br />
+        {`Materials Project ${estimate.mp_estimated ? '~' : ''}${estimate.counts.mp.toLocaleString('en-US')}`}
       </Descriptions.Item>
       <Descriptions.Item label="Download">{sizeText(estimate.download_mb.total)}</Descriptions.Item>
       <Descriptions.Item label="Disk space">{sizeText(estimate.disk_mb.total)}</Descriptions.Item>
@@ -69,10 +70,6 @@ export default function StructureLibrary() {
       <Button type="link" size="small" onClick={() => setOpen(true)} style={{ padding: 0 }}>Structure library</Button>
       <Modal title="Structure library" open={open} onCancel={() => setOpen(false)} footer={null} width={640}>
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            Download reference structures ahead of time: phase searches then work offline and the search-match needs no
-            simulation. Downloads resume where they stopped; nothing changes until you download.
-          </Typography.Paragraph>
           {error ? <Alert type="error" showIcon message={error} /> : null}
           {!overview && !error ? <Spin /> : null}
           {overview && !overview.mp_configured ? (

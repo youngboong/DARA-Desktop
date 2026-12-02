@@ -264,12 +264,27 @@ export function batchRowView(entry) {
 }
 
 /**
- * Whether every file of `keys` is kept by the finished "Identify all" `batch` (each was saved as a
- * task: `rows[key].taskId`), so leaving the page loses none of them. False while the batch runs, without
- * a batch, or when a file was never sent (its upload failed, or it was added afterwards).
+ * Whether every file of `keys` is kept by the "Identify all" `batch` (each was saved as a task:
+ * `rows[key].taskId`), so leaving the page loses none of them; the tasks run on the server. False
+ * without a batch, or when a file was not sent (yet, or its upload failed, or it was added afterwards).
  */
 export function batchKept(batch, keys) {
-  return Boolean(batch && !batch.running && keys?.length && keys.every(key => batch.rows?.[key]?.taskId != null));
+  return Boolean(batch && keys?.length && keys.every(key => batch.rows?.[key]?.taskId != null));
+}
+
+/**
+ * What leaving the Submit page would lose. `unload`: a reload or a closed tab asks first (with the
+ * browser's own text). `inApp`: the text of the app's "Leave this page?", or null to leave at once.
+ * A submission on its way (`submitting`) goes on when the page is left inside the app (the request
+ * is not tied to the page), but a reload stops it. "Identify all" and "Verify selected" send file by
+ * file from this page (`batch` rows still queued or sending, `verifying`): leaving skips the rest.
+ */
+export function submitLeave({ loaded = false, ranking = false, files = false, submitting = false, batch = null, verifying = false } = {}) {
+  const sending = verifying || Boolean(batch?.running && Object.values(batch.rows || {}).some(row => ['queued', 'sending'].includes(row?.state)));
+  if (sending) return { unload: true, inApp: 'Files not sent yet are skipped.' };
+  if (submitting) return { unload: true, inApp: null };
+  if (!loaded && !ranking) return { unload: false, inApp: null };
+  return { unload: true, inApp: `The loaded ${files ? 'files' : 'pattern'}${ranking ? ', the settings and the search-match ranking are' : ' and the settings are'} not kept.` };
 }
 
 /**

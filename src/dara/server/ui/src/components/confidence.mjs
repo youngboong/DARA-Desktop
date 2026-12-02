@@ -202,7 +202,7 @@ export const figureHref = (api, taskId, format, selection, hkl = false, widthMm 
 /** The figure files of the Download menus: each format at double- and single-column width. */
 export const FIGURE_FILES = ['png', 'svg', 'pdf'].flatMap(format => [170, 85].map(widthMm => ({
   key: `figure:${format}:${widthMm}`, format, widthMm,
-  label: `${format === 'png' ? 'PNG, 600 dpi' : format.toUpperCase()} · ${widthMm} mm (${widthMm === 170 ? 'double' : 'single'} column)`,
+  label: `${format === 'png' ? 'PNG, 600 dpi' : format.toUpperCase()}, ${widthMm} mm (${widthMm === 170 ? 'double' : 'single'} column)`,
 })));
 
 export const exportHref = (api, taskId, format, selection) =>
@@ -268,7 +268,7 @@ export function unexplainedSummary(diagnostics) {
     `${significant} significant`,
     minor ? `${minor} minor` : null,
     instrument ? `${instrument} instrument` : null,
-  ].filter(Boolean).join(' · ')}`;
+  ].filter(Boolean).join(', ')}`;
   return { significant, minor, instrument, noise, total, text, color: significant ? 'volcano' : 'default' }; // minor peaks alone do not change the verdict: no warning colour
 }
 
@@ -281,15 +281,15 @@ export function unexplainedTooltipLines(diagnostics) {
     .filter(entry => entry && entry.class !== 'noise' && finite(entry.two_theta))
     .sort((a, b) => Number(a.two_theta) - Number(b.two_theta))
     .map(entry => {
-      let line = `${fixed(entry.two_theta, 2)}° · ${fixed(Number(entry.rel_height) * 100, 1)}% · S/N ${fixed(entry.snr, 1)} · ${entry.class}`;
+      let line = `${fixed(entry.two_theta, 2)}°, ${fixed(Number(entry.rel_height) * 100, 1)}%, S/N ${fixed(entry.snr, 1)}, ${entry.class}`;
       const hint = entry.hint;
       if (hint && hint.formula) {
         // "trace" only for minor peaks: a significant peak is not a trace amount
-        line += ` · consistent with ${entry.class === 'minor' ? 'trace ' : ''}${hint.formula}${hint.spacegroup_symbol ? ` (${hint.spacegroup_symbol})` : ''}`;
+        line += `, consistent with ${entry.class === 'minor' ? 'trace ' : ''}${hint.formula}${hint.spacegroup_symbol ? ` (${hint.spacegroup_symbol})` : ''}`;
       }
       const attribution = entry.attribution;
       if (attribution && finite(attribution.parent_two_theta)) {
-        line += ` · ${attribution.type === 'kbeta' ? 'Kβ' : 'W Lα1'} line of ${fixed(attribution.parent_two_theta, 2)}°`;
+        line += `, ${attribution.type === 'kbeta' ? 'Kβ' : 'W Lα1'} line of ${fixed(attribution.parent_two_theta, 2)}°`;
       }
       return line;
     });

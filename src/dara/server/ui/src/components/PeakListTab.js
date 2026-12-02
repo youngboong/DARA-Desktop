@@ -58,7 +58,7 @@ const phaseText = (row, labelOf = null) => {
   const own = labelOf?.(row.phase);
   if (own) return own;
   const label = row.phase_label || row.phase; const sg = spacegroupOfPhase(row.phase);
-  return sg && !String(label).includes('·') ? `${label} (SG ${sg})` : label;
+  return sg && !/ · |, /.test(String(label)) ? `${label} (SG ${sg})` : label;
 };
 
 // The instrument FWHM is remembered per instrument profile; the page works without storage.
@@ -160,10 +160,6 @@ export default function PeakListTab({ taskId, sel, active, phaseLabel = null, id
         : shown === 'cell' ? <CellRefinementView taskId={taskId} sel={sel} model={shiftModel} active={active} onPhases={onCellPhases} phaseLabel={phaseLabel} />
           : <CalculatedReflections taskId={taskId} sel={sel} active={active} widths={!identification} />}
     {measurable && advanced ? <FwhmCurveDialog profile={profile} open={curveOpen} onClose={() => setCurveOpen(false)} onChange={curveChanged} /> : null}
-    {/* An identification shows the RIR amounts and Scherrer sizes in its Phases tab already. */}
-    {advanced ? null : <Text className="dara-footnote" style={{ marginTop: 12 }}>
-      {identification ? 'Size / strain per peak and the unit cell from the peak positions: turn on Advanced analysis tools in the Help menu.'
-        : 'Crystallite size, unit cell, RIR and Le Bail: turn on Advanced analysis tools in the Help menu.'}</Text>}
   </PhaseLabels.Provider>;
 }
 
@@ -198,8 +194,6 @@ function ObservedPeaks({ taskId, query, onResponse, active }) {
 
   const rows = (body.rows || []).map((row, index) => ({ ...row, key: index, number: index + 1 }));
   const unassigned = rows.filter(row => !row.phase).length;
-  // the summary banner counts significant and minor unexplained peaks; noise-level ones are unassigned too
-  const counted = rows.filter(row => ['significant', 'minor'].includes(row.unexplained_class)).length;
   const shown = filter === 'all' ? rows : rows.filter(row => (filter === 'assigned') === Boolean(row.phase));
   const columns = [
     { title: '#', dataIndex: 'number', className: 'dara-num', sorter: byNumber('number') },
@@ -213,7 +207,7 @@ function ObservedPeaks({ taskId, query, onResponse, active }) {
     { title: 'Phase', key: 'phase', sorter: (a, b) => Number(Boolean(a.phase)) - Number(Boolean(b.phase)) || String(a.phase_label).localeCompare(String(b.phase_label)),
       render: (_, row) => (row.phase ? <ChemicalFormula formula={phaseText(row, labelOf)} />
         : <span style={{ color: 'var(--dara-review)' }}>{row.unexplained_class ? `Unexplained (${row.unexplained_class})` : 'Unassigned'}</span>) },
-    { title: <Tooltip title="Indices of the nearest reflection, in the database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
+    { title: <Tooltip title="Nearest reflection within max(0.1°, its calculated FWHM), in the database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
       render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ?? <Text type="secondary">—</Text>}</span> },
     { title: <Tooltip title="Observed − calculated 2θ of the assigned reflection"><span>Δ2θ (°)</span></Tooltip>, dataIndex: 'delta_two_theta_deg', className: 'dara-num',
       sorter: (a, b) => Math.abs(a.delta_two_theta_deg ?? 1e9) - Math.abs(b.delta_two_theta_deg ?? 1e9), render: fixed(3) },
@@ -222,14 +216,13 @@ function ObservedPeaks({ taskId, query, onResponse, active }) {
     <div className="dara-toolbar">
       <Radio.Group size="small" optionType="button" value={filter} onChange={event => setFilter(event.target.value)} aria-label="Filter by assignment"
         options={[{ value: 'all', label: 'All' }, { value: 'assigned', label: 'Assigned' }, { value: 'unassigned', label: 'Unassigned' }]} />
-      <Text type="secondary" className="dara-num">{`${rows.length} peak${rows.length === 1 ? '' : 's'}, ${unassigned} unassigned${body.rows?.some(row => 'unexplained_class' in row) ? ` (${counted} counted as unexplained in the summary)` : ''}`}</Text>
+      <Text type="secondary" className="dara-num">{`${rows.length} peak${rows.length === 1 ? '' : 's'}, ${unassigned} unassigned`}</Text>
       <Button size="small" icon={<DownloadOutlined />} href={`${API}/task/${taskId}/observed-peaks.csv?${query}`}>Download CSV</Button>
     </div>
     <div className="dara-fit-table">
       <Table size="small" rowKey="key" dataSource={shown} columns={columns} scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
-    <Text className="dara-footnote">Each peak is assigned to the nearest reflection within max(0.1°, its calculated FWHM).</Text>
   </>;
 }
 

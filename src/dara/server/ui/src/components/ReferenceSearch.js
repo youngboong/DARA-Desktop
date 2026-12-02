@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, Input, Space, Tag, Tooltip, Typography, Upload } from 'antd';
+import { Alert, Button, Input, Space, Tag, Typography, Upload } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import { API, requestJson } from './QuickRefineProgress';
 import ChemicalFormula from './ChemicalFormula';
@@ -78,9 +78,9 @@ export default function ReferenceSearch({ onAdd, busy = false }) {
       {items.map(item => <div key={item.source} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', borderBottom: '1px solid var(--dara-border)' }}>
         <span style={{ flex: 1, minWidth: 0 }}>
           <strong><ChemicalFormula formula={item.formula || item.ref} /></strong>
-          <Text type="secondary">{` · ${item.spacegroup_number ? `SG ${item.spacegroup_number}` : 'SG ?'} · ${item.database} ${item.database_id || ''}`}</Text>
-          {item.e_hull != null ? <Tooltip title="Energy above hull (eV/atom) of the matching Materials Project entry"><Text type="secondary">{` · E_hull ${Number(item.e_hull).toFixed(3)}`}</Text></Tooltip> : null}
-          {(item.source.startsWith('cod:') || item.source.startsWith('mp:')) && !item.cached ? <Tooltip title={item.source.startsWith('mp:') ? 'Downloaded from Materials Project when added' : 'Downloaded from crystallography.net when added'}><Tag style={{ marginLeft: 6 }}>download</Tag></Tooltip> : null}
+          <Text type="secondary">{`, ${item.spacegroup_number ? `SG ${item.spacegroup_number}` : 'SG ?'}, ${item.database} ${item.database_id || ''}`}</Text>
+          {item.e_hull != null ? <Text type="secondary">{`, E_hull ${Number(item.e_hull).toFixed(3)} eV/atom`}</Text> : null}
+          {(item.source.startsWith('cod:') || item.source.startsWith('mp:')) && !item.cached ? <Tag style={{ marginLeft: 6 }}>download</Tag> : null}
         </span>
         <Button size="small" loading={adding === item.source} disabled={busy || (adding && adding !== item.source)} onClick={() => add(item)}>Add</Button>
       </div>)}

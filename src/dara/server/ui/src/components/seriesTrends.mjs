@@ -17,18 +17,18 @@ const escapeHtml = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&l
 const SPACE_GROUP = /^[PIFCRAB][0-9abcdemn\-_/:₀-₉]+$/;
 
 /**
- * A phase label ("Fe2O3 · R-3c") as Plotly text: formula digits as subscripts, the space group as
+ * A phase label ("Fe2O3, R-3c"; " · " in labels stored before) as Plotly text: formula digits as subscripts, the space group as
  * International Tables print it (italic letters, screw subscripts, an overbar as a combining macron).
  */
 export function plotlyPhaseLabel(label) {
-  return String(label || '').split(' · ').map(segment => {
+  return String(label || '').split(/ · |, /).map(segment => {
     if (SPACE_GROUP.test(segment) && (/[0-9\-_/]/.test(segment) || segment.length >= 4)) {
       return spaceGroupParts(segment).map(part => (part.kind === 'italic' ? `<i>${escapeHtml(part.text)}</i>`
         : part.kind === 'screw' ? `<sub>${escapeHtml(part.text)}</sub>` : part.kind === 'bar' ? `${escapeHtml(part.text)}\u0304`
           : escapeHtml(part.text))).join('');
     }
     return /[a-z]{2}/.test(segment) ? escapeHtml(segment) : escapeHtml(segment).replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>');
-  }).join(' · ');
+  }).join(', ');
 }
 
 // The quantity a series variable's unit measures, for the axis title ("Temperature (°C)").

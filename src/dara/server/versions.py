@@ -77,10 +77,12 @@ def display_label(record: dict | None) -> str | None:
     """Stored label, except the old "All phases refined (from vN)": vN is the quick check that
     was removed once refined, so it is shown as what that quick check did instead."""
     label = (record or {}).get("label")
+    if label and label.endswith(" · all phases refined"):  # stored before the comma form
+        return label[: -len(" · all phases refined")] + ", all phases refined"
     if not label or not _REFINED_FROM_RE.match(label):
         return label
     added = [stem.split("_")[0] or stem for stem in ((record.get("origin") or {}).get("added") or [])]
-    return f"Added {', '.join(added)} · all phases refined" if added else "All phases refined"
+    return f"Added {', '.join(added)}, all phases refined" if added else "All phases refined"
 
 
 def parse_selection(value: Any):
@@ -288,13 +290,13 @@ def reference_record(name) -> str:
 def merged_label(number: int, index: int, differing_phases) -> str:
     """Label of stored result ``index`` merged into displayed candidate ``number``.
 
-    ``Candidate 1 · other reference (cod_1010004)`` when it refines other database records
+    ``Candidate 1, other reference (cod_1010004)`` when it refines other database records
     (``differing_phases``, as in ``merged_results``); ``Candidate 1 (stored #2)`` when only
     the phase order differs. The UI (versions.mjs) uses the same wording.
     """
     if differing_phases:
         records = ", ".join(reference_record(name) for name in differing_phases)
-        return f"Candidate {number} · other reference ({records})"
+        return f"Candidate {number}, other reference ({records})"
     return f"Candidate {number} (stored #{index + 1})"
 
 

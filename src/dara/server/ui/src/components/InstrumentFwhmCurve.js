@@ -41,7 +41,7 @@ function CurveReport({ curve, fresh }) {
   const rows = [
     ['U', esdText(curve.u, curve.u_esd)], ['V', esdText(curve.v, curve.v_esd)], ['W', esdText(curve.w, curve.w_esd)],
     ['Peaks used', curve.peak_count ?? '—'], ['RMS (°)', curve.rms_deg == null ? '—' : Number(curve.rms_deg).toFixed(4)],
-    ['Range', curveRangeText(curve) || '—'], ['Standard', [curve.standard, curve.wavelength].filter(Boolean).join(' · ')],
+    ['Range', curveRangeText(curve) || '—'], ['Standard', [curve.standard, curve.wavelength].filter(Boolean).join(', ')],
     ['Pattern', curve.pattern || '—'], ['Measured on', curve.measured_on || '—'],
   ];
   return <>
@@ -110,11 +110,10 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
       okText="Remove" okButtonProps={{ danger: true }} onConfirm={remove}><Button danger disabled={busy}>Remove curve</Button></Popconfirm> : null,
     <Button key="again" onClick={() => { setMeasuring(true); setError(''); }}>Measure again…</Button>,
     <Button key="close" type="primary" onClick={onClose}>Close</Button>].filter(Boolean);
-  return <Modal title={`Instrument FWHM curve · ${profileLabel}`} open={open} width={600} onCancel={onClose} footer={stored === undefined ? null : footer} destroyOnClose>
+  return <Modal title={`Instrument FWHM curve of ${profileLabel}`} open={open} width={600} onCancel={onClose} footer={stored === undefined ? null : footer} destroyOnClose>
     <p className="dara-footnote" style={{ marginBottom: 12 }}>
-      A line-broadening standard (LaB6, Si or corundum: large, strain-free crystallites) broadens its peaks by the instrument alone.
-      DARA fits its peak widths with the Caglioti curve FWHM² = U·tan²θ + V·tanθ + W and stores the curve for this instrument profile;
-      each sample peak is then corrected with the width at its own angle.
+      Measure a line-broadening standard (LaB6, Si or corundum: large, strain-free crystallites); each sample peak is then corrected
+      with the instrument width at its own angle.
     </p>
     {stored === undefined ? <Spin /> : null}
     {measuring ? <div className="dara-toolbar" style={{ alignItems: 'flex-end' }}>

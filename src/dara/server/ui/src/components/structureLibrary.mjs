@@ -39,14 +39,14 @@ export function progressPercent(line) {
   return Math.min(100, Math.round((100 * line.done) / line.total));
 }
 
-/** "12 of 20 167 · 2 h 10 min left" for a progress line. */
+/** "12 of 20 167, 2 h 10 min left" for a progress line. */
 export function progressText(line) {
   if (!line) return '';
   const parts = [];
   if (Number.isFinite(line.total) && line.total > 0) parts.push(`${line.done.toLocaleString('en-US')} of ${line.total.toLocaleString('en-US')}`);
   if (Number.isFinite(line.eta_s) && line.eta_s > 0) parts.push(`${durationText(line.eta_s / 60).replace('about ', '')} left`);
   if (line.message) parts.push(line.message);
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
 /** Cached / total line of a status block ("COD 1 171 of 20 167"). */

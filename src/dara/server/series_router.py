@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
@@ -157,7 +158,9 @@ async def submit_series(
             detail=f"Duplicate file names in the series: {', '.join(duplicates)}",
         )
 
-    try:
+    phase_set = None
+
+    def build_jobs():  # pattern files and CIFs parsed in a worker thread: 20 files take ~20 s
         cifs = []
         if additional_phases:
             with tempfile.TemporaryDirectory() as temp_dir:
@@ -191,10 +194,8 @@ async def submit_series(
             "screening_timeout_s": screening_timeout_s,
             "max_analysis_minutes": max_analysis_minutes,
         }
-        if phase_set_task_id is not None:  # every file of the series gets the same exact structures
-            from dara.server.api_router import resolve_phase_set
-
-            fields["phase_set_cifs"] = await resolve_phase_set(phase_set_task_id)
+        if phase_set is not None:  # every file of the series gets the same exact structures
+            fields["phase_set_cifs"] = phase_set
             fields["phase_set_from"] = phase_set_task_id
         jobs = []
         for upload, filename in zip(files, filenames):
@@ -219,6 +220,14 @@ async def submit_series(
                 raise _prefixed(exc, filename) from exc
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"{filename}: {exc}") from exc
+        return jobs
+
+    try:
+        if phase_set_task_id is not None:
+            from dara.server.api_router import resolve_phase_set
+
+            phase_set = await resolve_phase_set(phase_set_task_id)
+        jobs = await asyncio.to_thread(build_jobs)
     except HTTPException:
         raise
     except Exception as exc:

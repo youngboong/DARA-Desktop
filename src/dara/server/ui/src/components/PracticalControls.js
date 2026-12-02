@@ -26,13 +26,6 @@ export function RefinementControlsEditor({ value = DEFAULT_CONTROLS, onChange, b
   </section>;
 }
 
-const clock = seconds => {
-  const total = Math.max(0, Math.round(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const rest = String(total % 60).padStart(2, '0');
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${String(minutes).padStart(2, '0')}:${rest}`;
-};
 // The stage can hold a raw job state (e.g. FIZZLED) when no progress file was written; never show the code.
 const stageText = data => {
   if (data.status === 'READY') return 'Waiting for the analyses ahead to finish';
@@ -89,10 +82,8 @@ export function TaskProgress({ taskId, onStatusChange, queuePosition = null }) {
       {['READY','RUNNING','CANCELLING'].includes(data.status) ? <Button danger loading={busy} disabled={data.status === 'CANCELLING'} onClick={cancel}>{data.status === 'CANCELLING' ? 'Stopping…' : queued ? 'Remove from queue' : 'Stop analysis'}</Button> : null}
       {data.completed_candidates > 0 ? <Button href={`${API}/task/${taskId}/checkpoints`}>Download completed candidates ({data.completed_candidates})</Button> : null}
     </Space>
-    {Number.isFinite(data.elapsed_s) ? <p style={{ marginTop: 8, marginBottom: 0 }}>Elapsed {clock(data.elapsed_s)}{Number.isFinite(data.budget_s) ? ` / limit ${clock(data.budget_s)}` : ''}</p> : null}
     {data.total > 0 && ['FIZZLED','CANCELLED'].includes(data.status) ? <p>{`${data.status === 'CANCELLED' ? 'Cancelled' : 'Failed'} after ${data.completed} of ${data.total} candidate attempts.`}</p> : null}
     {data.total > 0 && !['FIZZLED','CANCELLED'].includes(data.status) ? <><Progress percent={Math.round(100 * data.completed / data.total)} status={data.status === 'RUNNING' ? 'active' : 'normal'} /><p>{data.stage === 'Screening reference phases' ? `${data.completed} / ${data.total} references screened` : `${data.completed} / ${data.total} candidate attempts finished (not overall progress)`}{Number.isFinite(data.eta_s) ? etaText(data.eta_s) : ''}.</p></> : null}
-    {data.completed_candidates > 0 ? <p>Checkpoints contain completed refinements only, numbered by execution order; final ranking may change.</p> : null}
   </section>;
 }
 
@@ -223,7 +214,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
     <Modal title="Calibrate the profile with a standard" open={open} width={560} onCancel={() => setOpen(false)}
       onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
       okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
-      <p>DARA fits the detector width (DetW) of “{profile}” to a measured line-profile standard: up to six profile compiles, each followed by a refinement without sample broadening. The best DetW is saved as a new profile; the original stays unchanged. This takes about 40 minutes and continues on the server when you close this window.</p>
+      <p>Fits the detector width (DetW) of “{profile}” to a measured line-profile standard and saves the best as a new profile; the original stays unchanged. Takes about 40 minutes and continues on the server when you close this window.</p>
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
           options={[{ value: 'LaB6', label: 'LaB6 (Pm-3m)' }, { value: 'Si', label: 'Si (Fd-3m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
@@ -232,11 +223,11 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
         <div>Measured standard pattern<br /><FilePick file={file} onChange={setFile} accept={PATTERN_FILES} label="Select the standard pattern file" /></div>
       </Space> : null}
       {running ? <><Progress percent={Math.round(100 * job.completed / job.total)} status="active" />
-        <p>{`“${job.profile}” with ${job.standard}: `}{job.completed} / {job.total} profile compiles finished (3–15 min each; smaller DetW takes longer).</p>
-        {statusError ? <Alert type="warning" showIcon message={`Status not updated: ${statusError}. Retrying every 5 s; the calibration continues on the server.`} /> : null}</> : null}
+        <p>{`“${job.profile}” with ${job.standard}: `}{job.completed} / {job.total} profile compiles finished.</p>
+        {statusError ? <Alert type="warning" showIcon message={`Status not updated: ${statusError}. The calibration continues on the server.`} /> : null}</> : null}
       {job?.status === 'failed' ? <Alert type="error" showIcon message="Calibration failed" description={job.error} /> : null}
       {fit ? <Alert type="success" showIcon message={`Saved and selected: ${result.label}`}
-        description={<>DetW {fit.detw_start} → {fit.detw} mm · Rwp {fit.rwp_start.toFixed(2)} → {fit.rwp.toFixed(2)} %<br />
+        description={<>DetW {fit.detw_start} → {fit.detw} mm, Rwp {fit.rwp_start.toFixed(2)} → {fit.rwp.toFixed(2)} %<br />
           Apparent crystallite size of the standard: {fit.apparent_size_nm ? `${Math.round(fit.apparent_size_nm)} nm` : 'not determined'}.
           A small size means instrument broadening is still missing from the profile.<br />
           {job.fwhm_curve ? (job.fwhm_curve.usable
@@ -284,7 +275,7 @@ export function InstrumentManager({ onRegistered, buttonLabel = 'Register instru
   };
   return <><Button size={buttonSize} onClick={() => setOpen(true)}>{buttonLabel}</Button>
     <Modal title="Register an instrument profile" open={open} width={640} onCancel={() => !busy && setOpen(false)} onOk={submit}
-      okText={mode === 'build' ? (busy ? 'Compiling (up to about 10 min)…' : 'Build profile') : 'Register'} confirmLoading={busy} destroyOnClose>
+      okText={mode === 'build' ? (busy ? 'Compiling…' : 'Build profile') : 'Register'} confirmLoading={busy} destroyOnClose>
       <Radio.Group value={mode} onChange={e => setMode(e.target.value)} optionType="button" disabled={busy} style={{marginBottom:16}}
         options={[{label:'Instrument setup', value:'build'}, {label:'Upload GEQ file', value:'upload'}]} />
       <Alert showIcon type="warning" message="A profile is not a calibration." style={{marginBottom:16}}

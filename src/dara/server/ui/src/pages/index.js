@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
-import { Alert, AutoComplete, Button, Form, Input, InputNumber, message, Modal, Radio, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from 'antd';
+import { Alert, AutoComplete, Button, Form, Input, InputNumber, message, Modal, Radio, Select, Space, Switch, Table, Tag, Typography, Upload } from 'antd';
 import { CloseOutlined, FileOutlined, MinusCircleOutlined, PlusOutlined, RightOutlined, UploadOutlined } from '@ant-design/icons';
 import { CalibrateProfile, DEFAULT_CONTROLS, InstrumentManager, RefinementControlsEditor } from '../components/PracticalControls';
-import { detailMessage, qualityAlertItems, qualityStatText, wavelengthMismatch } from '../components/dataQuality.mjs';
+import { detailMessage, qualityAlertItems, wavelengthMismatch } from '../components/dataQuality.mjs';
 import { MpKeyStatus, ReferenceLibraryField, useReferenceLibrary } from '../components/ReferenceLibrary';
 import { MAX_SERIES_FILES, seriesPreviewRows } from '../components/seriesTrends.mjs';
 import { COMMON_STANDARDS } from '../components/InternalStandardCard';
@@ -13,14 +13,13 @@ import { curveText } from '../components/instrumentCurve.mjs';
 import useAdvancedTools from '../components/useAdvancedTools';
 import {
   advancedChanges, batchKept, batchName, batchRowView, checkElements, forgetRemembered, hexId, limiter, previewShape, readRecentElements, readRemembered,
-  fileChemistryPlan, rememberElements, runAfterSuccess, unrecognisedTokens, writeRemembered,
+  fileChemistryPlan, rememberElements, runAfterSuccess, submitLeave, unrecognisedTokens, writeRemembered,
 } from '../components/submitHelpers.mjs';
 import { phaseSetIdFromSearch, phaseSetLabel, withoutPhaseSet } from '../components/knownPhases.mjs';
 // explicit .js: on case-insensitive disks webpack would resolve quickRanking.mjs / structureLibrary.mjs first
 import QuickRankingWorkspace, { QuickRankingSummary, useQuickRanking } from '../components/QuickRanking.js';
 import StructureLibrary from '../components/StructureLibrary.js';
 import { setLeaveGuard } from '../components/leaveGuard.mjs';
-import { NOT_VERIFIED } from '../components/identification.mjs';
 import { MiddleText } from '../components/ResultColumns';
 
 const URL = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8001/api';
@@ -80,12 +79,9 @@ const Container = styled.div`
   .dara-run-summary dt { color: var(--dara-text-secondary); }
   .dara-run-summary dd { margin: 0; overflow-wrap: anywhere; }
   .dara-run-summary .missing { color: var(--dara-text-hint); }
-  .dara-run-hint { margin: 0 0 16px; color: var(--dara-text-hint); font-size: var(--dara-font-13); }
   .dara-run-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding-bottom: 16px; }
   .dara-run-actions.single { grid-template-columns: minmax(0, 1fr); }
-  /* The time an action costs sits in its label: "Search-match · seconds", "Run analysis · about 16 min". */
-  .dara-run-actions .ant-btn .cost { margin-left: 6px; font-size: var(--dara-font-13); opacity: 0.85; }
-  /* Two actions side by side at 1366 px: the labels with their time cost fit without clipping. */
+  /* Two actions side by side at 1366 px: the labels fit without clipping. */
   .dara-run-actions .ant-btn-lg { padding-left: 8px; padding-right: 8px; }
   .dara-run-action-note { margin: 4px 0 0; color: var(--dara-text-hint); font-size: var(--dara-font-12); }
   .dara-run-summary .invalid { color: var(--dara-fail); }
@@ -210,9 +206,11 @@ const formatDuration = seconds => {
 };
 const ESTIMATE_ALERT_TYPE = { ok: 'info', long: 'warning', very_long: 'error', unknown: 'info' };
 
+// Shown only when it changes the decision: a long run, a reached MP limit or formulas without a structure.
 function EstimateAlert({ estimate, loading, prefilter }) {
-  if (!estimate) return loading ? <Alert type="info" showIcon message="Estimating candidates and run time..." style={{ marginBottom: 16 }} /> : null;
+  if (!estimate) return null;
   const { candidates = {}, runtime_s: runtime, suggestions = [], level } = estimate;
+  if (!['long', 'very_long'].includes(level) && !candidates.mp_capped && !candidates.no_cod_formulas?.length) return null;
   let message = null;
   if (candidates.expected_after_dedup != null) {
     const parts = [];
@@ -305,7 +303,7 @@ function Submission() {
   // file's suggestions (instrument, radiation, elements) are applied again on the defaults.
   const resetToDefaults = () => confirm({
     title: 'Reset to defaults?',
-    content: 'The settings remembered from your last submission in this browser are forgotten. The loaded pattern stays.',
+    content: 'The settings of your last submission are forgotten. The loaded pattern stays.',
     okText: 'Reset', cancelText: 'Cancel',
     onOk() {
       const kept = form.getFieldsValue(['pattern_file', 'series_files', 'series_name', 'sample']);
@@ -336,7 +334,8 @@ function Submission() {
   const [verifyKeys, setVerifyKeys] = useState([]); // identified files ticked for "Verify selected with Rietveld"
   const [verifying, setVerifying] = useState(false);
   const batchRun = useRef(0); // a new batch, a switch of the file mode or leaving the page stops the running one
-  useEffect(() => () => { batchRun.current += 1; }, []);
+  const mounted = useRef(true); // false once the page is left; a submission on its way still reports
+  useEffect(() => () => { batchRun.current += 1; mounted.current = false; }, []);
   const updateBatchRow = (key, entry) => setBatch(previous => (previous
     ? { ...previous, rows: { ...previous.rows, [key]: { ...previous.rows[key], ...entry } } } : previous));
   // "Submit a series" from the Series page opens the form in series mode.
@@ -350,7 +349,6 @@ function Submission() {
   const library = useReferenceLibrary();
   const [estimate, setEstimate] = useState(null);
   const [estimating, setEstimating] = useState(false);
-  const [estimateFailed, setEstimateFailed] = useState(false);
   const referenceIds = useRef([]); // structures picked in the quick ranking, sent once by onSubmit
   const watchedMode = Form.useWatch('analysis_mode', form);
   const watchedElements = Form.useWatch('elements', form);
@@ -410,7 +408,6 @@ function Submission() {
     const mode = watchedMode || DEFAULT_MODE;
     const { symbols: elementSymbols, error: elementError } = checkElements(watchedElements);
     const precursorList = splitList(watchedPrecursors);
-    setEstimateFailed(false);
     // The candidate and run-time estimate is the Rietveld run's; a search-match takes seconds.
     if (mode === 'search_match' || elementError || (mode === 'elemental' && !elementSymbols.length && !precursorList.length) || (mode !== 'elemental' && !precursorList.length)) {
       setEstimate(null);
@@ -440,7 +437,7 @@ function Submission() {
       })
         .then(response => response.ok ? response.json() : Promise.reject(new Error('Estimate unavailable')))
         .then(data => { setEstimate(data); setEstimating(false); })
-        .catch(error => { if (error.name !== 'AbortError') { setEstimate(null); setEstimating(false); setEstimateFailed(true); } });
+        .catch(error => { if (error.name !== 'AbortError') { setEstimate(null); setEstimating(false); } });
     }, 600);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [watchedMode, watchedElements, watchedPrecursors, watchedUseCod, watchedUseMp, watchedEHull, watchedMaxMp,
@@ -790,13 +787,12 @@ function Submission() {
     quick.open();
   };
   // Leaving with a pattern or a ranking on the page asks first (refresh, closing the tab, another site).
-  // Series files saved as tasks by a finished "Identify all" are kept: leaving then loses nothing.
+  // Series files saved as tasks by "Identify all" are kept: leaving then loses nothing. A submission
+  // on its way goes on when the header leaves the page (submitLeave).
   const seriesKept = batchKept(batch, (seriesFiles || []).map(fileKey));
-  const unsaved = Boolean(watchedPattern || ((seriesFiles || []).length && !seriesKept) || batch?.running || verifying
-    || quick.ranked || quick.state.status === 'pending');
-  const leaveText = batch?.running || verifying ? 'Files still being sent are not saved.'
-    : `The loaded ${seriesMode ? 'files' : 'pattern'}${quick.ranked || quick.state.status === 'pending'
-      ? ', the settings and the search-match ranking' : ' and the settings'} on this page are not kept.`;
+  const { unload: unsaved, inApp: leaveText } = submitLeave({
+    loaded: Boolean(watchedPattern || ((seriesFiles || []).length && !seriesKept)), files: seriesMode,
+    ranking: Boolean(quick.ranked || quick.state.status === 'pending'), submitting: spinning, batch, verifying });
   useEffect(() => {
     if (!unsaved) return undefined;
     const warn = event => { if (!leaving.current) { event.preventDefault(); event.returnValue = ''; } };
@@ -1060,10 +1056,11 @@ function Submission() {
     formData.append('excluded_ranges', JSON.stringify(completeRanges(values.excluded_ranges)));
     (values.additional_phases || []).forEach(file => formData.append('additional_phases', uploadFile(file)));
 
-    const abortControl = new AbortController();
     setMsg(null);
-    setSpinning(true);
     submitting.current = true;
+    // Once sent, the request goes on when the page is left inside the app: its outcome is then a message.
+    const report = text => (mounted.current ? setMsg(text) : message.error(`Not submitted: ${text}`, 10));
+    const onPage = steps => (mounted.current ? steps : []);
     // The returned promise resolves to whether the server accepted the task, once every dialog is closed.
     let submitted = false;
     let finish;
@@ -1073,7 +1070,7 @@ function Submission() {
     const remembered = { ...form.getFieldsValue(true), ...(rememberedMode ? { analysis_mode: rememberedMode } : {}) };
     const send = confirmedWavelength => {
       if (confirmedWavelength) formData.set('confirm_wavelength', 'true');
-      return fetch(`${URL}${seriesMode ? '/submit-series' : '/submit'}`, { method: 'POST', body: formData, signal: abortControl.signal })
+      return fetch(`${URL}${seriesMode ? '/submit-series' : '/submit'}`, { method: 'POST', body: formData })
         .then(response => response.json())
         .then(data => {
           // Once the server confirms the submission, UI follow-up failures must never be reported as a failed submission.
@@ -1084,7 +1081,7 @@ function Submission() {
               () => writeRemembered(browserStorage(), remembered, refinementControls),
               () => rememberElements(browserStorage(), checkElements(values.elements).symbols),
               () => message.success(`The series was submitted (${(data.task_ids || []).length} tasks).`),
-              () => leave(seriesUrl),
+              ...onPage([() => leave(seriesUrl)]),
             ]);
             return false;
           }
@@ -1095,7 +1092,8 @@ function Submission() {
               runAfterSuccess([
                 () => writeRemembered(browserStorage(), remembered, refinementControls),
                 () => rememberElements(browserStorage(), checkElements(values.elements).symbols),
-                () => leave(`/task/?id=${taskId}`),
+                ...onPage([() => leave(`/task/?id=${taskId}`)]),
+                ...(mounted.current ? [] : [() => message.success(`Analysis submitted: Task ${taskId}`)]),
               ]);
               return false;
             }
@@ -1104,7 +1102,7 @@ function Submission() {
             runAfterSuccess([
               () => writeRemembered(browserStorage(), remembered, refinementControls),
               () => setRecentElements(rememberElements(browserStorage(), checkElements(values.elements).symbols)),
-              () => form.resetFields(),
+              ...onPage([() => form.resetFields(),
               () => { if (seriesMode) { switchSeriesMode(false); setPerFileChemistry(false); } },
               () => { autoElements.current = null; autoFormulas.current = null; },
               () => setCloneSource(null),
@@ -1123,14 +1121,14 @@ function Submission() {
                 if (phaseSet?.stored) setPhaseSet(null);
                 else if (phaseSet) { form.setFieldsValue({ analysis_mode: 'known_mixture' }); setAnalysisMode('known_mixture'); }
               },
-              () => (data.warnings || []).forEach(item => message.warning(item.message, 10)),
               () => {
                 if (taskIds.length) setSubmittedTasks(list => [{ id: `files-${taskIds[0]}`, count: taskIds.length }, ...list].slice(0, 3));
                 else if (taskId != null) setSubmittedTasks(list => [{ id: taskId, name: patternName }, ...list].slice(0, 3));
-              },
+              }]),
+              () => (data.warnings || []).forEach(item => message.warning(item.message, 10)),
               () => (taskIds.length
                 ? message.success({ content: <>{`${taskIds.length} analyses submitted. Track them in `}<a href="/results/">Results</a>.</>, duration: 8 })
-                : message.success(taskId != null ? `Analysis submitted — Task ${taskId}` : 'Analysis submitted')),
+                : message.success(taskId != null ? `Analysis submitted: Task ${taskId}` : 'Analysis submitted')),
             ]);
             return false;
           }
@@ -1142,24 +1140,29 @@ function Submission() {
               content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Submit with the selected wavelength anyway?`,
               okText: 'Submit anyway',
               cancelText: "Don't submit",
+              // The dialog closes at once: a sent request cannot be taken back, so "Don't submit" is offered only before.
               onOk() {
                 setSpinning(true);
-                return send(true)
-                  .catch(error => { if (error.name !== 'AbortError') setMsg(String(error)); })
+                send(true)
+                  .catch(error => report(String(error)))
                   .finally(() => { setSpinning(false); finish(); });
               },
               onCancel: () => finish(),
             });
             return true;
           }
-          setMsg(detailMessage(data.detail, JSON.stringify(data)));
+          report(detailMessage(data.detail, JSON.stringify(data)));
           return false;
         });
     };
-    const go = () => send(false)
-      .then(waiting => { if (!waiting) finish(); }) // true: the wavelength dialog finishes it
-      .catch(error => { if (error.name !== 'AbortError') setMsg(String(error)); finish(); })
-      .finally(() => setSpinning(false));
+    // Called without returning the request: a dialog that started it closes, the Run button spins.
+    const go = () => {
+      setSpinning(true);
+      send(false)
+        .then(waiting => { if (!waiting) finish(); }) // true: the wavelength dialog finishes it
+        .catch(error => { report(String(error)); finish(); })
+        .finally(() => setSpinning(false));
+    };
     // A routine run starts at once (the Run card already shows what will run); a series or a long
     // estimate first says what will run and for how long.
     const runtime = estimate?.runtime_s;
@@ -1174,7 +1177,7 @@ function Submission() {
       width: 520,
       content: <dl className="dara-confirm-summary">
         <dt>Mode</dt><dd>{MODE_LABELS[values.analysis_mode]}</dd>
-        <dt>{!seriesMode ? 'Pattern' : grouped ? 'Series' : 'Files'}</dt><dd>{seriesMode && grouped ? `${values.series_name} · ${fileCount} files` : patternName}</dd>
+        <dt>{!seriesMode ? 'Pattern' : grouped ? 'Series' : 'Files'}</dt><dd>{seriesMode && grouped ? `${values.series_name}, ${fileCount} files` : patternName}</dd>
         {seriesMode && perFileChemistry ? <><dt>Elements</dt><dd>{`From each file name${checkElements(values.elements).symbols.length
           ? `; otherwise ${checkElements(values.elements).symbols.join(', ')}` : ''}`}</dd></>
           : checkElements(values.elements).symbols.length ? <><dt>Elements</dt><dd>{checkElements(values.elements).symbols.join(', ')}</dd></> : null}
@@ -1186,19 +1189,19 @@ function Submission() {
       okText: !seriesMode ? 'Run analysis' : grouped ? `Run series (${fileCount} files)` : `Run ${fileCount} analyses`,
       cancelText: 'Not now',
       onOk: go,
-      onCancel() { abortControl.abort(); setSpinning(false); finish(); },
+      onCancel: () => finish(),
     });
     return done;
   };
 
   const searchOnly = analysisMode === 'search_match';
-  // One plain sentence per mode: what it does, then the time and what it gives (the Run card's time words).
-  const modeMessage = searchOnly ? 'Matches the pattern against reference structures. Takes seconds; the result is not checked by a fit.'
+  // One plain sentence per mode: what it does, so the analyst can pick one.
+  const modeMessage = searchOnly ? 'Ranks reference structures by peak match, without a Rietveld fit.'
     : analysisMode === 'reaction'
-    ? 'Predicts the products of the precursors at this temperature and atmosphere and refines them with Rietveld. Takes minutes; gives wt%.'
+    ? 'Predicts the products of the precursors at this temperature and atmosphere, then refines them.'
     : analysisMode === 'known_mixture'
-      ? 'Refines the listed phases together with Rietveld. Takes minutes; gives wt% of those phases only.'
-      : 'Searches phase combinations and refines each with Rietveld. Takes minutes; gives wt%.';
+      ? 'Refines only the listed phases: a phase not listed is not found.'
+      : 'Searches phase combinations and refines each with Rietveld.';
 
   const instrumentLabel = name => (instrumentDetails[name]
     ? `${instrumentDetails[name].label} — ${instrumentDetails[name].verified ? 'operator verified' : 'unverified'}`
@@ -1221,9 +1224,6 @@ function Submission() {
     quick.start();
   };
   const fileChemistry = patternInspection?.filename_chemistry;
-  // What the file name filled in and is still in the field (a mode change or an edit takes it out).
-  const elementsFromName = autoElements.current !== null && (watchedElements || '') === autoElements.current;
-  const formulasFromName = autoFormulas.current !== null && (watchedPrecursors || '').trim() === autoFormulas.current;
   // Without either database only library and uploaded CIFs are candidates.
   const noDatabase = watchedUseCod === false && watchedUseMp === false;
   const unrecognised = fileChemistry ? unrecognisedTokens(patternInspection.filename, fileChemistry) : [];
@@ -1244,7 +1244,7 @@ function Submission() {
       key: fileKey(item), filename: item.name, order: order?.order ?? null, variableText: order?.variableText ?? '—',
       pending: !data, elements: data?.filename_chemistry?.elements || [], formulas: data?.filename_chemistry?.formulas || [],
       result: batch?.rows?.[fileKey(item)] || null,
-      instrument: data ? (data.profile_suggestion?.profile || data.metadata?.instrument_system || '—') : '…',
+      instrument: data ? (data.profile_suggestion?.profile || data.metadata?.instrument_system || '—') : 'Reading…',
       range: Number.isFinite(data?.two_theta_min) && Number.isFinite(data?.two_theta_max) ? `${data.two_theta_min.toFixed(1)}–${data.two_theta_max.toFixed(1)}°` : '—',
       notes,
     };
@@ -1274,7 +1274,6 @@ function Submission() {
       : outsideNote ? outsideNote
       : !hasChemistry ? 'Needs the elements or expected formulas'
         : null;
-  const runtimeText = estimate?.runtime_s?.expected ? `about ${formatDuration(estimate.runtime_s.expected)}${seriesMode ? ' per file' : ''}` : null;
   // Once a batch saved any file it is not sent again (a second series of the same files); change the files to start over.
   const batchSaved = Object.values(batch?.rows || {}).some(entry => entry.taskId != null);
   const identifyReady = seriesCount >= 2 && !batch?.running && !batchSaved && !elementCheck.error && (hasChemistry || perFileChemistry);
@@ -1290,7 +1289,7 @@ function Submission() {
           <>Radiation {wavelengthSummary}</>, rangeSummary]} /> : null}
       <Container hidden={quick.shown}>
         <h1 className="dara-sr-only">New analysis</h1>
-        {firstRun ? <p className="dara-first-run">No analyses yet. The <a href="/tutorial/">tutorial</a> walks through a first one, from the pattern to the adopted fit.</p> : null}
+        {firstRun ? <p className="dara-first-run">No analyses yet. Start with the <a href="/tutorial/">tutorial</a>.</p> : null}
         <Form className="dara-submit-layout" layout="vertical" form={form}
           initialValues={{
             analysis_mode: DEFAULT_MODE, temperature: 800, atmosphere: 'air', use_cod: true,
@@ -1326,38 +1325,33 @@ function Submission() {
               <div className="dara-field-row">
                 <Form.Item label="User" name="user" rules={[{ required: true, message: 'Please input your username.' }]}
                   extra={usingRemembered && !cloneSource ? <span>
-                    Filled in from your last submission in this browser.{' '}
+                    Settings from your last submission.{' '}
                     <a onClick={resetToDefaults}>Reset to defaults</a>
                   </span> : null}>
                   <Input placeholder="Username" />
                 </Form.Item>
                 {/* Not remembered between submissions: each pattern is its own sample. */}
-                <Form.Item label="Sample name" name="sample" tooltip="Shown in Results and searchable; the file name is kept as well.">
+                <Form.Item label="Sample name" name="sample">
                   <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} />
                 </Form.Item>
                 {!cloneSource && !loadingClone ? (
-                  <Form.Item label="Series" tooltip="Files that vary one condition (for example temperature or time), grouped, ordered and plotted together in Series. Without it, several files dropped on the pattern field run as separate analyses.">
+                  <Form.Item label="Series" tooltip="For files that vary one condition, such as temperature or time: grouped, ordered and plotted together. Off: each file is a separate analysis.">
                     <Switch checked={seriesMode && grouped} onChange={toggleSeriesMode} aria-label="Series" disabled={Boolean(batch?.running || verifying)} />
                   </Form.Item>
                 ) : null}
               </div>
               {loadingClone ? <Alert type="info" showIcon message="Loading saved pattern and conditions..." /> : null}
               {cloneSource ? (
-                <Alert type="info" showIcon
-                  message={`Copied from Task ${cloneSource.source_task_id}: ${cloneSource.filename}`}
-                  description={`The original pattern (${cloneSource.pattern.data_points.toLocaleString()} points) is reused unless you upload a replacement. Edit any conditions; the source task is unchanged.${
-                    cloneSource.settings?.phase_set_from ? ` The phases are the exact structures of Task ${cloneSource.settings.phase_set_from}, as stored with the source task.` : ''}`}
-                />
+                <Alert type="info" showIcon message={`Copied from Task ${cloneSource.source_task_id}: ${cloneSource.filename}`} />
               ) : null}
               {seriesMode ? (
                 <>
-                  {grouped ? <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Please enter a series name.' }, { max: 120 }]}
-                    tooltip="The files appear together under this name in Series; filled in from the file names.">
+                  {grouped ? <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Please enter a series name.' }, { max: 120 }]}>
                     <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
                   </Form.Item> : null}
                   <Form.Item label="XRD patterns" name="series_files" valuePropName="fileList" getValueFromEvent={event => uniqueFiles(event?.fileList)}
                     rules={[{ required: true, type: 'array', min: 2, message: 'Please add at least two XRD patterns.' }]}
-                    tooltip="XRDML is recommended: its acquisition metadata can select the closest instrument profile and wavelength automatically.">
+                    tooltip="XRDML files set the instrument and radiation from their metadata.">
                     <Dragger multiple maxCount={MAX_SERIES_FILES} beforeUpload={() => false} onChange={info => onSeriesFilesChange({ ...info, fileList: uniqueFiles(info?.fileList) })}
                       showUploadList={!seriesRows.length} accept={PATTERN_ACCEPT}>
                       <p className="ant-upload-drag-icon"><UploadOutlined /></p>
@@ -1366,18 +1360,17 @@ function Submission() {
                     </Dragger>
                   </Form.Item>
                   {seriesPreview?.error ? <Alert type="warning" showIcon message="Series order preview unavailable" description={seriesPreview.error} /> : null}
-                  {otherChemistry.length || (perFileChemistry && seriesRows.length) ? <Alert type={perFileChemistry ? 'info' : 'warning'} showIcon
-                    message={perFileChemistry ? 'Each file runs with the elements of its own name'
-                      : `${otherChemistry.length} of ${seriesRows.length} file names point to other elements than ${usedElements.join(', ') || 'the ones entered'}`}
-                    description={<>
-                      {!perFileChemistry ? `${otherChemistry.map(row => `${row.filename} (${row.elements.filter(symbol => !usedElements.includes(symbol)).join(', ')})`).join('; ')}.`
-                        : hasChemistry ? 'A file without chemistry in its name runs with the elements entered under Chemistry.'
-                          : noChemistryFiles.length ? `No chemistry in the name of ${noChemistryFiles.join(', ')}: enter its elements under Chemistry.`
-                            : 'Elements entered under Chemistry apply to every file instead.'}
-                      {/* Nothing entered: there is nothing else to run with, so no switch. */}
-                      {!SEARCH_MODES.includes(analysisMode) || (perFileChemistry && !hasChemistry) ? null : <div><Switch size="small" checked={perFileChemistry} onChange={setPerFileChemistry} aria-label="Use each file's own elements" />
-                        <span style={{ marginLeft: 8 }}>Use each file's own elements (from its name)</span></div>}
-                    </>} /> : null}
+                  {/* Each file's own elements show in the Elements column and the Run card: only a file
+                      that would run with other elements, or with none, is called out. */}
+                  {!perFileChemistry && otherChemistry.length ? <Alert type="warning" showIcon
+                    message={`${otherChemistry.length} of ${seriesRows.length} file names point to other elements than ${usedElements.join(', ') || 'the ones entered'}`}
+                    description={`${otherChemistry.map(row => `${row.filename} (${row.elements.filter(symbol => !usedElements.includes(symbol)).join(', ')})`).join('; ')}.`} /> : null}
+                  {perFileChemistry && !hasChemistry && noChemistryFiles.length ? <Alert type="warning" showIcon
+                    message={`No chemistry in the name of ${noChemistryFiles.join(', ')}: enter its elements under Chemistry.`} /> : null}
+                  {/* Nothing entered: there is nothing else to run with, so no switch. */}
+                  {seriesRows.length && SEARCH_MODES.includes(analysisMode) && hasChemistry && (perFileChemistry || otherChemistry.length) ? <div style={{ marginBottom: 16 }}>
+                    <Switch size="small" checked={perFileChemistry} onChange={setPerFileChemistry} aria-label="Use each file's own elements" />
+                    <span style={{ marginLeft: 8 }}>Use each file's own elements (from its name)</span></div> : null}
                   {seriesRows.length ? (
                     <div style={{ marginBottom: 16 }}>
                       <div className="dara-subhead">Files</div>
@@ -1385,7 +1378,7 @@ function Submission() {
                         columns={[
                           ...(seriesPreview?.items?.length ? [{ title: 'Order', dataIndex: 'order', width: 64, className: 'dara-num' }] : []),
                           // The end that tells files of a series apart ("…_60min.xrdml") stays when the name is shortened.
-                          { title: 'File', dataIndex: 'filename', render: (name, row) => <span title={name} style={{ display: 'block', width: 220 }}><MiddleText text={name} />{row.pending ? <span className="dara-dim"> · reading…</span> : null}</span> },
+                          { title: 'File', dataIndex: 'filename', render: (name, row) => <span title={name} style={{ display: 'block', width: 220 }}><MiddleText text={name} /></span> },
                           ...(seriesPreview?.items?.length ? [{ title: seriesPreview.unit ? `Variable (${seriesPreview.unit})` : 'Variable', dataIndex: 'variableText' }] : []),
                           { title: 'Elements in name', dataIndex: 'elements', render: list => (list.length ? list.join(', ') : '—') },
                           // Once identified, the result takes the place of the file inspection columns.
@@ -1397,12 +1390,10 @@ function Submission() {
                           ...(batch ? [{ title: 'Identification', dataIndex: 'result', width: 280, render: entry => {
                             const view = batchRowView(entry);
                             const text = <span className={view.tone ? `dara-batch-${view.tone}` : 'dara-batch-wait'}>{view.text}</span>;
-                            // An identified file is peak matching only until its refinement is queued.
-                            const verify = entry?.state !== 'done' ? null : entry.refinedTaskId != null
-                              ? <> · <a href={`/task/?id=${entry.refinedTaskId}`}>{`Rietveld Task ${entry.refinedTaskId}`}</a></>
-                              : <> · <span className="dara-batch-wait" title={NOT_VERIFIED}>not verified</span>
-                                {entry.verifyError ? <span className="dara-batch-fail">{` (${entry.verifyError})`}</span> : null}</>;
-                            return entry?.taskId != null ? <span><a href={`/task/?id=${entry.taskId}`}>{`Task ${entry.taskId}`}</a> · {text}{verify}</span> : text;
+                            const verify = entry?.refinedTaskId != null
+                              ? <a href={`/task/?id=${entry.refinedTaskId}`}>{`Rietveld Task ${entry.refinedTaskId}`}</a>
+                              : entry?.verifyError ? <span className="dara-batch-fail">{`Not verified: ${entry.verifyError}`}</span> : null;
+                            return entry?.taskId != null ? <span className="dara-inline"><a href={`/task/?id=${entry.taskId}`}>{`Task ${entry.taskId}`}</a>{text}{verify}</span> : text;
                           } }] : []),
                           // Before a batch: a file can be taken out of the list one by one.
                           ...(batch ? [] : [{ title: <span className="dara-sr-only">Remove</span>, key: 'remove', width: 40, render: (_, row) => (
@@ -1412,21 +1403,15 @@ function Submission() {
                           getCheckboxProps: row => ({ disabled: row.result?.state !== 'done' || row.result?.refinedTaskId != null,
                             'aria-label': `Verify ${row.filename}` }) } : undefined} />
                       {batchDone?.some(entry => entry.state === 'done') ? <div className="dara-inline" style={{ margin: '8px 0' }}>
-                        <Tooltip title="Known-phase Rietveld refinement of each ticked file's phases, queued as new tasks linked to the identifications (minutes each)">
-                          <Button onClick={verifySelected} loading={verifying} disabled={!verifyKeys.length}>
-                            {`Verify selected with Rietveld${verifyKeys.length ? ` (${verifyKeys.length})` : ''}`}</Button>
-                        </Tooltip>
+                        <Button onClick={verifySelected} loading={verifying} disabled={!verifyKeys.length}>
+                          {`Verify selected with Rietveld${verifyKeys.length ? ` (${verifyKeys.length})` : ''}`}</Button>
                       </div> : null}
-                      <Typography.Text type="secondary">
-                        {`${grouped ? 'Each file runs' : 'Each file becomes its own analysis'}${perFileChemistry ? ' with the elements of its name and identical other settings'
-                          : ' with identical settings and the listed elements'}${grouped ? '; the variable is parsed from the file names for plotting only.' : '.'}`}
-                      </Typography.Text>
                     </div>
                   ) : null}
                 </>
               ) : (
                 <Form.Item label={cloneSource ? 'Replacement pattern (optional)' : 'XRD pattern'} name="pattern_file" rules={[{ required: !cloneSource, message: 'Please upload an XRD pattern.' }]}
-                  tooltip="XRDML is recommended: its acquisition metadata can select the closest instrument profile and wavelength automatically.">
+                  tooltip="XRDML files set the instrument and radiation from their metadata.">
                   {watchedPattern ? (
                     // After a file is chosen the drop zone gives way to the file and its scan.
                     <div className="dara-file-row">
@@ -1460,48 +1445,23 @@ function Submission() {
                 <Alert type="info" showIcon message="Reading pattern and acquisition metadata..." />
               ) : patternInspection?.error ? (
                 <Alert type="error" showIcon message={seriesMode ? 'First file could not be read' : 'Pattern could not be read'} description={patternInspection.error} />
-              ) : patternInspection ? (
-                <Alert
-                  type={patternInspection.profile_suggestion ? 'success' : 'warning'}
-                  showIcon
-                  message={(seriesMode ? `Inspection of ${patternInspection.filename || 'the first file'}: ` : '') + (patternInspection.profile_suggestion
-                    ? `Instrument settings applied: ${patternInspection.profile_suggestion.profile}`
-                    : 'Pattern loaded; select the instrument profile manually')}
-                  description={[
-                    patternInspection.metadata?.instrument_system || patternInspection.metadata?.instrument_control_software,
-                    patternInspection.metadata?.detector,
-                    patternInspection.recommended_wavelength ? `${patternInspection.recommended_wavelength} radiation` : null,
-                    Number.isFinite(patternInspection.two_theta_min) && Number.isFinite(patternInspection.two_theta_max)
-                      ? `2θ ${patternInspection.two_theta_min.toFixed(2)}–${patternInspection.two_theta_max.toFixed(2)}°`
-                      : null,
-                    patternInspection.data_points ? `${patternInspection.data_points.toLocaleString()} points` : null,
-                    qualityStatText(patternInspection.quality_stats),
-                    patternInspection.profile_suggestion?.reason,
-                    patternInspection.profile_suggestion ? 'Confirm the selection if the actual slit or optical setup was different.' : null,
-                  ].filter(Boolean).join(' · ')}
-                />
+              ) : patternInspection && !patternInspection.profile_suggestion ? (
+                // A suggested profile is applied and shown in its field; only a missing one needs the analyst.
+                <Alert type="warning" showIcon
+                  message={`${seriesMode ? `${patternInspection.filename || 'The first file'}: no` : 'No'} matching instrument profile. Select it under Instrument.`} />
               ) : null}
-              {patternInspection && !patternInspection.error && qualityAlertItems(patternInspection).length ? (
+              {patternInspection && !patternInspection.error && qualityAlertItems(patternInspection).some(item => item.type !== 'info') ? (
                 <div className="dara-note-group" style={{ marginBottom: 16 }}>
-                  <div className="dara-subhead">Data quality pre-check (advisory)</div>
-                  {qualityAlertItems(patternInspection).map((item, index) => (
+                  <div className="dara-subhead">Data quality</div>
+                  {qualityAlertItems(patternInspection).filter(item => item.type !== 'info').map((item, index) => (
                     <Alert key={index} type={item.type} showIcon message={item.message} />
                   ))}
                 </div>
               ) : null}
-              {fileChemistry && !seriesMode ? (
-                <Alert type="info" showIcon
-                  message={fileChemistry.elements.length
-                    ? `Elements recognised from the file name: ${fileChemistry.elements.join(', ')}${unrecognised.length ? ` · not recognised: ${unrecognised.join(', ')}` : ''}`
-                    : `No unambiguous chemical formula in the file name${unrecognised.length ? ` (not recognised: ${unrecognised.join(', ')})` : ''}. Enter the elements.`}
-                  description={fileChemistry.elements.length
-                    ? `Formulas: ${fileChemistry.formulas.join(', ')}. ${elementsFromName ? 'Added to Elements.' : 'Existing element entries were kept.'} ${
-                      formulasFromName ? `Added to ${FORMULA_LABELS[analysisMode] || 'the formulas'}.`
-                        : analysisMode === 'known_mixture' ? 'Not added to Phases to refine: a file name often names the precursors, not the products.'
-                          : 'The formula list was kept.'} ${
-                      unrecognised.length ? `${unrecognised.join(', ')} ${unrecognised.length === 1 ? 'was' : 'were'} not read as chemistry: add any element they stand for. ` : ''}A suggestion from the file name only; compare it with the actual sample. Temperatures, times and single-letter symbols are never filled in.`
-                    : 'Example: BiFeO3_800C_60min.xrdml → Bi, Fe, O. Check single-letter symbols such as C or S and ambiguous names before entering them.'}
-                />
+              {/* The recognised elements fill the Elements field; only words not read as chemistry need a look. */}
+              {fileChemistry && !seriesMode && unrecognised.length ? (
+                <Alert type="warning" showIcon
+                  message={`Not read as chemistry from the file name: ${unrecognised.join(', ')}. Add any element they stand for.`} />
               ) : null}
             </Card>
 
@@ -1526,7 +1486,7 @@ function Submission() {
                       return outside ? Promise.reject(new Error(outside)) : Promise.resolve();
                     } }),
                   ]}
-                  tooltip="Symbols separated by commas or spaces, e.g. In, La, Ti, O; case is corrected where the symbol is unambiguous. Left empty, they are derived from the formulas."
+                  tooltip="Left empty, they are taken from the formulas."
                   extra={recentElements.length ? <span className="dara-recent">Recent:{recentElements.slice(0, 5).map(set => (
                     <Button key={set.join()} type="link" size="small" onClick={() => {
                       form.setFieldsValue({ elements: set.join(', ') });
@@ -1544,16 +1504,13 @@ function Submission() {
                     {phaseSet.error
                       ? <Alert type="error" showIcon message={phaseSet.error} />
                       : <Alert type="info" showIcon
-                        message={phaseSet.phases ? phaseSetLabel(phaseSet.id, phaseSet.phases) : `Loading the phases of Task ${phaseSet.id}...`}
-                        description={phaseSet.stored
-                          ? 'Exactly the structures stored with this task are refined, with no new search of the databases.'
-                          : 'Exactly these database structures are refined in every file, with no new search of the databases.'} />}
+                        message={phaseSet.phases ? phaseSetLabel(phaseSet.id, phaseSet.phases) : `Loading the phases of Task ${phaseSet.id}...`} />}
                     <a onClick={clearPhaseSet}>Enter formulas instead</a>
                   </Form.Item>
                 ) : (
                   <Form.Item label={FORMULA_LABELS[analysisMode] || 'Expected formulas'}
                     name="precursor_formulas" rules={[{ required: !SEARCH_MODES.includes(analysisMode), message: 'Please input chemical formulas.' }]}
-                    tooltip="Optional in Search-match and Rietveld phase search, but listed phases are guaranteed candidates. Optional amounts enable the mass-balance check: a molar coefficient before the formula (Fe2O3, 2 TiO2) or a weighed mass after a colon (In2O3:0.3022g, TiO2:0.2004g)."
+                    tooltip="Listed phases are always candidates. Amounts enable the mass-balance check: 2 TiO2, or TiO2:0.2004g."
                     extra={offeredFormulas ? <span className="dara-recent">From the file name:
                       <Button type="link" size="small" onClick={() => {
                         form.setFieldsValue({ precursor_formulas: offeredFormulas.join(', ') });
@@ -1587,7 +1544,6 @@ function Submission() {
               <div id="dara-standard-body" hidden={searchOnly || !standardOpen}>
                 <div className="dara-field-row wide-cells">
                   <Form.Item label="Standard formula" name="standard_formula"
-                    tooltip="A crystalline phase you mixed into the sample, for example Si. Its elements are added to Elements."
                     rules={[({ getFieldValue }) => ({ validator: (_, value) => (getFieldValue('standard_wt') != null && !(value || '').trim()
                       ? Promise.reject(new Error('Enter the formula of the standard.')) : Promise.resolve()) })]}>
                     <AutoComplete placeholder="Si" allowClear options={COMMON_STANDARDS.map(value => ({ value }))} />
@@ -1603,14 +1559,13 @@ function Submission() {
             </Card>
 
             <Card name="instrument" title="Instrument & range">
-              <Form.Item label="Instrument profile"
-                tooltip="For XRDML, DARA applies the closest bundled profile from the recorded instrument and detector. Always confirm unusual slit or optic setups.">
+              <Form.Item label="Instrument profile">
                 <div className="dara-inline">
                   <div className="grow">
                     <Form.Item name="instrument_profile" noStyle>
                       <Select showSearch optionFilterProp="search" aria-label="Instrument profile" style={{ width: '100%' }}
                         options={instrumentNames.map(name => ({ value: name, search: instrumentLabel(name),
-                          label: advanced && fwhmCurves[name] ? <>{instrumentLabel(name)} <span className="dara-dim">· FWHM curve {curveText(fwhmCurves[name])}</span></> : instrumentLabel(name) }))} />
+                          label: advanced && fwhmCurves[name] ? <>{instrumentLabel(name)} <span className="dara-dim">(FWHM curve {curveText(fwhmCurves[name])})</span></> : instrumentLabel(name) }))} />
                     </Form.Item>
                   </div>
                   <InstrumentManager buttonLabel="Register profile…" buttonSize="middle" onRegistered={profile => {
@@ -1636,10 +1591,9 @@ function Submission() {
                       })} /> : null}
                 </div>
               </Form.Item>
-              {selected ? <Alert type={selected.verified ? 'info' : 'warning'} showIcon
-                message={`${selected.label} — ${selected.verified ? 'verification declared by ' + selected.verified_by
-                  : selected.calibration ? `DetW fitted to a ${selected.calibration.standard} standard` : 'not verified against a standard'}`}
-                description={<>{selected.geometry} · {selected.radiation}<br />{selected.notes}</>} /> : null}
+              {/* The select already says "operator verified" or "unverified"; only an unchecked profile warns. */}
+              {selected && !selected.verified && !selected.calibration
+                ? <Alert type="warning" showIcon message={`${selected.label} is not verified against a standard.`} /> : null}
               <div className="dara-field-row">
                 {!synchrotron ? (
                   <Form.Item label="Radiation" name="wavelength_lab" rules={[{ required: true }]}
@@ -1667,7 +1621,7 @@ function Submission() {
                 </Form.Item>
               </div>
               <div className="dara-field-row wide-cells">
-                <Form.Item label="Analysis range · 2θ (°)" tooltip="Leave blank to use the measured range. Explicit limits apply to search and final refinement alike.">
+                <Form.Item label="2θ range (°)" tooltip="Blank uses the measured range.">
                   <Space>
                     <Form.Item name="two_theta_min" noStyle><InputNumber min={0} max={180} placeholder="Start" aria-label="Analysis start angle" style={{ width: 96 }} /></Form.Item>
                     <span>to</span>
@@ -1676,7 +1630,7 @@ function Submission() {
                         ? Promise.reject(new Error('The end angle must be above the start angle.')) : Promise.resolve()) })]}><InputNumber min={0} max={180} placeholder="End" aria-label="Analysis end angle" style={{ width: 96 }} /></Form.Item>
                   </Space>
                 </Form.Item>
-                <Form.Item label="Excluded intervals · 2θ (°)" tooltip="Exclude confirmed holder/artifact regions only. These intervals are omitted from fitting and peak diagnostics; measured intensities are preserved.">
+                <Form.Item label="Excluded 2θ intervals (°)" tooltip="Only for confirmed holder or artifact peaks.">
                   <Form.List name="excluded_ranges">
                     {(fields, { add, remove }) => (
                       <Space direction="vertical" style={{ width: '100%' }}>
@@ -1719,41 +1673,36 @@ function Submission() {
                   : elementSummary || missing(formulaSummary || !SEARCH_MODES.includes(analysisMode) ? 'From the formulas' : 'Not entered')}</dd>
                 {formulaSummary ? <><dt>{FORMULA_LABELS[analysisMode] || 'Formulas'}</dt><dd>{formulaSummary}</dd></> : null}
                 <dt>Instrument</dt><dd>{selectedInstrument ? instrumentLabel(selectedInstrument) : missing('Not selected')}</dd>
-                <dt>Radiation</dt><dd>{wavelengthSummary}{rangeSummary ? ` · ${rangeSummary}` : ''}</dd>
+                <dt>Radiation</dt><dd>{wavelengthSummary}</dd>
+                {rangeSummary ? <><dt>Range</dt><dd>{rangeSummary}</dd></> : null}
               </dl>
-              {searchOnly ? null : estimate || estimating
-                ? <EstimateAlert estimate={estimate} loading={estimating} prefilter={watchedPrefilter !== false} />
-                : <p className="dara-run-hint">{phaseSet ? 'Refines the listed structures: no database search.'
-                  : elementCheck.error ? `Fix the elements to see the estimate: ${elementCheck.error}.`
-                  : estimateFailed ? 'The candidate and run-time estimate is unavailable.'
-                    : `${analysisMode === 'elemental' ? 'Enter elements or formulas' : 'Enter formulas'} to see the candidate and run-time estimate.`}</p>}
+              {searchOnly ? null : <EstimateAlert estimate={estimate} loading={estimating} prefilter={watchedPrefilter !== false} />}
               {noDatabase ? <Alert type="warning" showIcon message="COD and MP are both off: only library and uploaded CIFs are candidates." /> : null}
               {seriesMode ? null : <QuickRankingSummary quick={quick} />}
               {quick.shown ? null : msgAlert}
-              {/* One primary action per mode; each label carries its time cost. Search-match mode:
+              {/* One primary action per mode. Search-match mode:
                   Search-match (one file) or Identify all (several). Rietveld modes: Run analysis, with
                   the search-match as the secondary "check candidates first". */}
               {searchOnly ? <div className="dara-run-actions single">
                 {seriesMode ? <div>
                   <Button type="primary" size="large" block onClick={identifyAll} loading={batch?.running} disabled={!identifyReady}>
-                    {`Identify all${seriesCount ? ` (${seriesCount})` : ''}`}<span className="cost">· seconds per file</span>
+                    {`Identify all${seriesCount ? ` (${seriesCount})` : ''}`}
                   </Button>
-                  <p className="dara-run-action-note">{batch?.running ? 'Identifying: each file\'s result appears in its row'
-                    : batchDone ? <>{`${batchDone.filter(entry => entry.state === 'done').length} of ${batchDone.length} identified · `}
-                      {!batchSaved ? 'nothing saved' : batch.seriesId ? <a href={`/series/?id=${encodeURIComponent(batch.seriesId)}`}>Open in Series</a>
+                  {batchDone || seriesCount < 2 ? <p className="dara-run-action-note">{batchDone
+                    ? <>{`${batchDone.filter(entry => entry.state === 'done').length} of ${batchDone.length} identified. `}
+                      {!batchSaved ? 'Nothing saved.' : batch.seriesId ? <a href={`/series/?id=${encodeURIComponent(batch.seriesId)}`}>Open in Series</a>
                         : <a href="/results/">Open Results</a>}</>
-                      : seriesCount < 2 ? 'Needs at least two files'
-                        : `One identification per file with the suggested phases${grouped ? ', saved as a series' : ''}`}</p>
+                    : 'Needs at least two files'}</p> : null}
                 </div> : <div>
                   <Button type="primary" size="large" block onClick={openSearchMatch} disabled={!quickReady}>
-                    {quick.ranked ? 'Open search-match' : <>Search-match<span className="cost">· seconds</span></>}
+                    {quick.ranked ? 'Open search-match' : 'Search-match'}
                   </Button>
                   {quickNote ? <p className="dara-run-action-note">{quickNote}</p> : null}
                 </div>}
               </div> : <div className={`dara-run-actions${seriesMode ? ' single' : ''}`}>
                 {seriesMode ? null : <div>
                   <Button size="large" block onClick={openSearchMatch} disabled={!quickReady}>
-                    {quick.ranked ? 'Open search-match' : <>Check candidates first<span className="cost">· seconds</span></>}
+                    {quick.ranked ? 'Open search-match' : 'Check candidates first'}
                   </Button>
                   {quickNote ? <p className="dara-run-action-note">{quickNote}</p> : null}
                 </div>}
@@ -1762,14 +1711,13 @@ function Submission() {
                     // Nothing to analyse yet: no pattern (a rerun reuses the original one) and no series files.
                     disabled={spinning || loadingClone || unreadable || (phaseSet && !phaseSet.phases) || (seriesMode ? !seriesCount : !watchedPattern && !cloneSource)}>
                     {!seriesMode ? 'Run analysis' : grouped ? `Run series${seriesCount ? ` (${seriesCount} files)` : ''}` : `Run analysis (${seriesCount} files)`}
-                    {runtimeText ? <span className="cost">{`· ${runtimeText}`}</span> : null}
                   </Button>
                 </div>
               </div>}
               {submittedTasks.length ? <ul className="dara-run-submitted" aria-label="Submitted from this page">
                 {submittedTasks.map(task => <li key={task.id}>
                   {task.count ? <>Submitted: <a href="/results/">{`${task.count} analyses`}</a></>
-                    : <>Submitted: <a href={`/task/?id=${task.id}`}>{`Task ${task.id}`}</a>{task.name ? ` · ${task.name}` : ''}</>}
+                    : <>Submitted: <a href={`/task/?id=${task.id}`}>{`Task ${task.id}`}</a>{task.name ? <span className="dara-dim">{` ${task.name}`}</span> : null}</>}
                 </li>)}
               </ul> : null}
             </Card>
@@ -1784,7 +1732,7 @@ function Submission() {
                   : <span className="note">{searchOnly ? 'Databases, library CIFs' : 'Databases, limits, refinement, extra CIFs'}</span>}
               </button>
               <div id="dara-advanced-body" className="dara-advanced-body" hidden={!advancedOpen}>
-                <Form.Item label="Reference databases" tooltip="COD: experimental structures. MP: computed structures (Materials Project), used as a supplement.">
+                <Form.Item label="Reference databases">
                   <Space wrap size={[16, 8]}>
                     <span><Form.Item name="use_cod" valuePropName="checked" noStyle>
                       <Switch checkedChildren="COD" unCheckedChildren="COD" />
@@ -1797,23 +1745,22 @@ function Submission() {
                   </Space>
                 </Form.Item>
                 <div className="dara-field-row">
-                  <Form.Item label="MP E-hull cutoff (eV/atom)" name="mp_e_hull_cutoff" tooltip="eV/atom; lower values retain more plausible MP structures.">
+                  <Form.Item label="MP E-hull cutoff (eV/atom)" name="mp_e_hull_cutoff" tooltip="Lower keeps fewer, more stable MP structures.">
                     <InputNumber min={0} max={1} step={0.01} style={{ width: '100%' }} />
                   </Form.Item>
                   <Form.Item label="Maximum MP structures" name="max_mp_structures">
                     <InputNumber min={1} max={1000} style={{ width: '100%' }} />
                   </Form.Item>
-                  <Form.Item label="Reference screening limit (s)" name="screening_timeout_s" hidden={searchOnly}
-                    tooltip="Maximum BGMN time per reference during screening; very large structures get twice this (at most 1200 s). Leave blank for the original 1200 s.">
+                  <Form.Item label="Reference screening limit (s)" name="screening_timeout_s" hidden={searchOnly}>
                     <InputNumber min={60} max={1200} step={30} placeholder="1200" style={{ width: '100%' }} />
                   </Form.Item>
                   <Form.Item label="Maximum analysis time (min)" name="max_analysis_minutes" hidden={searchOnly}
-                    tooltip="When exceeded, the search stops and returns the best result found so far, marked as incomplete. Leave blank for no limit.">
+                    tooltip="Then the search stops with the best result so far, marked incomplete.">
                     <InputNumber min={5} max={720} placeholder="No limit" style={{ width: '100%' }} />
                   </Form.Item>
                 </div>
                 <Form.Item label="Candidate pre-filter" name="candidate_prefilter" valuePropName="checked" hidden={searchOnly}
-                  tooltip="Skip references whose strongest calculated peaks are absent from the pattern. Uploaded, library and precursor phases are never skipped.">
+                  tooltip="Skips references whose strongest peaks are absent from the pattern.">
                   <Switch />
                 </Form.Item>
                 {searchOnly ? null : <RefinementControlsEditor bare value={refinementControls} onChange={setRefinementControls} />}

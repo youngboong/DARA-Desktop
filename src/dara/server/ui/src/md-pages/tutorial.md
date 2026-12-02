@@ -100,7 +100,7 @@ Search-match ranks reference structures against your pattern in seconds, as High
 
 An identification is marked **Peak matching only · not verified by a fit**. **Refine with Rietveld** on its page verifies the phases with a fit (a new, linked task); once that is done, both pages say whether the two found the same phases and list the phases found by only one of them. Alternatives saved with a phase can be refined with it from the phase table (**Tell apart with Rietveld**).
 
-To change the phases of a saved identification, open its task and click **Edit phases (Search-match)**: the search-match opens again on the stored pattern with those phases selected. Saving makes a new task; the first one is kept.
+To change the phases of a saved identification, open its task and click **Review matches**: the search-match opens again on the stored pattern with those phases selected. Saving makes a new task; the first one is kept.
 
 ### More than one file: Identify all
 
@@ -109,7 +109,7 @@ Drop or select several files on the pattern field: they are listed one per row, 
 - The files table shows each file's result as it arrives: the task and its phases, or why the file failed (for example an unreadable file or another radiation). The other files go on.
 - Each file is searched with the elements of its own name. Elements entered under Chemistry apply to every file instead; **Use each file's own elements** in the note above the table brings back each file's own, with the entered ones only for files without chemistry in their name.
 - Each row says *not verified*: tick the files to check and click **Verify selected with Rietveld** to queue a Known-phase refinement of each (minutes per file).
-- Each identification can be changed afterwards with **Edit phases (Search-match)**.
+- Each identification can be changed afterwards with **Review matches**.
 
 ## Results
 

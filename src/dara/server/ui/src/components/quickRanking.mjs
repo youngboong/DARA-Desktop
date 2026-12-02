@@ -169,9 +169,10 @@ export function poolSources(response) {
   return sources || null;
 }
 
-/** Delay before the next poll of a pending ranking (ms): quick first, then every 2 s. */
-export function pollDelay(attempt) {
-  return attempt < 3 ? 700 : 2000;
+/** Delay before the next poll of a pending ranking (ms). The server holds each poll up to 2 s and
+ * answers as soon as the ranking is done, so a short gap shows the result without waiting. */
+export function pollDelay() {
+  return 200;
 }
 
 const PHASES = {
@@ -181,12 +182,11 @@ const PHASES = {
   ranking: 'Ranking candidates',
 };
 
-/** Progress line of a pending ranking ("Downloading structures · 12 of 40 · 8 s"); phase, done and total are optional. */
+/** Progress line of a pending ranking ("Downloading structures, 12 of 40"); phase, done and total are optional. */
 export function progressText(view) {
   const parts = [PHASES[view?.phase] || 'Ranking candidates'];
   if (view?.total > 0) parts.push(`${(view.done ?? 0).toLocaleString('en-US')} of ${view.total.toLocaleString('en-US')}`);
-  if (Number.isFinite(view?.elapsed_s) && view.elapsed_s >= 1) parts.push(`${Math.round(view.elapsed_s)} s`);
-  return parts.join(' · ');
+  return parts.join(', ');
 }
 
 /** Table sorters (ascending): rank, score, share of strong peaks found, lattice change size. */

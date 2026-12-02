@@ -22,7 +22,7 @@ import FitCautions from '../components/FitCautionsPanel';
 import { cautionDisplay, cautionRemedies, cautionSortValue, cautionTagColor, cautionTooltip, countCautions } from '../components/fitCautions.mjs';
 import { listContext, positionText, resultsHref, seriesOf, taskHref } from '../components/sampleNav.mjs';
 import { SMOOTH_WINDOWS, figureHref, levelRank, missingCell, patternFiles, patternHref, treatedObservedName, treatmentQuery, unexplainedSummary, unexplainedTooltipLines, reasonsText } from '../components/confidence.mjs';
-import { NOT_VERIFIED, agreementText, isIdentification, peakStatusText, phasesFoundText, refinedTasks, rirText, scherrerByPhase, sizeText } from '../components/identification.mjs';
+import { agreementText, isIdentification, peakStatusText, phasesFoundText, refinedTasks, rirText, scherrerByPhase, sizeText } from '../components/identification.mjs';
 import { latticePercent, sourceInfo } from '../components/quickRanking.mjs';
 import { ConfidenceBanner, DisplacementTag, DownloadMenu, OverallTag, ScreeningTags, StateTag, VerdictTag } from '../components/ConfidenceViews';
 import VersionsPanel, { useVersions } from '../components/VersionsPanel';
@@ -238,7 +238,7 @@ function PlotSwitch({ label, ariaLabel = label, help, checked, onChange }) {
   </label>;
 }
 
-const ANNOTATING_HINT = 'Annotating: click the pattern to add a label · drag a label to move it · click a label to edit or delete it · peak clicks are paused.';
+const ANNOTATING_HINT = 'Click the pattern to add a label. Drag a label to move it; click it to edit or delete it.';
 
 /** Inline text field of a plot label at (px, py) of the plot: Enter or leaving the field saves, Esc cancels. */
 function AnnotationEditor({ editor, onCommit, onCancel, onDelete }) {
@@ -548,10 +548,9 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
             onClick={() => { setAnnotating(value => !value); setLabelEditor(null); setShowAnnotations(true); }} /></Tooltip>}
       </div>
       {onDisplayChange ? <div className="dara-toolbar-group" aria-label="Display treatment of the observed pattern">
-        {/* An identification has no fit or residual for the caption to set apart. */}
-        {identification ? null : <Tooltip title="Applied to the observed trace on screen only: the fit, the residual and the tables use the measured data">
+        <Tooltip title={identification ? 'The peak tables use the measured data' : 'The fit, the residual and the tables use the measured data'}>
           <span className="dara-toolbar-caption">Display only</span>
-        </Tooltip>}
+        </Tooltip>
         {kalpha2Offered ? <Tooltip title="Rachinger correction: removes the Kα2 component, I(Kα2)/I(Kα1) = 0.5">
           <Checkbox checked={display.kalpha2} onChange={event => onDisplayChange({ ...display, kalpha2: event.target.checked })}>Strip Kα2</Checkbox></Tooltip> : null}
         <label className="dara-toolbar-item">
@@ -567,9 +566,8 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
         </Tooltip>
       </div>
     </div>}
-    {treatment ? <div style={{ marginBottom: 4 }}><Text type="secondary" style={{ fontSize: 12 }}>
-      {treated?.query === treatment && treated.error ? `The treated pattern could not be loaded (${treated.error}); the measured pattern is shown. ` : ''}
-      {identification ? 'Display only: the peak tables use the measured data.' : 'Display only: the fit, the residual and the tables use the measured data.'}</Text></div> : null}
+    {treatment && treated?.query === treatment && treated.error ? <div style={{ marginBottom: 4 }}><Text type="secondary" style={{ fontSize: 12 }}>
+      {`The treated pattern could not be loaded (${treated.error}); the measured pattern is shown.`}</Text></div> : null}
     <div ref={readoutRef} className="dara-readout" aria-label="Cursor position">
       <span className="dara-readout-hint" />
       <span className="dara-readout-value">2θ <b data-k="x">–</b>°</span>
@@ -655,7 +653,7 @@ function PhaseIdentity({ reference, formulaHtml, metadata, compact = false, show
   const formula = conventional ? <ChemicalFormula formula={conventional} />
     : formulaHtml ? parse(formulaHtml) : <ChemicalFormula formula={phase.formula} />;
   // Compact labels (trays, lists) name the formula and space group; the mineral name is in the tables and tooltips.
-  const primary = phase.common && !compact ? <>{phase.common.name} · {formula}</> : formula;
+  const primary = phase.common && !compact ? <>{phase.common.name} ({formula})</> : formula;
   const structure = phase.common?.structure || phase.crystalSystem;
   const spaceGroupLabel = subgroup
     ? <Tooltip title={subgroup.setting_note}><span><SpaceGroupSymbol symbol={subgroup.database_spacegroup_symbol} /> {`(No. ${phase.spaceGroup})`} (refined as <SpaceGroupSymbol symbol={subgroup.spacegroup_symbol} />)</span></Tooltip>
@@ -664,14 +662,14 @@ function PhaseIdentity({ reference, formulaHtml, metadata, compact = false, show
     : phase.spaceGroup ? `Space group No. ${phase.spaceGroup}` : null;
   const secondary = [structure, spaceGroupLabel, showDatabaseId ? databaseLabel(parsedPhase.databaseId) : null]
     .filter(Boolean)
-    .map((item, index) => <React.Fragment key={index}>{index ? ' · ' : ''}{item}</React.Fragment>);
+    .map((item, index) => <React.Fragment key={index}>{index ? ', ' : ''}{item}</React.Fragment>);
 
   return (
     <span className="phase-identity" style={{ display: 'inline-flex', flexDirection: 'column', lineHeight: 1.35 }}>
       <span className="phase-identity-primary" style={{ fontWeight: 600 }}><span className="phase-identity-formula">{primary}</span>
         {/* Compact rows still name the space group: candidates often differ only by polymorph. In a
             narrow tray compartment it wraps out of sight as a whole instead of being cut. */}
-        {compact && phase.spaceGroup ? <span className="phase-identity-sg" style={{ fontWeight: 400, color: 'var(--dara-text-secondary)' }}>{' · '}{metadata?.database_spacegroup_symbol || metadata?.spacegroup_symbol ? <SpaceGroupSymbol symbol={metadata.database_spacegroup_symbol || metadata.spacegroup_symbol} /> : formatSpaceGroup(null, phase.spaceGroup)}{showDatabaseId && parsedPhase.databaseId ? ` · ${databaseLabel(parsedPhase.databaseId)}` : ''}</span> : null}</span>
+        {compact && phase.spaceGroup ? <span className="phase-identity-sg" style={{ fontWeight: 400, color: 'var(--dara-text-secondary)' }}>{' '}{metadata?.database_spacegroup_symbol || metadata?.spacegroup_symbol ? <SpaceGroupSymbol symbol={metadata.database_spacegroup_symbol || metadata.spacegroup_symbol} /> : formatSpaceGroup(null, phase.spaceGroup)}{showDatabaseId && parsedPhase.databaseId ? `, ${databaseLabel(parsedPhase.databaseId)}` : ''}</span> : null}</span>
       {!compact && secondary ? <span className="phase-identity-secondary" style={{ fontSize: '0.86em', color: 'var(--dara-text-secondary)' }}>{secondary}</span> : null}
     </span>
   );
@@ -722,16 +720,13 @@ const STOP_STAGE_LABEL = { screening: 'reference screening', search: 'phase sear
 
 const PRUNE_REASON = { failed: 'refinement failed', negligible: 'below 0.5 wt%', duplicate: 'same phase as a heavier one', removed_no_peak_evidence: 'removing it left no peak unexplained' };
 
+// Only what changes the reading of the result; the search's own counts are internals. The time-limit
+// stop is on the Run row.
+const searchSummaryShown = summary => Boolean(summary.final_refinement_failed || summary.final_refinement_skipped || summary.pruned_phases?.length);
+
 function SearchSummary({ summary = {} }) {
-  if (!Object.keys(summary).length) return <Text type="secondary">Not stored for this result</Text>;
   return <Space size="small" wrap>
-    <Tag>{`${summary.screening_results_retained ?? 0} retained tree result(s)`}</Tag>
-    <Tag>{`${summary.combinations_evaluated ?? 0} combinations evaluated`}</Tag>
-    <Tag>{`${summary.structurally_distinct_considered ?? 0} distinct combinations considered`}</Tag>
-    <Tag>{`${summary.equivalent_combinations_merged ?? 0} equivalent combinations merged`}</Tag>
-    <Tag>{`${summary.displayed_hypotheses ?? 0} displayed`}</Tag>
     {summary.final_refinement_failed ? <Tag color="red">{`${summary.final_refinement_failed} final refinement failed`}</Tag> : null}
-    {summary.stopped_early ? <Tag color="gold">{`Stopped at time limit (${STOP_STAGE_LABEL[summary.stopped_at_stage] || 'search'})`}</Tag> : null}
     {summary.final_refinement_skipped ? <Tag color="orange">{`${summary.final_refinement_skipped} final refinement(s) skipped (time limit)`}</Tag> : null}
     {/* Phases that collapsed or repeated another one were dropped and the fit refined again. */}
     {summary.pruned_phases?.length ? <Tooltip title={<div>{summary.pruned_phases.map(item =>
@@ -777,7 +772,7 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
   const identityKey = phase => `${formulaOfPhase(phase)}_${spacegroupOfPhase(phase)}`;
   const repeated = new Set(phases.map(identityKey).filter((key, index, keys) => keys.indexOf(key) !== index));
   const verdictColumn = confidence?.phases ? [{
-    title: <Tooltip title="Evidence-based assessment of whether each phase is supported by the data. Hover a tag for the reasons."><span>Verdict</span></Tooltip>,
+    title: <Tooltip title="Whether the data support each phase; hover a tag for the reasons"><span>Verdict</span></Tooltip>,
     key: 'verdict', width: 120,
     sorter: (a, b) => levelRank(confidence.phases[a.phase]?.level) - levelRank(confidence.phases[b.phase]?.level),
     render: (_, row) => <VerdictTag verdict={confidence.phases[row.phase]} format={format} /> }] : [];
@@ -789,8 +784,8 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
       const po = orientationView(row);
       if (!po) return <Text type="secondary">none</Text>;
       return <>{po.model === 'none' ? <Text type="secondary">none</Text> : po.model}
-        {po.reduced ? <>{" · "}<Tooltip title={`Requested ${row.preferred_orientation.requested}. BGMN lowers the order when the data do not support it.`}>
-          <Text type="secondary" className="dara-th-note">reduced by BGMN</Text></Tooltip></> : null}</>;
+        {po.reduced ? <>{' '}<Tooltip title={`Requested ${row.preferred_orientation.requested}. BGMN lowers the order when the data do not support it.`}>
+          <Text type="secondary" className="dara-th-note">(reduced by BGMN)</Text></Tooltip></> : null}</>;
     } }] : [];
   return <Table size="small" pagination={false} rowKey="phase" scroll={{ x: 'max-content' }} tableLayout="auto" dataSource={dataSource}
     columns={[
@@ -935,7 +930,7 @@ function useDescriptionColumns() {
 
 function InstrumentText({ details }) {
   if (!details) return null;
-  const extra = [details.geometry, details.radiation, details.notes].filter(Boolean).join(' · ');
+  const extra = [details.geometry, details.radiation, details.notes].filter(Boolean).join(', ');
   return <Tooltip title={extra || null}>
     <span>{details.label} <Tag color={details.verified ? 'green' : 'orange'}>{details.verified ? 'operator-verified' : 'unverified'}</Tag></span>
   </Tooltip>;
@@ -963,7 +958,7 @@ function useSampleList(taskId) {
 
 /**
  * Title row of every task state: the list it came from (Results, or Series › name for a task
- * opened from a series) › Task n · sample, the sample steps, the actions.
+ * opened from a series) › Task n: sample, the sample steps, the actions.
  */
 function TaskTitle({ taskId, name, series = null, context, children = null }) {
   const position = positionText(context);
@@ -972,7 +967,7 @@ function TaskTitle({ taskId, name, series = null, context, children = null }) {
     <a href={`/series/?id=${encodeURIComponent(seriesId)}`} style={{ fontWeight: 400 }}>{series?.id === seriesId && series.name ? series.name : 'This series'}</a></>
     : <a href={resultsHref(context)} style={{ fontWeight: 400 }}>Results</a>;
   return <TitleContriner className="dara-task-title">
-    <h2 style={{ margin: 0, fontSize: 'var(--dara-font-20)', overflowWrap: 'anywhere' }}>{trail}{' › '}{`Task ${taskId}${name ? ` · ${name}` : ''}`}</h2>
+    <h2 style={{ margin: 0, fontSize: 'var(--dara-font-20)', overflowWrap: 'anywhere' }}>{trail}{' › '}{`Task ${taskId}${name ? `: ${name}` : ''}`}</h2>
     <Space wrap align="center" style={{ justifyContent: 'flex-end' }}>
       {position ? <nav aria-label={seriesId ? 'Samples of the series' : 'Samples of the Results list'} className="dara-sample-nav">
         <Tooltip title="Previous sample ([ or Alt+←)"><Button size="small" type="text" icon={<LeftOutlined />} disabled={context.prev === null}
@@ -986,7 +981,7 @@ function TaskTitle({ taskId, name, series = null, context, children = null }) {
   </TitleContriner>;
 }
 
-/** Short code of a selection: v1, v3, C2 (C1 · other reference for a merged record). */
+/** Short code of a selection: v1, v3, C2 ("C1, other reference" for a merged record). */
 function selectionCode(sel, versions, allResults) {
   return parseSelection(sel ?? 'best') === 'best' ? 'v1' : selectionLabel(sel, { versions, all_results: allResults }).split(' — ')[0];
 }
@@ -1069,7 +1064,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         const confirmed = await new Promise(resolve => Modal.confirm({
           title: choice === null ? `Remove the adoption of ${code(old)}?` : `Replace the adopted fit ${code(old)}${when ? ` (${when})` : ''} with ${code(choice)}?`,
           content: <>
-            <p>The report and the downloads follow the adopted fit. {code(old)} stays in the list and can be adopted again.</p>
+            <p>The report and the downloads follow the adopted fit.</p>
             {notesNameOld ? <p>{`The notes mention ${code(old)}: update them after adopting.`}</p> : null}
           </>,
           okText: choice === null ? 'Remove adoption' : `Adopt ${code(choice)}`, cancelText: `Keep ${code(old)}`,
@@ -1450,15 +1445,15 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const phaseColor = phase => trayLine(trayFills.get(trayKey(phase)));
   const mineralOf = phase => COMMON_PHASES[identityKey(phase)]?.name || null;
   const databaseSymbolOf = phase => referenceMetadata[phase]?.database_spacegroup_symbol || symbolOf(phase);
-  // Legend entries and Bragg rows read like the trays: "Fe2O3 · R-3c (35.89 wt%)", with the database
-  // record where a formula and space group repeat ("ZrO2 · P2₁/c · COD 1010912 (1.24 wt%)").
+  // Legend entries and Bragg rows read like the trays: "Fe2O3, R-3c (35.89 wt%)", with the database
+  // record where a formula and space group repeat ("ZrO2, P2₁/c, COD 1010912 (1.24 wt%)").
   const phaseLegend = traces => {
     const phases = [...new Set((traces || []).filter(trace => trace?.meta === 'phase-profile' && trace.legendgroup).map(trace => trace.legendgroup))];
     return (traces || []).map(trace => {
       if (!['phase-profile', 'reflection'].includes(trace?.meta) || !trace.legendgroup || typeof trace.name !== 'string') return trace;
       const [, weight = ''] = /( \([^()]*wt%\))?$/.exec(trace.name);
       const label = distinctPhaseLabel(trace.legendgroup, phases.length ? phases : [trace.legendgroup], databaseSymbolOf)
-        .replace(/^[^·]+/, formula => formula.replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>'));
+        .replace(/^[^·,]+/, formula => formula.replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>'));
       return { ...trace, name: `${label}${weight}` };
     });
   };
@@ -1518,8 +1513,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const spreadShown = !summary.weights_relative && typeof shownSel !== 'string' && Number(shownRwp) <= minRwp * NEAR_RWP_RATIO;
   const savedMeta = savedReview.saved || {};
   const adoptedText = adoptedSel === null ? null : [selectionCode(adoptedSel, store.versions, data.all_results),
-    dayOf(savedMeta.adopted_at) || (dayOf(savedMeta.updated_at) && `saved ${dayOf(savedMeta.updated_at)}`), savedMeta.adopted_by && `by ${savedMeta.adopted_by}`]
-    .filter(Boolean).join(' · ');
+    [dayOf(savedMeta.adopted_at) || (dayOf(savedMeta.updated_at) && `saved ${dayOf(savedMeta.updated_at)}`), savedMeta.adopted_by && `by ${savedMeta.adopted_by}`]
+      .filter(Boolean).join(' ')].filter(Boolean).join(', ');
   const copyPhaseTable = fit => async () => {
     const done = await copyText(phaseTableTsv(fit?.highlighted_phases || fit?.phases || [], { details: fit?.phase_details, symbolOf: databaseSymbolOf }));
     if (done) message.success('Phase table copied (tab-separated: phase, space group, wt%, ± e.s.d.).');
@@ -1574,12 +1569,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       </section>
       {/* The candidate phase sets are the main result: listed first; a row click shows its fit in the plot below. */}
       <ResultTitleContainer>
-        <Space wrap align="baseline">
-          <h3 style={{ marginTop: 8, marginBottom: 0 }}>{`Candidates (${candidateRows.length})`}</h3>
-          {data.duplicate_results_removed > 0 ? <Tooltip title="Results with the same phases (same formula and space group) reached in another order or with other database records. Only the best-Rwp copy is listed; polymorphs stay separate.">
-            <Text type="secondary">{`· ${data.duplicate_results_removed} equivalent result${data.duplicate_results_removed === 1 ? '' : 's'} merged`}</Text>
-          </Tooltip> : null}
-        </Space>
+        <h3 style={{ marginTop: 8, marginBottom: 0 }}>{`Candidates (${candidateRows.length})`}</h3>
         <Button disabled={firstOtherCandidate === null}
           // A is the adopted fit (or v1); B is the fit shown in the plot, else the next candidate.
           onClick={() => { const base = adoptedSel ?? 'best'; const shown = shownSel ?? 'best';
@@ -1595,7 +1585,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         rowClassName={row => (row.sel === shownSel ? 'dara-row-shown' : '')}
         columns={[
           { title: 'Tray', dataIndex: 'candidate_number', className: 'dara-tray-code', render: (n, row) => <Space size={4} direction="vertical">
-            <Tooltip title={`Candidate ${n}${row.sel === null ? ' — the automatic fit, v1' : ''}`}><span className="dara-code">{`C${n}`}{row.sel === null ? <span className="dara-code-sub">v1</span> : null}</span></Tooltip>
+            <span className="dara-code">{`C${n}`}{row.sel === null ? <span className="dara-code-sub">v1</span> : null}</span>
             {isAdoptedRow(row) ? <span className="dara-adopted-mark">Adopted</span> : null}
           </Space> },
           // The tray: compartments sized by wt% (always 100 % wide), labelled inside when there is
@@ -1637,7 +1627,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             {row.is_final_refined ? null : <Tooltip title={screeningCardTooltip(row, data.final_result)}><Tag style={{ marginLeft: 6 }}>Screening</Tag></Tooltip>}</> },
           { title: <Tooltip title="Goodness of fit = Rwp / Rexp; near 1 is ideal for counting statistics."><span>GOF</span></Tooltip>, className: 'dara-num', sorter: (a,b) => (a.fit_quality?.gof ?? Infinity)-(b.fit_quality?.gof ?? Infinity), render: (_,row) => formatMetric(row.fit_quality?.gof) },
           { title: 'Unexplained', className: 'dara-num', sorter: (a,b) => missingCell(a.peak_diagnostics).sortValue-missingCell(b.peak_diagnostics).sortValue, render: (_,row) => missingCell(row.peak_diagnostics).text },
-          { title: <Tooltip title="Automated review flags; hover a count to read them.">Cautions</Tooltip>,
+          { title: 'Cautions',
             sorter: (a,b) => cautionSortValue(a.cautions)-cautionSortValue(b.cautions),
             render: (_,row) => {
               const counts = countCautions(row.cautions);
@@ -1705,9 +1695,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         <Descriptions.Item label="Pattern file">{data.task_label}</Descriptions.Item>
         <Descriptions.Item label="Analysis mode">{ANALYSIS_MODE[data.analysis_mode] || data.analysis_mode || (data.use_rxn_predictor ? "Reaction check" : ANALYSIS_MODE.elemental)}</Descriptions.Item>
         <Descriptions.Item label="Run">
-          {/* the run's duration is bookkeeping: in the tooltip */}
-          <Tooltip title={Number.isFinite(Number(data.runtime)) && data.runtime !== null ? `Took ${runText('', data.runtime)}` : null}>
-            <span>{runText(data.start_time, null)}</span></Tooltip>
+          {runText(data.start_time, null)}
           {searchSummary.stopped_early ? <Tag color="gold" style={{ marginLeft: 8 }}>{`Stopped at time limit (${STOP_STAGE_LABEL[searchSummary.stopped_at_stage] || 'search'})`}</Tag> : null}
         </Descriptions.Item>
         <Descriptions.Item label="Fit quality">
@@ -1731,7 +1719,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           <Descriptions.Item label="Reaction network">{data.use_rxn_predictor ? "Yes" : "No"}</Descriptions.Item>
           <Descriptions.Item label="Elements">{(data.elements || []).join(', ') || "None"}</Descriptions.Item>
           <Descriptions.Item label="Reference databases">{(data.candidate_sources || []).map(source => source.toUpperCase()).join(' + ') || "Uploaded CIFs"}</Descriptions.Item>
-          <Descriptions.Item label="Candidate CIFs">{data.candidate_summary?.after ?? "Unknown"} retained ({data.candidate_summary?.removed_duplicates ?? 0} duplicates removed)
+          <Descriptions.Item label="Candidate CIFs">{data.candidate_summary?.after ?? "Unknown"}
             <ScreeningTags candidateSummary={data.candidate_summary} />
           </Descriptions.Item>
           <Descriptions.Item label={FORMULA_LABEL[data.analysis_mode] || 'Expected formulas'}>{(data.precursors || []).join(', ') || "None"}</Descriptions.Item>
@@ -1749,7 +1737,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           {searchSummary.parent_task_id ? <Descriptions.Item label="Derived from">
             <a href={`/task/?id=${searchSummary.parent_task_id}`}>Task {searchSummary.parent_task_id}</a>
           </Descriptions.Item> : null}
-          <Descriptions.Item label="Hypothesis search" span={columns}><SearchSummary summary={searchSummary} /></Descriptions.Item>
+          {searchSummaryShown(searchSummary) ? <Descriptions.Item label="Hypothesis search" span={columns}><SearchSummary summary={searchSummary} /></Descriptions.Item> : null}
         </Descriptions>
       </details>
       {/* The Add phase drawer sits beside the fit instead of covering the plot. */}
@@ -1810,7 +1798,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           </> : null}
           {displayedResult ? <DownloadMenu taskId={task_id} selection={currentSel} label="Download this fit" treatment={display}
             blocked={quickCheck ? REFINE_ALL_FIRST : null} reportBlocked={reportBlocked} /> : null}
-          {compareFromFit ? <Tooltip title="Compare this fit with its base; A and B can be changed in the comparison">
+          {compareFromFit ? <Tooltip title="Compare this fit with its base">
             <Button onClick={() => setCompare(compareFromFit)}>Compare…</Button>
           </Tooltip> : null}
         </Space>
@@ -1982,7 +1970,8 @@ function SearchSettingsSummary({ data, taskId }) {
     ['Candidate CIFs', data.candidate_summary?.after != null ? `${data.candidate_summary.after} screened` : null],
     ['Candidate pre-filter', settings ? (s.candidate_prefilter ? 'On' : 'Off') : null],
     ['2θ range', settings ? range : null],
-    ['Instrument / Radiation', settings ? `${s.instrument_profile || '—'} · ${s.wavelength || '—'}` : null],
+    ['Instrument', settings ? s.instrument_profile : null],
+    ['Radiation', settings ? s.wavelength : null],
     ['Run', data.start_time ? runText(data.start_time, null) : null],
   ].filter(([, value]) => value);
   const hints = settings ? noFitHints(s, data) : [];
@@ -2053,9 +2042,9 @@ function IdentificationPhaseTable({ phases, sizes, rirComplete, onTellApart, bus
         const { label, url } = sourceInfo(row.source);
         return <>
           {/* The symbol may come without underscores ("P63mc"): written as given, never as a formula. */}
-          <div><Text strong><ChemicalFormula formula={row.formula} />{row.spacegroup_symbol ? <>{' · '}<SpaceGroupSymbol symbol={row.spacegroup_symbol} /></> : ''}</Text></div>
+          <div><Text strong><ChemicalFormula formula={row.formula} />{row.spacegroup_symbol ? <>{' ('}<SpaceGroupSymbol symbol={row.spacegroup_symbol} />{')'}</> : ''}</Text></div>
           <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>
-            {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}{row.spacegroup ? ` · No. ${row.spacegroup}` : ''}</Text>
+            {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}{row.spacegroup ? `, No. ${row.spacegroup}` : ''}</Text>
           {row.alternatives?.length ? <div className="dara-ident-alt">
             <Tooltip title="The same strong peaks as this phase: peak matching cannot tell them apart"><span>Alternatives: </span></Tooltip>
             {row.alternatives.map((other, index) => <React.Fragment key={other.source}>{index ? ', ' : ''}
@@ -2082,7 +2071,7 @@ function IdentificationPhaseTable({ phases, sizes, rirComplete, onTellApart, bus
         <span>{corrected ? 'Crystallite size (nm)' : 'Crystallite size (nm) ≥'}</span></Tooltip>,
         key: 'size', className: 'dara-num', render: (_, row) => {
           const entry = sizes?.byPhase?.[row.name];
-          return entry ? <Tooltip title={`Median of ${entry.n} peak${entry.n === 1 ? '' : 's'}; the Peaks tab lists each one`}><span>{sizeText(entry).replace(' nm', '')}</span></Tooltip>
+          return entry ? <Tooltip title={`Median of ${entry.n} peak${entry.n === 1 ? '' : 's'}`}><span>{sizeText(entry).replace(' nm', '')}</span></Tooltip>
             : <Text type="secondary">{sizes ? '—' : '…'}</Text>;
         } },
     ]} />;
@@ -2120,8 +2109,8 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
     }
   };
   const phases = data.phases || [];
-  // One label per phase in every table of the page: formula · space group.
-  const identLabel = name => { const row = phases.find(item => item.name === name); return row ? `${row.formula} · ${formatSpaceGroup(row.spacegroup_symbol, row.spacegroup)}` : null; };
+  // One label per phase in every table of the page: formula, space group.
+  const identLabel = name => { const row = phases.find(item => item.name === name); return row ? `${row.formula}, ${formatSpaceGroup(row.spacegroup_symbol, row.spacegroup)}` : null; };
   const status = peakStatusText(data.peak_counts);
   const open = data.unexplained_peaks || [];
   const refined = refinedTasks(data);
@@ -2149,20 +2138,19 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
       </Dropdown>
       {/* Back to the Search-match workspace with this pattern: add or drop phases, then save again. */}
       <Tooltip title="Open this pattern on the Submit page to change the accepted phases with Search-match; saving makes a new task">
-        <Button href={`/?clone_task=${task_id}&search=1`}>Edit phases (Search-match)</Button>
+        {/* Primary outline: the filled primary next to it (Refine with Rietveld / Open refinement) stays the one main action. */}
+        <Button type="primary" ghost href={`/?clone_task=${task_id}&search=1`}>Review matches</Button>
       </Tooltip>
       {/* Once refined, the refinement is the next step; refining again stays possible but secondary. */}
       {refined.length ? <Button type="primary" href={`/task/?id=${refined[refined.length - 1]}`}>{`Open refinement (Task ${refined[refined.length - 1]})`}</Button> : null}
-      <Tooltip title={refined.length ? 'Refine these phases again as another new task' : 'Refine these phases with Rietveld as a new task: refined amounts, lattice parameters and fit quality (about a minute)'}>
+      <Tooltip title={refined.length ? 'Refine these phases again as another new task' : 'Refine these phases with Rietveld as a new task: refined amounts, lattice parameters and fit quality'}>
         <Button type={refined.length ? 'default' : 'primary'} loading={refining} onClick={() => refine()}>{refined.length ? 'Refine again' : 'Refine with Rietveld'}</Button>
       </Tooltip>
       <TaskMoreMenu onDelete={onDelete} taskId={task_id} />
     </TaskTitle>
     <Divider style={{ margin: '12px 0' }} />
     <div className="dara-ident-summary">
-      <Tooltip title="Phases accepted from the search-match; nothing was refined">
-        <Tag className="dara-ident-mode">Search-match</Tag>
-      </Tooltip>
+      <Tag className="dara-ident-mode">Search-match</Tag>
       <span>{phasesFoundText(phases)}</span>
       {status ? <span className={open.length ? 'dara-ident-open' : undefined}>{status}</span> : null}
       {open.length ? <Popover trigger={['click', 'hover']} content={open.map(peak => `${Number(peak[0]).toFixed(2)}°`).join(', ')}>
@@ -2174,13 +2162,10 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
     </section>
     <Tabs activeKey={tab} onChange={setTab} destroyInactiveTabPane items={[
       { key: 'phases', label: 'Phases', children: <>
-        <p className="dara-ident-summary dara-ident-status">
-          <Tooltip title="The phases were matched by peak positions and intensities; Refine with Rietveld verifies them with a fit and gives refined wt%">
-            <span>{NOT_VERIFIED}</span></Tooltip>
-          {refined.length ? <PhaseAgreement taskId={task_id} otherKind="Rietveld" deps={refined.join()} /> : null}
-        </p>
+        {refined.length ? <p className="dara-ident-summary dara-ident-status">
+          <PhaseAgreement taskId={task_id} otherKind="Rietveld" deps={refined.join()} />
+        </p> : null}
         <div className="dara-fit-table"><IdentificationPhaseTable phases={phases} sizes={sizes} rirComplete={data.rir_complete} onTellApart={refine} busy={refining} /></div>
-        <Text className="dara-footnote" style={{ marginTop: 8 }}>RIR amounts and Scherrer sizes are estimates without refinement.</Text>
         {advanced ? <RirSemiQuant taskId={task_id} sel="best" identification phaseLabel={identLabel} /> : null}
       </> },
       { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel="best" active={tab === 'peaks'} identification
@@ -2268,10 +2253,10 @@ function TaskPage({ location }) {
 
   // A completed run that stored no fit (design J) comes back as 200 with no_result.
   const noResult = Boolean(data?.no_result);
-  // "Task 122 · sample" in the browser tab and the title row, in every state.
+  // "Task 122: sample" in the browser tab and the title row, in every state.
   const name = data?.sample || data?.task_label || '';
   return (
-    <Layout hasSider={false} title={task_id ? `Task ${task_id}${name ? ` · ${name}` : ''}` : 'Result'}>
+    <Layout hasSider={false} title={task_id ? `Task ${task_id}${name ? `: ${name}` : ''}` : 'Result'}>
       <Container>
         {/* A finished task carries its own header with the actions (TaskDetail). */}
         {data && data.status === 'COMPLETED' && !noResult ? null : task_id ? <TaskTitle taskId={task_id} name={name} series={data?.series} context={sampleList}>
