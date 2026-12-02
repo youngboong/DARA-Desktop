@@ -278,6 +278,11 @@ export function buildRefinementView(plot, {
   if (layout.xaxis2 && xView) Object.assign(layout.xaxis2, { range: [...xView], autorange: false });
   // The residual intensity never zooms: a box there is a 2θ band.
   if (layout.yaxis2) layout.yaxis2 = { ...layout.yaxis2, fixedrange: true };
+  // Stick-strip names of identifications saved before they were subscripted on the server.
+  if (identification && Array.isArray(layout.yaxis2?.ticktext)) {
+    layout.yaxis2.ticktext = layout.yaxis2.ticktext.map(text => (String(text).includes('<sub>') ? text
+      : String(text).replace(/(^|>)([^<]+)/g, (match, edge, words) => edge + words.replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>'))));
+  }
   const narrow = Number.isFinite(plotWidth) && plotWidth > 0;
   // A legend the server already draws in rows above the plot stays there at any width: moving it
   // under the 2θ axis when the Add phase drawer narrows the plot put it out of sight.

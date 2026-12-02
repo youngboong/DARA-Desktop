@@ -772,7 +772,8 @@ function Submission() {
   useEffect(() => {
     if (!reopenSearch || !cloneSource) return;
     setReopenSearch(null);
-    quick.open(reopenSearch);
+    const params = new URLSearchParams(window.location.search);
+    quick.open(reopenSearch, params.get('search') === '1' ? `/task/?id=${params.get('clone_task')}` : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reopenSearch, cloneSource]);
   useEffect(() => {
@@ -792,7 +793,8 @@ function Submission() {
   const seriesKept = batchKept(batch, (seriesFiles || []).map(fileKey));
   const { unload: unsaved, inApp: leaveText } = submitLeave({
     loaded: Boolean(watchedPattern || ((seriesFiles || []).length && !seriesKept)), files: seriesMode,
-    ranking: Boolean(quick.ranked || quick.state.status === 'pending'), submitting: spinning, batch, verifying });
+    // A ranking of a stored task's pattern can be opened again from that task: only a file of the user's counts.
+    ranking: Boolean(watchedPattern && (quick.ranked || quick.state.status === 'pending')), submitting: spinning, batch, verifying });
   useEffect(() => {
     if (!unsaved) return undefined;
     const warn = event => { if (!leaving.current) { event.preventDefault(); event.returnValue = ''; } };

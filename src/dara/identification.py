@@ -236,8 +236,8 @@ class IdentificationDocument(MSONable):
                 hovertemplate="2θ %{x:.3f}°<br>Not explained by the accepted phases<extra>Unexplained peak</extra>"))
         strip = min(0.45, 0.07 * (rows + 0.6))
         ticks = [rows + 0.35] + [rows - 1 - i + 0.4 for i in range(rows)]
-        names = ["Peaks"] + [f'<span style="color:{COLORS[i % len(COLORS)]}">{phase.get("formula") or ""}</span>'
-                             for i, phase in enumerate(self.phases)]
+        names = ["Peaks"] + [f'<span style="color:{COLORS[i % len(COLORS)]}">'
+                             f'{self.phase_label(phase).split(", ")[0]}</span>' for i, phase in enumerate(self.phases)]
         frame = dict(showline=True, linewidth=1, linecolor=AXIS, mirror=True)
         fig.update_layout(
             autosize=True, height=640 + 40 * rows, margin=dict(l=80, r=24, t=40, b=60), hovermode="closest",

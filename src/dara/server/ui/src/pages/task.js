@@ -505,8 +505,13 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     element.classList.add('dara-readout-live');
     set('x', twoTheta.toFixed(3));
     set('d', Number.isFinite(d) ? d.toFixed(4) : '–');
-    set('n', point.data?.name ? `${point.data.name}` : 'I');
-    set('i', Number.isFinite(Number(point.y)) ? Math.round(Number(point.y)).toLocaleString('en-US') : '–');
+    // Names may carry <sub>/<i> (phase labels); everything else in them is shown as text.
+    const name = String(point.data?.name || 'I').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/&lt;(\/?)(sub|i)&gt;/g, '<$1$2>');
+    const cell = element.querySelector('[data-k="n"]');
+    if (cell) cell.innerHTML = name;
+    // A stick strip's y is its row, not an intensity.
+    set('i', point.data?.yaxis !== 'y2' && Number.isFinite(Number(point.y)) ? Math.round(Number(point.y)).toLocaleString('en-US') : '');
   };
   handlers.current = {
     onLegendClick: toggleLegend,

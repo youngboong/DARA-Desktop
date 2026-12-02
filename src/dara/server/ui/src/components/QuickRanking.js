@@ -3,6 +3,7 @@ import Loadable from 'react-loadable';
 import styled from 'styled-components';
 import { Alert, Button, message, Popover, Progress, Radio, Slider, Spin, Switch, Table, Tag, Tooltip } from 'antd';
 import { ArrowLeftOutlined, CloseOutlined, DownOutlined, PlusOutlined, ReloadOutlined, WarningOutlined } from '@ant-design/icons';
+import { navigate } from 'gatsby';
 import ChemicalFormula from './ChemicalFormula';
 import { progressPercent } from './structureLibrary.mjs';
 import {
@@ -58,6 +59,7 @@ export function useQuickRanking(buildRequest) {
   const status = useRef(state.status);
   status.current = state.status;
   const ownBack = useRef(false); // a history.back() of close(): its popstate is not the user's Back
+  const returnTo = useRef(null); // opened from a task's "Review matches": Back returns to that task page
   const background = useRef(null); // accepted "Background…" settings, sent with every ranking request
   const backgroundFor = useRef(null); // the pattern they were set on: another pattern ranks with the automatic background
   const preselect = useRef(null); // reference ids to select when the next ranking finishes (a reopened identification)
@@ -155,11 +157,13 @@ export function useQuickRanking(buildRequest) {
     setShown(false);
     if (restoreScroll) requestAnimationFrame(() => window.scrollTo(0, scroll.current));
   };
-  // Browser Back from the workspace: back to the setup, as "Back to setup"; Forward shows it again.
+  // Browser Back from the workspace: back to the setup, as "Back to setup" (to the task page when opened
+  // from one); Forward shows it again.
   useEffect(() => {
     const onPop = event => {
       if (ownBack.current) { ownBack.current = false; return; }
-      if (!event.state?.daraQuick) closeView(true);
+      if (!event.state?.daraQuick && returnTo.current) navigate(returnTo.current, { replace: true });
+      else if (!event.state?.daraQuick) closeView(true);
       else if (!shownRef.current) { scroll.current = window.scrollY; setShown(true); window.scrollTo(0, 0); }
     };
     window.addEventListener('popstate', onPop);
@@ -198,6 +202,7 @@ export function useQuickRanking(buildRequest) {
   const ranked = state.status === 'done' && state.key === currentKey ? state.data : null;
   return {
     shown, state, selected, setSelected, colors, focused, setFocused, theoretical, refining, identifying, ranked, start, cancel,
+    backLabel: returnTo.current ? 'Back to result' : 'Back to setup',
     // The residual of the current selection (`stale` while the newer one is on its way).
     residual: residual ? { ...residual, stale: residual.key !== residualKey } : null,
     /**
@@ -205,7 +210,8 @@ export function useQuickRanking(buildRequest) {
      * search-match reopens with `{selected, background, theoretical}`: a new ranking with those
      * settings, its reference ids selected where the ranking has them.
      */
-    open(stored = null) {
+    open(stored = null, from = null) {
+      returnTo.current = from;
       scroll.current = window.scrollY;
       setShown(true);
       if (!window.history.state?.daraQuick) window.history.pushState({ ...(window.history.state || {}), daraQuick: true }, '');
@@ -222,6 +228,7 @@ export function useQuickRanking(buildRequest) {
     },
     /** Back to the setup; a pending ranking is cancelled. */
     close(restoreScroll = true) {
+      if (returnTo.current) { if (status.current === 'pending') cancel(); navigate(returnTo.current); return; }
       closeView(restoreScroll);
       if (window.history.state?.daraQuick) { ownBack.current = true; window.history.back(); }
     },
@@ -873,7 +880,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
     body = <div className="dara-failure" role="alert">
       <h3>The search-match failed</h3>
       <p>{state.error}</p>
-      <Button type="primary" onClick={() => quick.close()}>Back to setup</Button>{' '}
+      <Button type="primary" onClick={() => quick.close()}>{quick.backLabel}</Button>{' '}
       <Button onClick={() => quick.start()}>Retry</Button>
     </div>;
   } else if (state.status === 'idle') {
@@ -1012,7 +1019,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
 
   return <Workspace aria-labelledby="dara-qr-title">
     <header className="dara-qr-head">
-      <Button icon={<ArrowLeftOutlined />} onClick={() => quick.close()}>Back to setup</Button>
+      <Button icon={<ArrowLeftOutlined />} onClick={() => quick.close()}>{quick.backLabel}</Button>
       <div className="dara-qr-title">
         <h1 id="dara-qr-title" ref={heading} tabIndex={-1}>Search-match</h1>
         <p className="dara-qr-context">{context.filter(Boolean).map((item, index) => <span key={index}>{item}</span>)}</p>
