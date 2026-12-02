@@ -514,7 +514,13 @@ namespace Dara.Desktop
 
         async Task StartServer()
         {
-            status.Text = "Starting the DARA server…";
+            // First start of a newly installed or updated version: Python files are not cached yet.
+            string versionFile = Path.Combine(dataDir, "last-started-version.txt");
+            string startedBefore = "";
+            try { startedBefore = File.ReadAllText(versionFile).Trim(); } catch (Exception) { }
+            string firstStartNote = startedBefore == Application.ProductVersion ? "" :
+                "\r\nThe first start after installing or updating DARA can take about a minute.";
+            status.Text = "Starting the DARA server…" + firstStartNote;
             serverOutput.Clear();
             serverLog = null;
             // Window lifetime decides the server lifetime here, not the browser heartbeat.
@@ -542,10 +548,11 @@ namespace Dara.Desktop
                     throw new StartupException("The DARA server could not start.", ServerDiagnostics());
                 if (clock.Elapsed.TotalSeconds > StartupTimeoutSeconds + 10)
                     throw new StartupException("The DARA server did not answer within " + StartupTimeoutSeconds + " seconds.", ServerDiagnostics());
-                status.Text = string.Format("Starting the DARA server… ({0:F0} s)", clock.Elapsed.TotalSeconds);
+                status.Text = string.Format("Starting the DARA server… ({0:F0} s)", clock.Elapsed.TotalSeconds) + firstStartNote;
                 await Task.Delay(400);
             }
             serverReady = true;
+            try { File.WriteAllText(versionFile, Application.ProductVersion); } catch (Exception) { }
             Log(string.Format("Server ready at {0} after {1:F1} s", appUrl, clock.Elapsed.TotalSeconds));
         }
 
