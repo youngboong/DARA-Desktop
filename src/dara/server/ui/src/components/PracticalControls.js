@@ -214,7 +214,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
     <Modal title="Calibrate the profile with a standard" open={open} width={560} onCancel={() => setOpen(false)}
       onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
       okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
-      <p>Fits the detector width (DetW) of “{profile}” to a measured line-profile standard and saves the best as a new profile; the original stays unchanged. Takes about 40 minutes and continues on the server when you close this window.</p>
+      <p>Fits the detector width (DetW) of “{profile}” to a measured line-profile standard and saves the best as a new profile; the original stays unchanged. Continues on the server if you close this window.</p>
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
           options={[{ value: 'LaB6', label: 'LaB6 (Pm-3m)' }, { value: 'Si', label: 'Si (Fd-3m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
@@ -280,7 +280,7 @@ export function InstrumentManager({ onRegistered, buttonLabel = 'Register instru
         options={[{label:'Instrument setup', value:'build'}, {label:'Upload GEQ file', value:'upload'}]} />
       <Alert showIcon type="warning" message="A profile is not a calibration." style={{marginBottom:16}}
         description={mode === 'build'
-          ? 'Enter the values from the instrument datasheet. BGMN computes the profile from them. Check it by fitting a standard (Si, LaB6) before trusting sizes or strain.'
+          ? 'Enter the values from the instrument datasheet. Check the profile by fitting a standard (Si, LaB6) before trusting sizes or strain.'
           : 'Use a BGMN GEQ profile generated for the actual optics and detector. Supply its matching GER when available. An XRDML instrument name alone cannot verify the optics.'} />
       <Form form={form} layout="vertical" initialValues={SETUP_DEFAULTS}>
         <Form.Item name="label" label="Instrument / profile name" rules={[{required:true}]}><Input maxLength={120} /></Form.Item>

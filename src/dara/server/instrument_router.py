@@ -97,7 +97,7 @@ class InstrumentSetup(BaseModel):
 
 @router.post("/instrument-profiles/build")
 async def build_profile(setup: InstrumentSetup):
-    """Register a profile that BGMN (GEOMET, MAKEGEQ) computes from the instrument settings."""
+    """Register a profile computed from the instrument settings (Fundamental Parameters, then BGMN MAKEGEQ)."""
     if not setup.label.strip() or not setup.radiation.strip():
         raise HTTPException(400, "Profile name and radiation are required.")
     if setup.divergence_distance >= setup.radius:
@@ -111,7 +111,7 @@ async def build_profile(setup: InstrumentSetup):
     device = instrument_profiles.setup_device_file(setup.model_dump())
     try:
         geq, ger = await run_in_threadpool(instrument_profiles.compile_device_file, device)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         raise HTTPException(500, f"Could not compile the profile: {error}") from error
     slit = (f"fixed {setup.divergence_angle:g}°" if setup.divergence == "fixed"
             else f"automatic {setup.irradiated_length:g} mm")

@@ -303,3 +303,26 @@ export function fileChemistryPlan({ searchMode, chosen, entered, rows = [] }) {
 export function hexId(length = 12, random = Math.random) {
   return Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join('');
 }
+
+/**
+ * Newest calibration of `profile`: among the registered profiles (`details`, id -> metadata) calibrated
+ * from the same base profile (followed back through recalibrations), the most recent one; `profile`
+ * when there is none. A standard measured later describes the instrument as it is now.
+ */
+export function newestCalibration(profile, details = {}) {
+  const base = id => {
+    const seen = new Set();
+    while (details[id]?.calibration?.source_profile && !seen.has(id)) {
+      seen.add(id);
+      id = details[id].calibration.source_profile;
+    }
+    return id;
+  };
+  const root = base(profile);
+  let newest = null;
+  for (const [id, item] of Object.entries(details)) {
+    if (!item?.calibration || base(id) !== root) continue;
+    if (newest === null || String(item.created_at || '') > String(details[newest].created_at || '')) newest = id;
+  }
+  return newest ?? profile;
+}

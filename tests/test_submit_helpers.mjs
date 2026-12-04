@@ -189,3 +189,21 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.deepEqual(fileChemistryPlan({ searchMode: false, chosen: true, entered: false, rows }), { perFile: false, missing: [] }); // entered phases stay
   console.log('file chemistry plan ok');
 }
+
+// newest calibration of a profile, followed back through recalibrations
+{
+  const { newestCalibration } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  const details = {
+    'user-a': { created_at: '2026-01-01T00:00:00Z', calibration: { source_profile: 'Aeris' } },
+    'user-b': { created_at: '2026-03-01T00:00:00Z', calibration: { source_profile: 'user-a' } },
+    'user-c': { created_at: '2026-02-01T00:00:00Z', calibration: { source_profile: 'Other' } },
+    'user-d': { created_at: '2026-04-01T00:00:00Z' }, // registered, not calibrated
+  };
+  assert.equal(newestCalibration('Aeris', details), 'user-b');
+  assert.equal(newestCalibration('user-a', details), 'user-b'); // an older calibration moves to the newest
+  assert.equal(newestCalibration('Other', details), 'user-c');
+  assert.equal(newestCalibration('user-d', details), 'user-d');
+  assert.equal(newestCalibration('Plain', details), 'Plain');
+  assert.equal(newestCalibration('Aeris', {}), 'Aeris');
+  console.log('newest calibration ok');
+}

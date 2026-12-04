@@ -38,8 +38,9 @@ def registered_profile_path(identifier):
 
 # ---- Profiles compiled from the instrument's own settings ----------------------------------
 
-# Monte Carlo positions (deg 2theta) used by the bundled device files.
+# Profile positions (deg 2theta) used by the bundled device files.
 _ANGLES = (2, 4, 8, 13, 20, 30, 42, 56, 76, 90, 105, 120, 135, 150)
+_VERZERR = re.compile(r"^[ \t]*VERZERR[ \t]*=([^%\r\n]*)", re.M)
 
 
 def setup_device_file(setup):
@@ -85,14 +86,22 @@ def setup_device_file(setup):
 
 
 def compile_device_file(device_text, timeout=1800):
-    """(GEQ, GER) bytes from BGMN's GEOMET and MAKEGEQ; takes about two minutes."""
+    """(GEQ, GER) bytes for a device file: the .ger from Fundamental Parameters (seconds) for reflection
+    geometry, else from BGMN's GEOMET ray tracing (3-15+ minutes); then MAKEGEQ."""
+    from dara import fpa_instrument
     from dara.bgmn_worker import BGMNWorker, ensure_bgmn_env
 
     folder = BGMNWorker().bgmn_folder
     ensure_bgmn_env(folder)
     with tempfile.TemporaryDirectory(prefix="dara-geq-") as tmp:
         (Path(tmp) / "instrument.sav").write_text(device_text, encoding="utf-8")
-        for program in ("GEOMET.EXE", "MAKEGEQ.EXE"):
+        programs = ("GEOMET.EXE", "MAKEGEQ.EXE")
+        if fpa_instrument.supported(device_text):
+            ger_name = _VERZERR.search(device_text)
+            ger_name = ger_name.group(1).strip() if ger_name else "instrument.ger"
+            (Path(tmp) / ger_name).write_text(fpa_instrument.ger_text(device_text), encoding="latin-1")
+            programs = ("MAKEGEQ.EXE",)
+        for program in programs:
             done = subprocess.run([str(folder / program), "instrument.sav"], cwd=tmp, capture_output=True,
                                   text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
             if done.returncode != 0:

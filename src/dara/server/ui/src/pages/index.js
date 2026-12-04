@@ -13,7 +13,7 @@ import { curveText } from '../components/instrumentCurve.mjs';
 import useAdvancedTools from '../components/useAdvancedTools';
 import {
   advancedChanges, batchKept, batchName, batchRowView, checkElements, forgetRemembered, hexId, limiter, previewShape, readRecentElements, readRemembered,
-  fileChemistryPlan, rememberElements, runAfterSuccess, submitLeave, unrecognisedTokens, writeRemembered,
+  fileChemistryPlan, newestCalibration, rememberElements, runAfterSuccess, submitLeave, unrecognisedTokens, writeRemembered,
 } from '../components/submitHelpers.mjs';
 import { phaseSetIdFromSearch, phaseSetLabel, withoutPhaseSet } from '../components/knownPhases.mjs';
 // explicit .js: on case-insensitive disks webpack would resolve quickRanking.mjs / structureLibrary.mjs first
@@ -395,6 +395,12 @@ function Submission() {
       .then(data => {
         if (Array.isArray(data.profiles) && data.profiles.length) setInstrumentNames(data.profiles);
         setInstrumentDetails(data.details || {});
+        // A remembered (or suggested) profile moves to its newest calibration; a cloned task keeps its own.
+        const current = form.getFieldValue('instrument_profile');
+        const newest = newestCalibration(current, data.details || {});
+        if (newest !== current && !new URLSearchParams(window.location.search).get('clone_task')) {
+          form.setFieldsValue({ instrument_profile: newest });
+        }
         setCalibratable(data.calibratable || []);
         setFwhmCurves(data.fwhm_curves || {});
       })
@@ -682,8 +688,8 @@ function Submission() {
         autoFormulas.current = updates.precursor_formulas;
       }
       if (suggestion?.profile) {
-        updates.instrument_profile = suggestion.profile;
-        setPreviousInstrument(suggestion.profile);
+        updates.instrument_profile = newestCalibration(suggestion.profile, instrumentDetails);
+        setPreviousInstrument(updates.instrument_profile);
         setSynchrotron(false);
         updates.synchrotron = false;
       }
