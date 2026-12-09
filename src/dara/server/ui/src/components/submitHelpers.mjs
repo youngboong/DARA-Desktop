@@ -306,8 +306,9 @@ export function hexId(length = 12, random = Math.random) {
 
 /**
  * Newest calibration of `profile`: among the registered profiles (`details`, id -> metadata) calibrated
- * from the same base profile (followed back through recalibrations), the most recent one; `profile`
- * when there is none. A standard measured later describes the instrument as it is now.
+ * from the same base profile (followed back through recalibrations) whose quality checks passed, the most
+ * recent one; `profile` when there is none. A standard measured later describes the instrument as it is now;
+ * a calibration that failed its checks (or predates them) is only used when the analyst picks it.
  */
 export function newestCalibration(profile, details = {}) {
   const base = id => {
@@ -321,7 +322,7 @@ export function newestCalibration(profile, details = {}) {
   const root = base(profile);
   let newest = null;
   for (const [id, item] of Object.entries(details)) {
-    if (!item?.calibration || base(id) !== root) continue;
+    if (item?.calibration?.passed !== true || base(id) !== root) continue;
     if (newest === null || String(item.created_at || '') > String(details[newest].created_at || '')) newest = id;
   }
   return newest ?? profile;

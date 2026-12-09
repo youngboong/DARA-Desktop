@@ -177,8 +177,8 @@ def test_task_endpoints_choose_the_correction(registry, curve, loaded):  # noqa:
 def test_calibration_stores_the_curve_on_the_calibrated_profile(registry, monkeypatch):
     import threading
 
-    monkeypatch.setattr(instrument_profiles, "compile_device_file", lambda text: (text.encode(), b"ger"))
-    monkeypatch.setattr(instrument_profiles, "fit_standard", lambda folder, path, standard, wavelength, broadening: (
+    monkeypatch.setattr(instrument_profiles, "compile_device_file", lambda text, absorption_cm=None: (text.encode(), b"ger"))
+    monkeypatch.setattr(instrument_profiles, "fit_standard", lambda folder, path, standard, wavelength: (
         5 + np.log(instrument_profiles.device_detw((folder / "instrument.geq").read_text()) / 0.11) ** 2, None))
     built = asyncio.run(instrument_router.build_profile(instrument_router.InstrumentSetup(
         label="Lab D8", radiation="Cu", radius=280, divergence="fixed", divergence_angle=0.5, divergence_distance=180,

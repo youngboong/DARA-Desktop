@@ -85,9 +85,10 @@ def setup_device_file(setup):
     return "\n".join(lines) + "\n"
 
 
-def compile_device_file(device_text, timeout=1800):
+def compile_device_file(device_text, timeout=1800, absorption_cm=None):
     """(GEQ, GER) bytes for a device file: the .ger from Fundamental Parameters (seconds) for reflection
-    geometry, else from BGMN's GEOMET ray tracing (3-15+ minutes); then MAKEGEQ."""
+    geometry, else from BGMN's GEOMET ray tracing (3-15+ minutes); then MAKEGEQ. ``absorption_cm`` adds
+    specimen transparency on the Fundamental Parameters path (used while calibrating with a standard)."""
     from dara import fpa_instrument
     from dara.bgmn_worker import BGMNWorker, ensure_bgmn_env
 
@@ -99,7 +100,7 @@ def compile_device_file(device_text, timeout=1800):
         if fpa_instrument.supported(device_text):
             ger_name = _VERZERR.search(device_text)
             ger_name = ger_name.group(1).strip() if ger_name else "instrument.ger"
-            (Path(tmp) / ger_name).write_text(fpa_instrument.ger_text(device_text), encoding="latin-1")
+            (Path(tmp) / ger_name).write_text(fpa_instrument.ger_text(device_text, absorption_cm), encoding="latin-1")
             programs = ("MAKEGEQ.EXE",)
         for program in programs:
             done = subprocess.run([str(folder / program), "instrument.sav"], cwd=tmp, capture_output=True,
@@ -112,19 +113,62 @@ def compile_device_file(device_text, timeout=1800):
         return geq.read_bytes(), ger.read_bytes() if ger.is_file() else None
 
 
-# ---- Calibration of DetW with a measured standard ---------------------------------------
+# ---- Calibration of DetW and the axial Soller slits with a measured standard ----------------
+# The procedure of the Fundamental-Parameters programs (Cheary, Coelho & Cline 2004, J. Res. NIST 109:1):
+# start from the datasheet geometry, fine-tune a few instrument terms against a line-profile standard
+# whose own size and transparency are modelled apart, then keep the instrument terms fixed for samples.
 
 DEVICES = Path(__file__).parent / "data" / "BGMN-Templates" / "Devices"
 # Line-profile standards shipped with the package (COD ids in the file names).
 STANDARDS = {"Si": "Si_9013102.cif", "LaB6": "LaB6_1000057.cif", "Al2O3": "Al2O3_1000032.cif"}
-_DETW = re.compile(r"^([ \t]*DetW[ \t]*=[ \t]*)(\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)[ \t]*$", re.M)
+_NUMBER = r"(\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)[ \t]*$"
+_DETW = re.compile(r"^([ \t]*DetW[ \t]*=[ \t]*)" + _NUMBER, re.M)
+_SOLLER = re.compile(r"^([ \t]*[PS]Coll[ \t]*=[ \t]*)" + _NUMBER, re.M)
 DETW_BOUNDS = (0.005, 3.0)  # mm: physical strip width / receiving slit range
-SCAN_FACTORS = (0.2, 0.45, 1, 1.75, 3)
-SCAN_COMPILES = len(SCAN_FACTORS) + 1
+SCAN_FACTORS = (0.35, 0.6, 0.8, 1, 1.25, 1.6, 2.5)  # dense near the datasheet value: b1 flattens the Rwp curve below the true DetW
+SOLLER_FACTORS = (0.7, 0.85, 1.0, 1.15, 1.3)  # applied to both PColl and SColl
+# Progress steps: the baseline fit with the profile in use, each scan point (compile + fit) with one
+# parabolic step per stage (the Soller scan shares its 1.0 point with the DetW scan), the final compile.
+SCAN_COMPILES = 1 + (len(SCAN_FACTORS) + 1) + len(SOLLER_FACTORS) + 1
+# shortcut: loose powder ~50 % dense (Cheary et al. 2004 §4.4; NIST quotes μ≈500 cm^-1 for LaB6 SRM 660a powder), measure packing if transparency matters
+POWDER_PACKING = 0.5
+# Quality checks. Cheary et al. 2004: refined FPA values normally lie within ±10 % of the actual ones;
+# a large 2theta range keeps the instrument terms from correlating.
+DETW_TOLERANCE = 0.3  # relative change of DetW from the device file
+SOLLER_RANGE = (0.8, 1.2)
+MIN_STANDARD_SIZE_NM = 200.0
+MIN_TWO_THETA_MAX = 100.0
 
 
 def standard_cif(standard):
     return Path(__file__).parent / "data" / "standards" / STANDARDS[standard]
+
+
+def standard_absorption_cm(standard, wavelength):
+    """Linear attenuation coefficient (cm^-1) of the standard as a loose powder, or None when BGMN has
+    no mass absorption table for the anode or an element is missing from it."""
+    from pymatgen.core import Structure
+
+    from dara.rir import ANOMALOUS_FILES
+
+    name = ANOMALOUS_FILES.get(str(wavelength).strip().lower())
+    path = Path(__file__).parent / "bgmn" / "BGMNwin" / name.replace(".ANO", ".MDR") if name else None
+    if path is None or not path.is_file():
+        return None
+    table = {}  # (mu/rho) in cm^2/g, International Tables 1995
+    for line in path.read_text(encoding="latin-1").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and not line.startswith("%"):
+            try:
+                table[parts[0].capitalize()] = float(parts[1])
+            except ValueError:
+                continue
+    structure = Structure.from_file(standard_cif(standard))
+    composition = structure.composition.element_composition
+    if any(element.symbol not in table for element in composition):
+        return None
+    mass = sum(composition.get_wt_fraction(element) * table[element.symbol] for element in composition)
+    return POWDER_PACKING * float(structure.density) * mass
 
 
 def device_file_text(profile):
@@ -148,6 +192,11 @@ def device_detw(device_text):
     return float(match.group(2)) if match else None
 
 
+def device_soller(device_text):
+    """Whether PColl and SColl are both plain numbers (only then is the Soller scale fitted)."""
+    return {m.group(1).strip()[:5] for m in _SOLLER.finditer(device_text)} == {"PColl", "SColl"}
+
+
 def with_detw(device_text, detw):
     """Device file with another DetW, writing instrument.geq/.ger like ``setup_device_file``."""
     text = _DETW.sub(lambda m: f"{m.group(1)}{detw:.5g}", device_text, count=1)
@@ -155,15 +204,20 @@ def with_detw(device_text, detw):
     return re.sub(r"^[ \t]*VERZERR[ \t]*=.*$", "VERZERR=instrument.ger", text, flags=re.M)
 
 
-def scan_detw(rwp_at, start):
-    """DetW with the lowest Rwp: a log grid of 0.2-3x ``start``, then one parabolic step.
+def with_soller(device_text, factor):
+    """Device file with PColl and SColl scaled by ``factor`` (unchanged for None)."""
+    if factor is None:
+        return device_text
+    return _SOLLER.sub(lambda m: f"{m.group(1)}{float(m.group(2)) * factor:.5g}", device_text)
 
-    Returns (best DetW, {DetW: Rwp}); ``rwp_at`` is called at most ``SCAN_COMPILES`` times.
-    """
+
+def scan_minimum(rwp_at, start, factors, bounds):
+    """Value with the lowest Rwp: a log grid of ``factors`` x ``start`` within ``bounds``, then one
+    parabolic step. Returns (best, {value: Rwp}); ``rwp_at`` is called at most len(factors) + 1 times."""
     import numpy as np
 
-    grid = sorted({min(max(start * f, DETW_BOUNDS[0]), DETW_BOUNDS[1]) for f in SCAN_FACTORS})
-    curve = {detw: rwp_at(detw) for detw in grid}
+    grid = sorted({min(max(start * f, bounds[0]), bounds[1]) for f in factors})
+    curve = {value: rwp_at(value) for value in grid}
     best = min(curve, key=curve.get)
     index = grid.index(best)
     step = None
@@ -180,57 +234,129 @@ def scan_detw(rwp_at, start):
     return min(curve, key=curve.get), curve
 
 
-def fit_standard(folder, pattern_path, standard, wavelength, broadening):
+def fit_standard(folder, pattern_path, standard, wavelength):
     """Rwp and apparent size (nm or None) of the standard refined with ``folder/instrument.geq``.
 
-    Lattice (1 %), zero and displacement are free; ``broadening`` frees size and strain.
+    Lattice (1 %), zero and displacement are free; of the specimen broadening only the Lorentzian size
+    term b1 refines (TOPAS refines CS_L of the standard), so k1 and k2 cannot soak up instrument terms.
     """
     import numpy as np
 
     from dara.refine import do_refinement
-    from dara.refinement_controls import RefinementControls, apply_controls
-    from dara.utils import get_number
+    from dara.refinement_controls import DEFAULT_PHASE_PARAMS, RefinementControls, apply_controls
+    from dara.utils import get_number, rwp
 
-    controls = RefinementControls(lattice="refine", lattice_percent=1, orientation="isotropic",
-                                  peak_width="refine" if broadening else "instrument_only")
+    params = apply_controls(None, RefinementControls(lattice="refine", lattice_percent=1, orientation="isotropic",
+                                                     peak_width="instrument_only"))
+    params["b1"] = DEFAULT_PHASE_PARAMS["b1"]
     result = do_refinement(pattern_path, [standard_cif(standard)], wavelength=wavelength,
-                           instrument_profile=Path(folder) / "instrument.geq",
-                           working_dir=Path(folder) / ("size" if broadening else "fit"),
-                           phase_params=apply_controls(None, controls),
-                           refinement_params={"eps1": "0_-0.002^0.002"},
+                           instrument_profile=Path(folder) / "instrument.geq", working_dir=Path(folder) / "fit",
+                           phase_params=params, refinement_params={"eps1": "0_-0.002^0.002"},
                            observed_peaks=np.zeros((0, 2)))  # no peak markers needed
     phase = next(iter(result.lst_data.phases_results.values()))
     size = get_number((phase.model_extra or {}).get("GrainSize(1,1,1)"))
-    return result.lst_data.rwp, size
+    # the .lst rounds Rwp to 0.01 %, coarser than the change across the scan near the minimum
+    return float(rwp(result.plot_data.y_calc, result.plot_data.y_obs)), size
 
 
-def calibrate_detw(device_text, pattern_path, standard, wavelength="Cu", progress=lambda done, total: None):
-    """Fit DetW of ``device_text`` to a measured standard; returns the calibrated files and figures."""
+def calibration_checks(fit, two_theta_max):
+    """Failed quality checks of a calibration result: [{"code", "message"}], empty when it passed."""
+    checks = []
+
+    def fail(code, message):
+        if code not in {check["code"] for check in checks}:
+            checks.append({"code": code, "message": message})
+
+    stages = [("detector width", fit["detw"], fit["curve"])]
+    if fit["soller_factor"] is not None:
+        stages.append(("Soller slit scale", fit["soller_factor"], fit["soller_curve"]))
+    for name, best, curve in stages:
+        values = [value for value, _ in curve]
+        if best in (min(values), max(values)):  # the true minimum may lie outside the scanned range
+            fail("scan_edge", f"The best {name} lies at the end of the searched range; the true value may lie outside it.")
+    soller = fit["soller_factor"]
+    if (abs(fit["detw"] / fit["detw_start"] - 1) > DETW_TOLERANCE
+            or soller is not None and not SOLLER_RANGE[0] <= soller <= SOLLER_RANGE[1]):
+        fail("far_from_datasheet", "The fitted values are far from the datasheet values. Check the slit, strip "
+             "and Soller values of the device file and the alignment of the instrument.")
+    size = fit["apparent_size_nm"]
+    if size is not None and size < MIN_STANDARD_SIZE_NM:
+        fail("standard_broadened", f"The standard shows size broadening ({size:.0f} nm). "
+             "Use NIST LaB6 (SRM 660) or Si (SRM 640).")
+    if two_theta_max < MIN_TWO_THETA_MAX:
+        fail("narrow_range", f"The pattern ends at {two_theta_max:.0f}° 2θ. Measure the standard to high angle "
+             "(e.g. 20–140°) so the instrument terms are not confused.")
+    if fit["rwp"] >= fit["rwp_start"]:
+        fail("not_better", "The calibrated profile does not fit the standard better than the profile in use.")
+    return checks
+
+
+def calibrate_profile_parameters(device_text, start_geq, pattern_path, standard, wavelength="Cu",
+                                 progress=lambda done, total: None):
+    """Fit the axial Soller scale, then DetW of ``device_text`` to a measured standard.
+
+    Each trial compiles the profile with the standard's transparency and refines the standard with its
+    own size free; the saved profile is compiled once more without transparency (instrument only).
+    ``start_geq``: the .geq in use so far, for the starting Rwp. Returns the files and figures.
+    """
+    import shutil
+
+    from dara.xrd import load_pattern
+
     start = device_detw(device_text)
     if start is None:
         raise ValueError("The device file has no numeric DetW to calibrate.")
+    two_theta_max = float(max(load_pattern(pattern_path).angles))
+    absorption = standard_absorption_cm(standard, wavelength)
+    soller = 1.0 if device_soller(device_text) else None
+    done = [0]
+
+    def step():
+        done[0] = min(done[0] + 1, SCAN_COMPILES - 1)
+        progress(done[0], SCAN_COMPILES)
+
     with tempfile.TemporaryDirectory(prefix="dara-calibrate-") as tmp:
-        folders = {}
+        baseline = Path(tmp) / "start"
+        baseline.mkdir()
+        shutil.copy(start_geq, baseline / "instrument.geq")
+        if Path(start_geq).with_suffix(".ger").is_file():
+            shutil.copy(Path(start_geq).with_suffix(".ger"), baseline / "instrument.ger")
+        progress(0, SCAN_COMPILES)
+        rwp_start = fit_standard(baseline, pattern_path, standard, wavelength)[0]
+        step()
+        fits = {}
 
-        def rwp_at(detw):
-            progress(len(folders), SCAN_COMPILES)
-            folder = Path(tmp) / str(len(folders))
-            folder.mkdir()
-            geq, ger = compile_device_file(with_detw(device_text, detw))
-            (folder / "instrument.geq").write_bytes(geq)
-            if ger:
-                (folder / "instrument.ger").write_bytes(ger)
-            folders[detw] = folder
-            return fit_standard(folder, pattern_path, standard, wavelength, False)[0]
+        def evaluate(detw, factor):
+            key = (round(detw, 6), factor if factor is None else round(factor, 6))
+            if key not in fits:
+                folder = Path(tmp) / str(len(fits))
+                folder.mkdir()
+                geq, ger = compile_device_file(with_soller(with_detw(device_text, detw), factor), absorption_cm=absorption)
+                (folder / "instrument.geq").write_bytes(geq)
+                if ger:
+                    (folder / "instrument.ger").write_bytes(ger)
+                fits[key] = fit_standard(folder, pattern_path, standard, wavelength)
+                step()
+            return fits[key]
 
-        best, curve = scan_detw(rwp_at, start)
-        progress(SCAN_COMPILES, SCAN_COMPILES)
-        size = fit_standard(folders[best], pattern_path, standard, wavelength, True)[1]
-        ger = folders[best] / "instrument.ger"
-        return {"geq": (folders[best] / "instrument.geq").read_bytes(), "ger": ger.read_bytes() if ger.is_file() else None,
-                "sav": with_detw(device_text, best), "detw": best, "detw_start": start,
-                "rwp_start": curve[min(curve, key=lambda d: abs(d - start))], "rwp": curve[best],
-                "apparent_size_nm": size, "curve": sorted(curve.items())}
+        # Soller first: axial divergence moves Rwp far more than DetW, and a DetW scanned under a wrong
+        # Soller value soaks up the axial error (seen on a synthetic LaB6 with both terms off)
+        soller_curve = {}
+        if soller is not None:
+            soller, soller_curve = scan_minimum(lambda value: evaluate(start, value)[0], 1.0, SOLLER_FACTORS,
+                                                (SOLLER_FACTORS[0], SOLLER_FACTORS[-1]))
+        detw, curve = scan_minimum(lambda value: evaluate(value, soller)[0], start, SCAN_FACTORS, DETW_BOUNDS)
+        rwp, size = evaluate(detw, soller)
+        sav = with_soller(with_detw(device_text, detw), soller)
+        geq, ger = compile_device_file(sav)  # transparency belongs to the specimen, not the instrument
+        step()
+    progress(SCAN_COMPILES, SCAN_COMPILES)
+    result = {"geq": geq, "ger": ger, "sav": sav, "detw": detw, "detw_start": start, "soller_factor": soller,
+              "absorption_cm": absorption, "rwp_start": rwp_start, "rwp": rwp, "apparent_size_nm": size,
+              "curve": sorted(curve.items()), "soller_curve": sorted(soller_curve.items())}
+    result["checks"] = calibration_checks(result, two_theta_max)
+    result["passed"] = not result["checks"]
+    return result
 
 
 # ---- Instrument FWHM curve (Caglioti) from a measured standard ------------------------------

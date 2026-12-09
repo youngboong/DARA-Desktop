@@ -168,11 +168,85 @@ def test_detw_scan_picks_minimum_of_rwp_curve():
     def rwp_at(detw):
         calls.append(detw)
         return 5 + np.log(detw / 0.11) ** 2
-    best, curve = instrument_profiles.scan_detw(rwp_at, 0.075)
-    assert len(calls) <= instrument_profiles.SCAN_COMPILES
+    scan = lambda rwp, start: instrument_profiles.scan_minimum(rwp, start, instrument_profiles.SCAN_FACTORS,
+                                                               instrument_profiles.DETW_BOUNDS)
+    best, curve = scan(rwp_at, 0.075)
+    assert len(calls) <= len(instrument_profiles.SCAN_FACTORS) + 1
     assert abs(best - 0.11) < 1e-6 and min(curve.values()) == curve[best]
-    edge, _ = instrument_profiles.scan_detw(lambda d: d, 0.075)  # monotonic: lowest bound wins
+    edge, _ = scan(lambda d: d, 0.075)  # monotonic: lowest bound wins
     assert edge == min(_) and edge >= instrument_profiles.DETW_BOUNDS[0]
+
+
+def test_soller_scan_finds_minimum_and_flags_edge():
+    factors, bounds = instrument_profiles.SOLLER_FACTORS, (instrument_profiles.SOLLER_FACTORS[0], instrument_profiles.SOLLER_FACTORS[-1])
+    best, curve = instrument_profiles.scan_minimum(lambda f: 5 + np.log(f / 0.93) ** 2, 1.0, factors, bounds)
+    assert abs(best - 0.93) < 1e-6 and len(curve) == len(factors) + 1
+    edge, edge_curve = instrument_profiles.scan_minimum(lambda f: f, 1.0, factors, bounds)
+    assert edge == 0.7
+    fit = dict(detw=0.075, detw_start=0.075, curve=[(0.05, 6), (0.075, 5), (0.1, 6)], soller_factor=edge,
+               soller_curve=sorted(edge_curve.items()), apparent_size_nm=None, rwp=5, rwp_start=6)
+    assert {c['code'] for c in instrument_profiles.calibration_checks(fit, 140)} == {'scan_edge', 'far_from_datasheet'}
+
+
+def test_calibration_quality_checks():
+    good = dict(detw=0.08, detw_start=0.075, curve=[(0.05, 6), (0.08, 5), (0.1, 6)], soller_factor=1.0,
+                soller_curve=[(0.85, 6), (1.0, 5), (1.15, 6)], apparent_size_nm=900.0, rwp=5, rwp_start=6)
+    check = lambda two_theta_max=140, **changes: [c['code'] for c in instrument_profiles.calibration_checks({**good, **changes}, two_theta_max)]
+    assert check() == [] and check(apparent_size_nm=None) == [] and check(soller_factor=None, soller_curve=[]) == []
+    assert check(detw=0.05) == ['scan_edge', 'far_from_datasheet']
+    assert check(detw=0.1, curve=[(0.05, 6), (0.1, 5), (0.2, 6)]) == ['far_from_datasheet']  # +33 %
+    assert check(soller_factor=1.25, soller_curve=[(1.0, 6), (1.25, 5), (1.3, 6)]) == ['far_from_datasheet']
+    assert check(apparent_size_nm=120.0) == ['standard_broadened']
+    assert check(two_theta_max=90) == ['narrow_range']
+    assert check(rwp=6) == ['not_better']
+    message = instrument_profiles.calibration_checks({**good, 'apparent_size_nm': 120.0}, 140)[0]['message']
+    assert 'SRM 660' in message
+
+
+def test_standard_absorption_from_bgmn_tables():
+    packing = instrument_profiles.POWDER_PACKING
+    assert instrument_profiles.standard_absorption_cm('LaB6', 'Cu') / packing == pytest.approx(1120, rel=0.05)
+    assert instrument_profiles.standard_absorption_cm('Si', 'Cu') / packing == pytest.approx(148, rel=0.05)
+    assert instrument_profiles.standard_absorption_cm('Si', 'Xx') is None
+
+
+def test_standard_fit_refines_only_its_size(monkeypatch):
+    import dara.refine
+    seen = {}
+    def refine(pattern_path, cifs, **kwargs):
+        seen.update(kwargs)
+        phase = SimpleNamespace(model_extra={'GrainSize(1,1,1)': (850.0, 20.0)})
+        # Rwp comes from the fitted curve at full precision: sqrt(sum (c - o)^2 / o / sum o)
+        plot = SimpleNamespace(y_obs=[100.0, 100.0], y_calc=[110.0, 90.0])
+        return SimpleNamespace(lst_data=SimpleNamespace(rwp=4.2, phases_results={'LaB6': phase}), plot_data=plot)
+    monkeypatch.setattr(dara.refine, 'do_refinement', refine)
+    rwp, size = instrument_profiles.fit_standard('folder', 'lab6.xy', 'LaB6', 'Cu')
+    assert rwp == pytest.approx(10.0) and size == 850.0
+    params = seen['phase_params']
+    assert params['k1'] == params['k2'] == 'fixed' and params['b1'] == '0_0^0.05'
+
+
+def test_only_flat_reflection_profiles_calibrate(tmp_path, monkeypatch):
+    from dara.server import api_router
+    monkeypatch.setattr(instrument_profiles, 'registry_directory', lambda: tmp_path / 'profiles')
+    listed = asyncio.run(api_router.instrument_profiles())
+    assert 'RMS-D8-Capillary-500um-LynxEyeXE' not in listed['calibratable']
+    assert 'Aeris-fds-Pixcel1d-Medipix3' in listed['calibratable']
+    pattern = UploadFile(file=io.BytesIO(b'20 1\n21 2\n'), filename='si.xy')
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(instrument_router.calibrate_profile(profile='RMS-D8-Capillary-500um-LynxEyeXE', standard='Si',
+                                                        wavelength='Cu', pattern_file=pattern))
+    assert error.value.status_code == 400 and 'Bragg-Brentano' in error.value.detail
+
+
+def test_pattern_uploads_over_64_mb_are_rejected():
+    big = lambda: UploadFile(file=io.BytesIO(b'0' * (instrument_router.PATTERN_LIMIT + 1)), filename='big.xy')
+    for call in (lambda: instrument_router.calibrate_profile(profile='Aeris-fds-Pixcel1d-Medipix3', standard='Si',
+                                                             wavelength='Cu', pattern_file=big()),
+                 lambda: instrument_router.measure_fwhm_curve('Aeris-fds-Pixcel1d-Medipix3', 'Si', 'Cu', big())):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(call())
+        assert error.value.status_code == 400 and '64 MB' in error.value.detail
 
 
 def test_calibration_needs_device_file_and_keeps_original(tmp_path, monkeypatch):
@@ -188,15 +262,22 @@ def test_calibration_needs_device_file_and_keeps_original(tmp_path, monkeypatch)
         asyncio.run(instrument_router.calibrate_profile(profile=uploaded['id'], standard='LaB6', wavelength='Cu', pattern_file=pattern()))
     assert error.value.status_code == 400 and 'no device file (.sav)' in error.value.detail
 
-    monkeypatch.setattr(instrument_profiles, 'compile_device_file', lambda text: (text.encode(), b'ger'))
-    def fit(folder, pattern_path, standard, wavelength, broadening):
-        detw = instrument_profiles.device_detw((folder / 'instrument.geq').read_text())
-        return 5 + np.log(detw / 0.11) ** 2, (900.0 if broadening else None)
+    compiled = []
+    def compile_(text, absorption_cm=None):
+        compiled.append(absorption_cm)
+        return text.encode(), b'ger'
+    monkeypatch.setattr(instrument_profiles, 'compile_device_file', compile_)
+    def fit(folder, pattern_path, standard, wavelength):
+        text = (folder / 'instrument.geq').read_text()
+        detw = instrument_profiles.device_detw(text)
+        pcoll = float(text.split('PColl=')[1].split()[0])
+        return 5 + np.log(detw / 0.11) ** 2 + np.log(pcoll / 0.04363 / 0.95) ** 2, 900.0
     monkeypatch.setattr(instrument_profiles, 'fit_standard', fit)
     built = asyncio.run(instrument_router.build_profile(instrument_router.InstrumentSetup(
         label='Lab D8', radiation='Cu', radius=280, divergence='fixed', divergence_angle=0.5, divergence_distance=180,
         detector='linear', detector_length=14.4, strip_width=0.075)))
     original = {path.name: path.read_bytes() for path in (profiles / built['id'].removeprefix('user-')).iterdir()}
+    compiled.clear()
     job = asyncio.run(instrument_router.calibrate_profile(profile=built['id'], standard='LaB6', wavelength='Cu', pattern_file=pattern()))
     for _ in range(200):
         if instrument_router._CALIBRATIONS[job['id']]['status'] != 'running':
@@ -211,10 +292,19 @@ def test_calibration_needs_device_file_and_keeps_original(tmp_path, monkeypatch)
     calibration = stored['calibration']
     assert stored['label'].startswith('Lab D8, calibrated (LaB6, ') and stored['id'] != built['id']
     assert abs(calibration['detw'] - 0.11) < 1e-4 and calibration['detw_start'] == 0.075
+    assert abs(calibration['soller_factor'] - 0.95) < 1e-3 and len(calibration['soller_curve']) == 6
     assert calibration['rwp'] < calibration['rwp_start'] and calibration['apparent_size_nm'] == 900.0
+    # trials carry the standard's transparency; the saved profile is the instrument alone
+    assert calibration['absorption_cm'] == pytest.approx(560, rel=0.01)
+    assert compiled[-1] is None and set(compiled[:-1]) == {calibration['absorption_cm']}
+    assert len(compiled) + 1 <= instrument_profiles.SCAN_COMPILES  # + the baseline fit
+    # +47 % DetW and a 20-30 deg pattern: saved, but flagged and not passed
+    assert {c['code'] for c in calibration['checks']} == {'far_from_datasheet', 'narrow_range'}
+    assert calibration['passed'] is False
     assert calibration['pattern'] == 'si.xy' and done['completed'] == done['total']
     folder = profiles / stored['id'].removeprefix('user-')
     assert 'DetW=0.11' in (folder / 'instrument.sav').read_text() and (folder / 'instrument.geq').is_file()
+    assert 'PColl=0.0414' in (folder / 'instrument.sav').read_text() and 'Soller x0.95' in stored['notes']
     assert instrument_profiles.registered_profiles()[stored['id']]['calibration']['standard'] == 'LaB6'
     assert {path.name: path.read_bytes() for path in (profiles / built['id'].removeprefix('user-')).iterdir()} == original
     # a flat pattern gives no FWHM curve; the DetW calibration still succeeds and says why

@@ -68,8 +68,9 @@ def _divergence(env, two_theta):
     return div
 
 
-def line_profile(env, two_theta, step_deg, window_deg):
-    """(offsets in deg 2theta, intensities) of the instrument profile at ``two_theta``."""
+def line_profile(env, two_theta, step_deg, window_deg, absorption_cm=None):
+    """(offsets in deg 2theta, intensities) of the instrument profile at ``two_theta``; ``absorption_cm``
+    (linear attenuation, cm^-1) adds the transparency of an infinitely thick specimen."""
     from dara.nist_fpa import FP_profile
 
     if abs(two_theta - 90.0) < 0.05:  # the NIST code drops axial divergence at exactly 90 deg
@@ -98,6 +99,8 @@ def line_profile(env, two_theta, step_deg, window_deg):
                                slit_length_target=env.get("DetH", focus) * 1e-3 * 1.00001,
                                length_sample=sample * 1e-3, n_integral_points=20,
                                angI_deg=soller_i or 90.0, angD_deg=soller_d or 90.0)
+    if absorption_cm:
+        profile.set_parameters(convolver="absorption", absorption_coefficient=absorption_cm * 100, sample_thickness=None)
     profile.set_optimized_window(twotheta_window_center_deg=two_theta, twotheta_approx_window_fullwidth_deg=window_deg,
                                  twotheta_exact_bin_spacing_deg=step_deg)
     profile.set_parameters(twotheta0_deg=two_theta)
@@ -177,8 +180,9 @@ def relative_intensity(env, two_theta, samples=4001):
     return math.degrees(alpha) * float(hit.mean())
 
 
-def ger_text(device_text):
-    """.ger text for a reflection device file: one FPA profile per zweiTheta[i]."""
+def ger_text(device_text, absorption_cm=None):
+    """.ger text for a reflection device file: one FPA profile per zweiTheta[i] (with specimen
+    transparency when ``absorption_cm`` is given, see ``line_profile``)."""
     angles = device_values(device_text)["angles"]
     if not angles:
         raise ValueError("The device file lists no zweiTheta[i] angles.")
@@ -186,7 +190,7 @@ def ger_text(device_text):
     for two_theta in angles:
         env = device_values(device_text, two_theta)
         window = min(max(6.0, 60 / max(two_theta, 1)), 40.0)
-        x, y = line_profile(env, two_theta, window / 4000, window)
+        x, y = line_profile(env, two_theta, window / 4000, window, absorption_cm)
         x = x * math.pi / 360  # deg 2theta -> rad theta
         y = y / np.trapezoid(y, x)
         best = None

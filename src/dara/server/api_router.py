@@ -921,6 +921,7 @@ def formula_elements(formulas) -> list[str]:
 @router.get("/instrument-profiles")
 async def instrument_profiles():
     """Return the instrument profiles actually bundled with this server."""
+    from dara.fpa_instrument import supported
     from dara.instrument_profiles import device_detw, device_file_text, registered_profiles
 
     from dara.instrument_profiles import stored_fwhm_curves
@@ -928,10 +929,10 @@ async def instrument_profiles():
     custom = registered_profiles()
     profiles = _available_instrument_profiles() + list(custom)
     calibratable = []
-    for name in profiles:  # a device file (.sav) with a numeric DetW can be calibrated with a standard
+    for name in profiles:  # a flat reflection device file (.sav) with a numeric DetW can be calibrated
         try:
             device = device_file_text(name)
-            if device is not None and device_detw(device) is not None:
+            if device is not None and device_detw(device) is not None and supported(device):
                 calibratable.append(name)
         except (OSError, ValueError):
             continue

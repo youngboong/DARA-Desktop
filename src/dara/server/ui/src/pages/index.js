@@ -1588,7 +1588,8 @@ function Submission() {
                       setInstrumentNames(previous => withName(previous, profile.id));
                       setInstrumentDetails(previous => ({ ...previous, [profile.id]: profile }));
                       setCalibratable(previous => withName(previous, profile.id));
-                      form.setFieldsValue({ instrument_profile: profile.id });
+                      // a calibration that failed its checks is saved but only used when picked
+                      if (profile.calibration?.passed) form.setFieldsValue({ instrument_profile: profile.id });
                     }} />
                   {advanced && selectedInstrument && selectedInstrument !== 'synchrotron'
                     ? <FwhmCurveButton profile={selectedInstrument} profileLabel={instrumentLabel(selectedInstrument)}

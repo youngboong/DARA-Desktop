@@ -18,6 +18,14 @@ from dara import instrument_profiles
 from dara.instrument_profiles import registry_directory
 
 router = APIRouter(prefix="/api")
+PATTERN_LIMIT = 64 * 1024 * 1024
+
+
+async def _read_pattern(pattern_file):
+    content = await pattern_file.read(PATTERN_LIMIT + 1)
+    if len(content) > PATTERN_LIMIT:
+        raise HTTPException(400, "Pattern files must be at most 64 MB.")
+    return content
 
 
 @router.post("/instrument-profiles")
@@ -135,7 +143,8 @@ async def calibrate_profile(
     wavelength: Literal["Cu", "Co", "Cr", "Fe", "Mo"] = Form("Cu"),
     pattern_file: UploadFile = File(...),
 ):
-    """Start fitting DetW of a profile to a measured standard; poll the returned job."""
+    """Start fitting DetW and the Soller slits of a profile to a measured standard; poll the returned job."""
+    from dara import fpa_instrument
     from dara.xrd import load_pattern
 
     try:
@@ -144,11 +153,16 @@ async def calibrate_profile(
         raise HTTPException(404, "Instrument profile not found.") from error
     if device is None:
         raise HTTPException(400, "This profile has no device file (.sav); calibration needs one.")
+    if not fpa_instrument.supported(device):
+        raise HTTPException(400, "Calibration supports flat-specimen reflection (Bragg-Brentano) profiles only.")
     if instrument_profiles.device_detw(device) is None:
         raise HTTPException(400, "DetW in this device file is not a plain number; calibration needs one.")
+    content = await _read_pattern(pattern_file)
+    start_geq = (instrument_profiles.registered_profile_path(profile) if profile.startswith("user-")
+                 else instrument_profiles.DEVICES / f"{profile}.geq")
     folder = Path(tempfile.mkdtemp(prefix="dara-standard-"))
     pattern_path = folder / Path(pattern_file.filename or "standard.xy").name
-    pattern_path.write_bytes(await pattern_file.read(64 * 1024 * 1024))
+    pattern_path.write_bytes(content)
     try:
         load_pattern(pattern_path)
     except Exception as error:
@@ -168,18 +182,19 @@ async def calibrate_profile(
         finished = [key for key, other in _CALIBRATIONS.items() if other["status"] != "running"]
         for key in finished[:max(0, len(_CALIBRATIONS) - CALIBRATIONS_KEPT)]:  # oldest finished first
             del _CALIBRATIONS[key]
-    threading.Thread(target=_run_calibration, args=(job, device, pattern_path, base), daemon=True,
+    threading.Thread(target=_run_calibration, args=(job, device, start_geq, pattern_path, base), daemon=True,
                      name=f"dara-calibrate-{job_id}").start()
     return dict(job)
 
 
-def _run_calibration(job, device, pattern_path, base):
+def _run_calibration(job, device, start_geq, pattern_path, base):
     def progress(done, total):
         job.update(completed=done, total=total)
 
     try:
-        fit = instrument_profiles.calibrate_detw(device, pattern_path, job["standard"], job["wavelength"], progress)
-        try:  # the FWHM curve is an addition: its failure must not fail the DetW calibration
+        fit = instrument_profiles.calibrate_profile_parameters(device, start_geq, pattern_path, job["standard"],
+                                                               job["wavelength"], progress)
+        try:  # the FWHM curve is an addition: its failure must not fail the calibration
             from dara.xrd import load_pattern
 
             curve = _measure_curve(load_pattern(pattern_path), pattern_path.name, job["standard"], job["wavelength"])
@@ -188,16 +203,20 @@ def _run_calibration(job, device, pattern_path, base):
         day = datetime.now(timezone.utc).date().isoformat()
         suffix = f", calibrated ({job['standard']}, {day})"
         calibration = {"standard": job["standard"], "pattern": pattern_path.name, "source_profile": job["profile"],
-                       "detw": round(fit["detw"], 5), "detw_start": fit["detw_start"], "rwp_start": fit["rwp_start"],
+                       "detw": round(fit["detw"], 5), "detw_start": fit["detw_start"],
+                       "soller_factor": None if fit["soller_factor"] is None else round(fit["soller_factor"], 4),
+                       "absorption_cm": fit["absorption_cm"], "rwp_start": fit["rwp_start"],
                        "rwp": fit["rwp"], "apparent_size_nm": fit["apparent_size_nm"],
-                       "curve": [[round(d, 5), r] for d, r in fit["curve"]], "date": day,
-                       # Best value at the end of the scanned range: the true minimum may lie outside it.
-                       "at_scan_edge": fit["detw"] in (min(d for d, _ in fit["curve"]), max(d for d, _ in fit["curve"])),
+                       "curve": [[round(d, 5), r] for d, r in fit["curve"]],
+                       "soller_curve": [[round(f, 4), r] for f, r in fit["soller_curve"]], "date": day,
+                       # passed: no quality check failed; only then is the profile picked up by default
+                       "checks": fit["checks"], "passed": fit["passed"],
                        # instrument FWHM curve (Caglioti) of the standard, stored apart when usable
                        "fwhm_curve": bool(curve["usable"]), "fwhm_curve_note": curve["reason"]}
         files = {".geq": fit["geq"], **({".ger": fit["ger"]} if fit["ger"] else {}), ".sav": fit["sav"]}
-        notes = (f"DetW fitted to {job['standard']} ({pattern_path.name}): {fit['detw_start']:g} -> {fit['detw']:.4g} mm, "
-                 f"Rwp {fit['rwp_start']:.2f} -> {fit['rwp']:.2f} %"
+        notes = (f"Fitted to {job['standard']} ({pattern_path.name}): DetW {fit['detw_start']:g} -> {fit['detw']:.4g} mm, "
+                 + (f"Soller x{fit['soller_factor']:.3g}, " if fit["soller_factor"] is not None else "")
+                 + f"Rwp {fit['rwp_start']:.2f} -> {fit['rwp']:.2f} %"
                  + (f", apparent size {fit['apparent_size_nm']:.0f} nm." if fit["apparent_size_nm"] else "."))
         label = re.split(r"(?: ·|,) calibrated \(", base["label"])[0]  # recalibration replaces the old suffix (either form)
         stored = _store(label[:120 - len(suffix)] + suffix, base["geometry"], base["radiation"], notes,
@@ -241,7 +260,7 @@ async def measure_fwhm_curve(
     key = _profile_key(profile)
     with tempfile.TemporaryDirectory(prefix="dara-standard-") as folder:
         pattern_path = Path(folder) / Path(pattern_file.filename or "standard.xy").name
-        pattern_path.write_bytes(await pattern_file.read(64 * 1024 * 1024))
+        pattern_path.write_bytes(await _read_pattern(pattern_file))
         try:
             data = load_pattern(pattern_path)
         except Exception as error:

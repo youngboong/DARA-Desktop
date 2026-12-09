@@ -210,11 +210,11 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
   const result = job?.status === 'done' ? job.result : null;
   const fit = result?.calibration;
   const button = <Button size="middle" disabled={!enabled && !job} onClick={() => setOpen(true)}>{running ? 'Calibrating…' : 'Calibrate with a standard…'}</Button>;
-  return <>{enabled || job ? button : <Tooltip title="Needs a profile with a device file (.sav) and a numeric DetW: built from the instrument setup or most bundled templates."><span>{button}</span></Tooltip>}
+  return <>{enabled || job ? button : <Tooltip title="Needs a flat-specimen reflection (Bragg-Brentano) profile with a device file (.sav) and a numeric DetW: built from the instrument setup or most bundled templates."><span>{button}</span></Tooltip>}
     <Modal title="Calibrate the profile with a standard" open={open} width={560} onCancel={() => setOpen(false)}
       onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
       okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
-      <p>Fits the detector width (DetW) of “{profile}” to a measured line-profile standard and saves the best as a new profile; the original stays unchanged. Continues on the server if you close this window.</p>
+      <p>Fine-tunes the detector width and the axial Soller slits of “{profile}” from its datasheet values against a measured line-profile standard, models the standard's own size and transparency separately, and saves a new profile; the original stays unchanged. Continues on the server if you close this window.</p>
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
           options={[{ value: 'LaB6', label: 'LaB6 (Pm-3m)' }, { value: 'Si', label: 'Si (Fd-3m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
@@ -223,19 +223,18 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
         <div>Measured standard pattern<br /><FilePick file={file} onChange={setFile} accept={PATTERN_FILES} label="Select the standard pattern file" /></div>
       </Space> : null}
       {running ? <><Progress percent={Math.round(100 * job.completed / job.total)} status="active" />
-        <p>{`“${job.profile}” with ${job.standard}: `}{job.completed} / {job.total} profile compiles finished.</p>
+        <p>{`“${job.profile}” with ${job.standard}`}</p>
         {statusError ? <Alert type="warning" showIcon message={`Status not updated: ${statusError}. The calibration continues on the server.`} /> : null}</> : null}
       {job?.status === 'failed' ? <Alert type="error" showIcon message="Calibration failed" description={job.error} /> : null}
-      {fit ? <Alert type="success" showIcon message={`Saved and selected: ${result.label}`}
-        description={<>DetW {fit.detw_start} → {fit.detw} mm, Rwp {fit.rwp_start.toFixed(2)} → {fit.rwp.toFixed(2)} %<br />
-          Apparent crystallite size of the standard: {fit.apparent_size_nm ? `${Math.round(fit.apparent_size_nm)} nm` : 'not determined'}.
-          A small size means instrument broadening is still missing from the profile.<br />
+      {fit ? <Alert type={fit.passed ? 'success' : 'warning'} showIcon
+        message={`${fit.passed ? 'Saved and selected' : 'Saved, not selected'}: ${result.label}`}
+        description={<>{(fit.checks || []).length ? <ul style={{ paddingLeft: 18, margin: '0 0 8px' }}>
+          {fit.checks.map(check => <li key={check.code}>{check.message}</li>)}</ul> : null}
+          DetW {fit.detw_start} → {fit.detw} mm{fit.soller_factor != null ? `, Soller ×${Number(fit.soller_factor).toFixed(2)}` : ''}, Rwp {fit.rwp_start.toFixed(2)} → {fit.rwp.toFixed(2)} %<br />
+          Apparent crystallite size of the standard: {fit.apparent_size_nm ? `${Math.round(fit.apparent_size_nm)} nm` : 'not determined'}<br />
           {job.fwhm_curve ? (job.fwhm_curve.usable
             ? `Instrument FWHM curve from the same pattern: stored (${job.fwhm_curve.peak_count} peaks, RMS ${Number(job.fwhm_curve.rms_deg).toFixed(4)}°).`
             : `Instrument FWHM curve not stored: ${job.fwhm_curve.reason}.`) : null}</>} /> : null}
-      {fit?.at_scan_edge ? <Alert type="warning" showIcon style={{ marginTop: 8 }}
-        message="DetW hit the end of the scanned range"
-        description="The best fit may lie outside the range. Check that the pattern is a well-crystallised standard (Si, LaB6) and that the profile's other datasheet values are right." /> : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
     </Modal></>;
 }

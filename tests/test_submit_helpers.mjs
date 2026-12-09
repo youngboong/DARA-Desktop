@@ -194,10 +194,13 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
 {
   const { newestCalibration } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
   const details = {
-    'user-a': { created_at: '2026-01-01T00:00:00Z', calibration: { source_profile: 'Aeris' } },
-    'user-b': { created_at: '2026-03-01T00:00:00Z', calibration: { source_profile: 'user-a' } },
-    'user-c': { created_at: '2026-02-01T00:00:00Z', calibration: { source_profile: 'Other' } },
+    'user-a': { created_at: '2026-01-01T00:00:00Z', calibration: { source_profile: 'Aeris', passed: true } },
+    'user-b': { created_at: '2026-03-01T00:00:00Z', calibration: { source_profile: 'user-a', passed: true } },
+    'user-c': { created_at: '2026-02-01T00:00:00Z', calibration: { source_profile: 'Other', passed: true } },
     'user-d': { created_at: '2026-04-01T00:00:00Z' }, // registered, not calibrated
+    'user-e': { created_at: '2026-05-01T00:00:00Z', calibration: { source_profile: 'Aeris', passed: false } }, // failed checks
+    'user-f': { created_at: '2026-06-01T00:00:00Z', calibration: { source_profile: 'Other' } }, // before the checks
+    'user-g': { created_at: '2026-01-01T00:00:00Z', calibration: { source_profile: 'Legacy' } },
   };
   assert.equal(newestCalibration('Aeris', details), 'user-b');
   assert.equal(newestCalibration('user-a', details), 'user-b'); // an older calibration moves to the newest
@@ -205,5 +208,7 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.equal(newestCalibration('user-d', details), 'user-d');
   assert.equal(newestCalibration('Plain', details), 'Plain');
   assert.equal(newestCalibration('Aeris', {}), 'Aeris');
+  assert.equal(newestCalibration('Legacy', details), 'Legacy'); // no passed calibration: keep the choice
+  assert.equal(newestCalibration('user-e', details), 'user-b'); // a failed one moves to the newest passed one
   console.log('newest calibration ok');
 }
