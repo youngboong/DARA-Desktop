@@ -486,8 +486,9 @@ class CODDatabase(StructureDatabase):
             Path(__file__).parent / "data/cod_filtered_info_2024.json.gz"
         )
 
-    #: Concurrent connections to crystallography.net; kept small to be polite.
-    MAX_WORKERS = 4
+    #: Concurrent connections to the COD server. 4 gave 2.3 CIF/s through this path, 12 gave 6.0/s (2026-12, mirror);
+    #: 12 keeps most of the gain without hammering a free academic service. rsync stays the bulk path.
+    MAX_WORKERS = 12
     #: Pause (seconds) a worker makes before each request.
     REQUEST_DELAY_S = 0.2
     #: Stop downloading after this many consecutive failed (non-404) downloads.
