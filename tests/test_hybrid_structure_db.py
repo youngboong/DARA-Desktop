@@ -82,6 +82,25 @@ def test_cod_download_retries_three_times(monkeypatch):
     assert delays == [0.5, 1.0]
 
 
+def test_cod_download_moves_to_the_mirror_when_the_main_server_refuses(monkeypatch):
+    import requests
+
+    urls = []
+
+    def get(url, timeout):
+        urls.append(url)
+        if "crystallography.net" in url:
+            raise requests.exceptions.ConnectionError("connection refused")
+        return SimpleNamespace(raise_for_status=lambda: None, content=b"cif")
+
+    monkeypatch.setattr(structure_db.requests, "get", get)
+    monkeypatch.setattr(structure_db, "_cod_server", [0])
+    structure_db._get_cod_cif("1000032")
+    structure_db._get_cod_cif("1000033")
+    assert urls == ["https://www.crystallography.net/cod/1000032.cif", "https://qiserver.ugr.es/cod/1000032.cif",
+                    "https://qiserver.ugr.es/cod/1000033.cif"]  # the mirror is remembered
+
+
 def test_serialized_peak_markers_are_restored_as_arrays():
     metrics = RefinementMetrics(rwp=12.3, missing_peaks=[[25.1, 100.0]])
 

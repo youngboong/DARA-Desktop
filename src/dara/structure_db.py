@@ -640,12 +640,9 @@ class CODDatabase(StructureDatabase):
     @staticmethod
     def _download_cod(cod_id: str, max_attempts: int = 3) -> Cif:
         """Download a COD file from its ID."""
-        COD_URL = "https://www.crystallography.net/cod/{cod_id}.cif"
-        url = COD_URL.format(cod_id=cod_id)
         for attempt in range(1, max_attempts + 1):
             try:
-                response = requests.get(url, timeout=30)
-                response.raise_for_status()
+                response = _get_cod_cif(cod_id)
                 # Windows locks an open NamedTemporaryFile, so close the handle
                 # before pymatgen opens the same path.
                 temp_path = None
@@ -682,6 +679,31 @@ class CODDatabase(StructureDatabase):
                         exc,
                     )
                     raise
+
+
+# The main COD server and its official mirror at the University of Granada. Some networks cannot
+# reach the main server at all (connection refused), so a refused connection moves to the next one.
+COD_URLS = (
+    "https://www.crystallography.net/cod/{cod_id}.cif",
+    "https://qiserver.ugr.es/cod/{cod_id}.cif",
+)
+_cod_server = [0]  # index of the server that answered last; tried first next time
+
+
+def _get_cod_cif(cod_id: str) -> requests.Response:
+    """The CIF of ``cod_id`` from the first COD server that accepts the connection."""
+    first = _cod_server[0]
+    order = [first] + [i for i in range(len(COD_URLS)) if i != first]
+    for position, index in enumerate(order):
+        try:
+            response = requests.get(COD_URLS[index].format(cod_id=cod_id), timeout=30)
+        except requests.exceptions.ConnectionError:
+            if position == len(order) - 1:
+                raise
+            continue
+        response.raise_for_status()
+        _cod_server[0] = index
+        return response
 
 
 class MaterialsProjectDatabase(StructureDatabase):
