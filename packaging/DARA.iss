@@ -77,7 +77,7 @@ ChangesEnvironment=yes
 [Messages]
 WizardSelectComponents=Structure library
 SelectComponentsDesc=Download reference structures now, so DARA is ready when it first starts
-SelectComponentsLabel2=The recommended library holds the COD and Materials Project structures of the elements used most in battery and semiconductor work. With it, phase search and quick ranking start at once and also work offline. It downloads after the program files are copied (about {#LibTime}); you can stop it and finish later.%n%nClear the box to skip it, for example on an offline PC. You can download it later inside DARA (Advanced > Structure library).
+SelectComponentsLabel2=The recommended library holds the COD and Materials Project structures of 68 common elements, including the rare earths and noble metals. With it, phase search and quick ranking start at once and also work offline. It downloads after the program files are copied (about {#LibTime}); you can stop it and finish later.%n%nClear the box to skip it, for example on an offline PC. You can download it later inside DARA (Advanced > Structure library).
 ; The library is not counted here: it goes to the profile drive (its size is shown above this
 ; line and NextButtonClick checks that drive).
 ComponentsDiskSpaceMBLabel=DARA needs at least [mb] MB of disk space in the installation folder.
