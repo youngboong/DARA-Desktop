@@ -8,7 +8,7 @@ import ChemicalFormula from './ChemicalFormula';
 import { progressPercent } from './structureLibrary.mjs';
 import {
   MAX_REFINE, SORTERS, assignColors, backgroundLabel, backgroundSettings as automaticBackground, backgroundSettings, backgroundTraces, combinationText, taskRankingBody, defaultSelection, nextMatches, overlayTraces, pollDelay, poolText,
-  progressText, rankingNotes, rankingRows, refineSelection, requestKey, rowKeyAction, sourceInfo, suggestedKeys, toggleKey,
+  progressText, rankingNotes, rankingRows, unrankedRows, refineSelection, requestKey, rowKeyAction, sourceInfo, suggestedKeys, toggleKey,
   mismatchView, poolSources, startingPoints, unexplainedMarkers, unexplainedStatus, weakNotSelected, windowRange, withPoints, withResidualProfile, zoomWindow,
   alternativeGroups, alternativeOf, alternativeRecords, unexplainedRows, peakTitle, peakCandidateRows, withPreviewRow, zoomAfterRelayout,
 } from './quickRanking.mjs';
@@ -487,6 +487,12 @@ function ResidualPanel({ residual, rows, selected, setSelected, peak, onPeak, pe
   </section>;
 }
 
+/** A database record with its link ("COD 1000041"). */
+function SourceLink({ source }) {
+  const { label, url } = sourceInfo(source);
+  return url ? <a href={url} target="_blank" rel="noreferrer" style={{ whiteSpace: 'nowrap' }}>{label}</a> : label;
+}
+
 /** The last ranking on the Run card, when its inputs are still the form's (the Search-match button opens it). */
 export function QuickRankingSummary({ quick }) {
   const data = quick.ranked;
@@ -495,7 +501,7 @@ export function QuickRankingSummary({ quick }) {
   return <div className="dara-qr-summary">
     <div>
       <div><b>Search-match</b> <span className="dara-qr-summary-meta">
-        {count ? `${count} phase${count === 1 ? '' : 's'} ranked, ${quick.selected.length} selected` : 'no candidate ranked'}</span></div>
+        {count ? `${poolText(data)}, ${quick.selected.length} selected` : 'no candidate ranked'}</span></div>
       {data.combination?.length ? <div>Suggested: <Suggestion combination={data.combination} /></div> : null}
     </div>
   </div>;
@@ -539,14 +545,14 @@ const Workspace = styled.section`
   .dara-qr-pool { margin-left: auto; color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
   .dara-caution-list { margin-bottom: 8px; font-size: var(--dara-font-13); }
   .dara-caution-list .anticon { color: var(--dara-review); }
-  /* The list scrolls under the plot so the preview stays in view while browsing candidates. */
-  .dara-qr-table { max-height: max(240px, calc(100vh - 440px)); overflow: auto; }
-  .dara-qr-table .ant-table-thead > tr > th { position: sticky; top: 0; z-index: 2; }
+  /* The table grows with its rows: the page is the one scroll area (the side panel scrolls on its own). */
   .dara-qr-table .ant-table-tbody > tr.ant-table-row { cursor: pointer; }
   /* The checkbox marks a selected row; the tint is kept for the previewed (focused) row. */
   .dara-qr-table .ant-table-tbody > tr.ant-table-row-selected:not(.dara-row-shown) > td { background: var(--dara-surface); }
   .dara-qr-table .ant-table-tbody > tr.ant-table-row-selected:not(.dara-row-shown):hover > td { background: var(--dara-surface-sunken); }
   .dara-qr-table .ant-table-tbody > tr.ant-table-row:focus-visible { outline-offset: -2px; }
+  .dara-qr-unranked { margin-top: 16px; }
+  .dara-qr-unranked h2 { margin: 0 0 4px; font-size: var(--dara-font-14); font-weight: 600; }
   .dara-qr-dup { margin-left: 4px; color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
   .dara-qr-selected { padding: 12px; }
   .dara-qr-selected h2 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: var(--dara-font-14); font-weight: 600; }
@@ -568,7 +574,8 @@ const Workspace = styled.section`
   .dara-qr-phase { min-width: 0; }
   .dara-qr-phase > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dara-qr-phase .meta { font-size: var(--dara-font-12); color: var(--dara-text-secondary); }
-  .dara-qr-phase > div.meta { white-space: normal; }
+  /* The record line wraps instead of being clipped: a source id is read in full ("MP mp-1196012"). */
+  .dara-qr-phase > div.meta { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .dara-qr-empty { margin: 0; color: var(--dara-text-secondary); }
   .dara-qr-suggest { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dara-border-strong); }
   .dara-qr-suggest p { margin: 0 0 8px; }
@@ -724,10 +731,18 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
     if (action === 'toggle') { setSelected(toggleKey(selected, row.key)); return; }
     const next = action === 'next' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
     if (!next?.classList.contains('ant-table-row')) return;
-    // Only the table's list scrolls to the row; the page stays where it is.
+    // The page scrolls only as far as the row needs.
     next.focus({ preventScroll: true });
     next.scrollIntoView({ block: 'nearest' });
   };
+
+  const unranked = unrankedRows(data);
+  const unrankedColumns = [
+    { title: 'Formula', dataIndex: 'formula', render: formula => <ChemicalFormula formula={formula} /> },
+    { title: 'Space group', dataIndex: 'spacegroup', render: (_, row) => <span style={{ whiteSpace: 'nowrap' }}><SpaceGroup row={row} /></span> },
+    { title: 'Source', dataIndex: 'source', render: source => <SourceLink source={source} /> },
+    { title: 'No structure', dataIndex: 'reason' },
+  ];
 
   const columns = [
     { title: 'Rank', dataIndex: 'rank', width: 64, className: 'dara-num', sorter: SORTERS.rank, defaultSortOrder: 'ascend',
@@ -738,8 +753,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
     {
       title: 'Source', dataIndex: 'source',
       render: (source, row) => {
-        const { label, url } = sourceInfo(source);
-        return <span style={{ whiteSpace: 'nowrap' }}>{url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}
+        return <span style={{ whiteSpace: 'nowrap' }}><SourceLink source={source} />
           {row.duplicates ? <Tooltip title={`${row.duplicates} more record${row.duplicates === 1 ? '' : 's'} with the same structure`}>
             <span className="dara-qr-dup">+{row.duplicates}</span></Tooltip> : null}</span>;
       },
@@ -964,7 +978,12 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
                 tabIndex: 0, 'aria-current': row.key === focused || undefined,
                 onFocus: () => setFocused(row.key), onKeyDown: event => onRowKey(event, row),
               })} />
-          </div> : !data.profile ? <div className="dara-empty">
+          </div> : null}
+          {unranked.length ? <section className="dara-qr-unranked" aria-labelledby="dara-qr-unranked-title">
+            <h2 id="dara-qr-unranked-title">Without structure</h2>
+            <Table size="small" columns={unrankedColumns} dataSource={unranked} pagination={false} tableLayout="auto" />
+          </section> : null}
+          {rows.length ? null : !data.profile ? <div className="dara-empty">
             <h3>This pattern cannot be ranked</h3>
             <p>Check the file and the 2θ range in the setup: the search-match needs a measured pattern with peaks.</p>
           </div> : <div className="dara-empty">

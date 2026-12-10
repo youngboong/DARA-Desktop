@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MAX_REFINE, SORTERS, assignColors, combinationText, defaultSelection, flagTags, latticePercent, overlayTraces, percent,
-  pollDelay, poolSources, poolText, progressText as rankingProgress, rankingRows, refineSelection, requestKey, rowKeyAction, sourceInfo,
+  pollDelay, poolSources, poolText, progressText as rankingProgress, rankingRows, unrankedRows, refineSelection, requestKey, rowKeyAction, sourceInfo,
   toggleKey,
 } from '../src/dara/server/ui/src/components/quickRanking.mjs';
 import {
@@ -49,7 +49,9 @@ assert.equal(rows[0].scoreText, '34 %');
 assert.deepEqual(rankingRows(null), []);
 
 assert.equal(combinationText(response.combination), 'Y2O3 + YFeO3 (weak)', 'phase names only: a gain is no amount');
-assert.equal(poolText(response), '54 candidates', 'no timing or cache counts');
+const ranked = response.ranking.length;
+const rankedText = `${ranked} phase${ranked === 1 ? '' : 's'} ranked`;
+assert.equal(poolText(response), rankedText, 'the ranked rows on screen, not the pool size; no timing or cache counts');
 assert.equal(poolSources(response), 'COD 50, MP 4');
 assert.equal(poolSources({}), null);
 
@@ -85,9 +87,16 @@ assert.equal(preview[2].line.dash, 'dot');
 assert.equal(overlayTraces(response, ['cod:1513300'], {}, 'cod:1513300')[1].line.width, 3);
 assert.equal(overlayTraces(response, [], {}, 'nope').length, 1);
 
-// pool line: the count only
-assert.equal(poolText({ ...response, pool: { ...response.pool, downloaded: 12, unavailable: 3 } }), '54 candidates');
-assert.equal(poolText({ pool: { candidates: 1 } }), '1 candidate');
+// pool line: one count, the rows on screen (as on the Run card), then those without a structure
+assert.equal(poolText({ ...response, pool: { ...response.pool, downloaded: 12, unavailable: 3 } }), rankedText);
+assert.equal(poolText({ pool: { candidates: 1 }, ranking: [{ source: 'cod:1' }] }), '1 phase ranked');
+const unranked = [{ source: 'cod:9', formula: 'LiO2', spacegroup: 58, reason: 'removed from COD' }];
+assert.equal(poolText({ ...response, unranked }), `${rankedText}, +1 without structure`);
+assert.deepEqual(unrankedRows({ unranked }).map(row => [row.key, row.sourceLabel, row.reason]), [['cod:9', 'COD 9', 'removed from COD']]);
+assert.deepEqual(unrankedRows(null), []);
+// an MP structure standing in for a COD entry says so
+const standIn = rankingRows({ ranking: [{ ...response.ranking[0], source: 'mp:mp-2', stand_in_for: 'cod:1000002' }] })[0];
+assert.ok(standIn.tags.some(tag => tag.label === 'instead of COD 1000002'));
 
 // progress: phase and counts are optional; the elapsed time is not shown (old servers send only elapsed_s)
 assert.equal(rankingProgress({ phase: 'downloading', done: 1200, total: 2000, elapsed_s: 8.4 }), 'Downloading structures, 1,200 of 2,000');
@@ -184,7 +193,7 @@ test('suggestion: names only, weak picks offered, routine theoretical note in th
   assert.deepEqual(weakNotSelected(response, ['cod:1513300', 'mp:mp-1']), []);
   const withNote = { ...response, caveats: ['21 computed-only (theoretical) Materials Project structures are hidden; tick it.', 'COD unreachable'] };
   assert.deepEqual(rankingNotes(withNote), ['COD unreachable']);
-  assert.equal(poolText(withNote), '54 candidates'); // the switch says whether they are in
+  assert.equal(poolText(withNote), `${withNote.ranking.length} phases ranked`); // the switch says whether they are in
 });
 
 test('wavelength mismatch of a ranking: anode names from either shape', async () => {
