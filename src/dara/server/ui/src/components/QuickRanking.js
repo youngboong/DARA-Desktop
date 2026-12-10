@@ -110,7 +110,7 @@ export function useQuickRanking(buildRequest) {
       let response = await fetch(storedTask ? `${URL}/task/${storedTask}/quick-ranking` : `${URL}/quick-ranking`, storedTask
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(taskRankingBody(body.entries())) }
         : { method: 'POST', body });
-      let data = await response.json();
+      let data = await response.json().catch(() => ({}));
       for (let attempt = 0; response.ok && data.status === 'pending'; attempt += 1) {
         if (sequence !== run.current) { cancelJob(data.job_id); return; }
         job.current = data.job_id;
@@ -118,7 +118,7 @@ export function useQuickRanking(buildRequest) {
         await new Promise(resolve => setTimeout(resolve, pollDelay(attempt)));
         if (sequence !== run.current) return;
         response = await fetch(`${URL}/quick-ranking/${data.job_id}`);
-        data = await response.json();
+        data = await response.json().catch(() => ({}));
       }
       if (sequence !== run.current) return;
       job.current = null;
@@ -184,7 +184,7 @@ export function useQuickRanking(buildRequest) {
         const response = await fetch(`${URL}/quick-ranking/${jobId}/residual`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selected }),
         });
-        const body = await response.json();
+        const body = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(response.status === 404 ? 'This search-match has expired: run it again to see what is left.'
             : response.status === 409 ? 'The search-match is still running.' : body.detail || 'What is left could not be calculated.');

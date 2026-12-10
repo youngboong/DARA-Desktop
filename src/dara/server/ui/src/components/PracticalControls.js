@@ -155,6 +155,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
   const [job, setJob] = React.useState(null);
   const [error, setError] = React.useState('');
   const [statusError, setStatusError] = React.useState(''); // a status request failed; polling goes on
+  const [starting, setStarting] = React.useState(false); // the standard is uploading: a second click starts nothing
   const [tick, setTick] = React.useState(0);
   const running = job?.status === 'running';
   const done = React.useRef(onCalibrated);
@@ -162,6 +163,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
   // On mount and on opening: a calibration started earlier (another tab, before a reload) is shown again.
   React.useEffect(() => {
     if (job) return undefined;
+    if (open) setRadiation(wavelength); // the setup's radiation at opening, not at page load
     let active = true;
     fetch(`${API}/instrument-profiles/calibrate`)
       .then(response => (response.ok ? response.json() : null))
@@ -200,12 +202,14 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
     const data = new FormData();
     data.append('profile', profile); data.append('standard', standard); data.append('wavelength', radiation); data.append('pattern_file', file);
     setError('');
+    setStarting(true);
     try {
       const response = await fetch(`${API}/instrument-profiles/calibrate`, { method: 'POST', body: data });
-      const body = await response.json();
-      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Check the calibration inputs.');
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `The calibration did not start (HTTP ${response.status}).`);
       setJob(body);
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(e instanceof TypeError ? 'The DARA server did not answer.' : e.message); }
+    finally { setStarting(false); }
   };
   const result = job?.status === 'done' ? job.result : null;
   const fit = result?.calibration;
@@ -213,7 +217,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
   return <>{enabled || job ? button : <Tooltip title="Needs a flat-specimen reflection (Bragg-Brentano) profile with a device file (.sav) and a numeric DetW: built from the instrument setup or most bundled templates."><span>{button}</span></Tooltip>}
     <Modal title="Calibrate the profile with a standard" open={open} width={560} onCancel={() => setOpen(false)}
       onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
-      okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
+      okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} confirmLoading={starting} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
       <p>Fine-tunes the detector width and the axial Soller slits of “{profile}” from its datasheet values against a measured line-profile standard, models the standard's own size and transparency separately, and saves a new profile; the original stays unchanged. Continues on the server if you close this window.</p>
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
