@@ -1435,6 +1435,10 @@ def build_submission_job(
                     f"{', '.join(REFINEMENT_ANODES)} or enter the wavelength in nm.",
                 )
 
+        # As /api/identification: a bad name would otherwise fail only when BGMN starts, after the search.
+        if not instrument_profile.startswith("user-") and instrument_profile not in _available_instrument_profiles():
+            raise HTTPException(status_code=400, detail=f"Unknown instrument profile {instrument_profile}")
+
         cif_dbs = []
         if use_cod and not phase_set_cifs:
             cif_dbs.append(CODDatabase())
