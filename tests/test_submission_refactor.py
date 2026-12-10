@@ -55,6 +55,9 @@ def test_invalid_inputs_raise_400(pattern):
     with pytest.raises(HTTPException) as info:
         _build(pattern, excluded_ranges=[[0, 180]])
     assert info.value.status_code == 400 and "fewer than three" in str(info.value.detail)
+    with pytest.raises(HTTPException) as info:
+        _build(pattern, instrument_profile="NoSuchProfile")
+    assert info.value.status_code == 400 and "Unknown instrument profile" in str(info.value.detail)
 
 
 def test_library_cifs_are_appended_and_unknown_ids_rejected(pattern, monkeypatch):
