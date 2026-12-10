@@ -207,7 +207,8 @@ export function previewShape(points, { width = 600, height = 80, start = null, e
 
 /**
  * 2θ tick labels between the end values of the preview: a round step (1, 2, 5, 10 or 20°) giving
- * at most 8 ticks, each `{value, at}` (`at`: 0..1 across the box), none within 6 % of an end label.
+ * at most 8 ticks, each `{value, at}` (`at`: 0..1 across the box), none within 12 % of an end label
+ * (the start label "2θ 10.0°" is about a tenth of the box wide at 1200 px).
  */
 export function previewTicks(lo, hi) {
   const span = hi - lo;
@@ -216,7 +217,7 @@ export function previewTicks(lo, hi) {
   const ticks = [];
   for (let value = Math.ceil(lo / step) * step; value < hi; value += step) {
     const at = (value - lo) / span;
-    if (at >= 0.06 && at <= 0.94) ticks.push({ value, at });
+    if (at >= 0.12 && at <= 0.88) ticks.push({ value, at });
   }
   return ticks;
 }
