@@ -25,20 +25,34 @@ def xy_bytes(angles, intensities, header: str) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+#: BGMN writes the observed, calculated and background curves of its .dia one count above the
+#: input pattern (every point of BiFeO3.xy, at any intensity scale); phase curves have no offset.
+BGMN_DIA_OFFSET = 1.0
+
+
+def measured_frame(plot_data):
+    """``(observed, calculated, background)`` arrays in the units of the measured file, so exported
+    values match the measured .xy. An identification fit (no calculated curve) is not from a .dia."""
+    observed = np.asarray(plot_data.y_obs, dtype=float)
+    background = np.asarray(plot_data.y_bkg, dtype=float)
+    if plot_data.y_calc is None:
+        return observed, None, background
+    calculated = np.asarray(plot_data.y_calc, dtype=float)
+    return observed - BGMN_DIA_OFFSET, calculated - BGMN_DIA_OFFSET, background - BGMN_DIA_OFFSET
+
+
 def fit_csv_bytes(plot_data, wavelength) -> bytes:
     """CSV of the fit curves (``FIT_COLUMNS`` plus one column per phase contribution, without
     background; the header names a phase by its formula, or by its full name when two phases
     share a formula). UTF-8 with BOM like the other CSV downloads. Without a calculated curve
     (an identification result) the calculated and difference columns are left out."""
     x = np.asarray(plot_data.x, dtype=float)
-    observed = np.asarray(plot_data.y_obs, dtype=float)
+    observed, calculated, background = measured_frame(plot_data)
     lam = wavelength_angstrom(wavelength)
     d = lam / (2 * np.sin(np.radians(x / 2))) if lam else np.full(x.shape, np.nan)
-    background = np.asarray(plot_data.y_bkg, dtype=float)
-    if plot_data.y_calc is None:
+    if calculated is None:
         names, columns = ["two_theta_deg", "d_angstrom", "observed", "background"], [x, d, observed, background]
     else:
-        calculated = np.asarray(plot_data.y_calc, dtype=float)
         names, columns = list(FIT_COLUMNS), [x, d, observed, calculated, background, observed - calculated]
     structs = plot_data.structs or {}
     labels = [_label(name) for name in structs]

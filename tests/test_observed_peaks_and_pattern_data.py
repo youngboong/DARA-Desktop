@@ -101,3 +101,20 @@ def test_pattern_csv_columns_add_up(loaded):
     assert np.allclose(frame["observed"] - frame["calculated"], frame["difference"], atol=1e-4)
     assert np.allclose(frame["background"] + frame["Test"], frame["calculated"], atol=1e-4)
     assert frame["d_angstrom"].iloc[0] == pytest.approx(1.540598 / (2 * np.sin(np.radians(5.0))), rel=1e-6)
+
+
+def test_fit_csv_observed_is_in_measured_file_units():
+    """BGMN's .dia holds observed/calculated/background one count above the input; the CSV
+    gives the measured values, so it matches the measured .xy at the same 2θ."""
+    from dara.export.pattern_data import fit_csv_bytes
+
+    plot_data = SimpleNamespace(x=[10.0, 10.02], y_obs=[3196.0, 3155.0], y_calc=[3190.0, 3150.0],
+                                y_bkg=[3001.0, 3001.0], structs={"Test": [189.0, 149.0]})
+    frame = pd.read_csv(io.StringIO(fit_csv_bytes(plot_data, "Cu").decode("utf-8-sig")))
+    assert frame["observed"].tolist() == [3195.0, 3154.0]
+    assert frame["calculated"].tolist() == [3189.0, 3149.0]
+    assert frame["background"].tolist() == [3000.0, 3000.0]
+    assert frame["difference"].tolist() == [6.0, 5.0]
+    identification = SimpleNamespace(x=[10.0], y_obs=[3195.0], y_calc=None, y_bkg=[3000.0], structs={})
+    frame = pd.read_csv(io.StringIO(fit_csv_bytes(identification, "Cu").decode("utf-8-sig")))
+    assert frame["observed"].tolist() == [3195.0]

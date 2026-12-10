@@ -3040,7 +3040,10 @@ def _write_refinement_files(
         json.dumps(phase_parameters, ensure_ascii=False, indent=2, default=str),
     )
 
+    from dara.export.pattern_data import measured_frame
+
     plot_data = refinement.plot_data
+    observed, calculated, background = measured_frame(plot_data)
     csv_buffer = StringIO(newline="")
     writer = csv.writer(csv_buffer)
     phase_names = list(plot_data.structs)
@@ -3052,10 +3055,10 @@ def _write_refinement_files(
         writer.writerow(
             [
                 angle,
-                plot_data.y_obs[idx],
-                plot_data.y_calc[idx],
-                plot_data.y_bkg[idx],
-                plot_data.y_obs[idx] - plot_data.y_calc[idx],
+                observed[idx],
+                calculated[idx],
+                background[idx],
+                observed[idx] - calculated[idx],
             ]
             + [plot_data.structs[name][idx] for name in phase_names]
         )
@@ -3780,9 +3783,11 @@ def _treatment_of(kalpha2, smooth, wavelength) -> tuple[bool, int | None]:
     return kalpha2, window
 
 
-async def _treated_fit_pattern(task_id: int, sel, kalpha2, smooth):
+async def _treated_fit_pattern(task_id: int, sel, kalpha2, smooth, file_units: bool = False):
     """``(task, wavelength, selection, (kalpha2, window), x, treated observed, background)`` on
-    the fit grid of ``sel``."""
+    the fit grid of ``sel``; ``file_units``: in the units of the measured file (downloads), else
+    as plotted beside the calculated curve."""
+    from dara.export.pattern_data import measured_frame
     from dara.export.pattern_treatment import treat
 
     task, document, refinement, _, selection = await _selected_fit(task_id, sel)
@@ -3790,8 +3795,11 @@ async def _treated_fit_pattern(task_id: int, sel, kalpha2, smooth):
     kalpha2, window = _treatment_of(kalpha2, smooth, wavelength)
     plot_data = refinement.plot_data
     x = np.asarray(plot_data.x, dtype=float)
-    background = np.asarray(plot_data.y_bkg, dtype=float)
-    observed = treat(x, plot_data.y_obs, wavelength, kalpha2=kalpha2, window=window, background=background)
+    if file_units:
+        observed, _, background = measured_frame(plot_data)
+    else:
+        observed, background = plot_data.y_obs, np.asarray(plot_data.y_bkg, dtype=float)
+    observed = treat(x, observed, wavelength, kalpha2=kalpha2, window=window, background=background)
     return task, wavelength, selection, (kalpha2, window), x, observed, background
 
 
@@ -3829,7 +3837,7 @@ async def task_pattern_xy(
         from dara.export.pattern_treatment import KALPHA2_RATIO, treatment_suffix
 
         task, wavelength, selection, (kalpha2, window), angles, intensities, background = await _treated_fit_pattern(
-            task_id, sel, kalpha2, smooth,
+            task_id, sel, kalpha2, smooth, file_units=True,
         )
         if kind != "measured":
             intensities = intensities - background
