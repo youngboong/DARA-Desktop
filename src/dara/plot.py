@@ -150,7 +150,8 @@ COMMON_PHASE_NAMES = {
 
 def phase_display_name(reference: str) -> str:
     """Readable phase names, with the database reference retained in hover."""
-    match = re.match(r"^(.+?)_(\d+)_\(", reference)
+    # Database names end in "_(cod_…)"; an uploaded CIF's name is only "FeBiO3_161".
+    match = re.match(r"^(.+?)_(\d+)(?:_\(|$)", reference)
     if not match:
         return escape(reference)
     formula, group = match.groups()
