@@ -2,18 +2,18 @@
  "format_version": 1,
  "e_hull_cutoff": 0.05,
  "measured": {
-  "on": "2026-11-13, i5-1335U, Windows 11, home network",
-  "method": "COD: 120 pack CIFs with the search's downloader (4 workers, 0.2 s delay, retries); sizes from 1291 cached pack CIFs. MP: 600 structures in batches of 200; index = one metadata query. Sticks (2026-11-16): 800 pack structures (400 COD, 400 MP), Cu K-alpha1, 2theta 1-130 deg, 3 worker processes, mean of 2 runs; disk size in 4 KiB clusters. COD over rsync (cod_rsync_per_s, 2026-11-17; 16 files/s is the rate of the app's 300-file steps including the connection, 601 files in 42.4 s end to end; the pack minutes assume rsync): 300 pack CIFs, MSYS2 rsync 3.5.2, same PC and network, HTTP download running at the same time.",
+  "on": "2026-11-13, i5-1335U, Windows 11, home network; COD HTTP rate and sticks 2026-12-10, Core Ultra 9 285K (24 cores), Windows 11, office network",
+  "method": "COD sizes from 1291 cached pack CIFs. COD over HTTP (cod_per_s, 2026-12-10): 12 CIF/s = the search's downloader with 12 workers and kept-alive connections (16 CIF/s on a 96-CIF burst; the app fetches 40-CIF steps that each wait for their slowest request, and the 12-worker run without kept-alive connections sustained 5.5-7 CIF/s per step, 6.0 CIF/s on the same burst); the pack minutes assume HTTP. MP: 600 structures in batches of 200; index = one metadata query. Sticks (2026-12-10): 200 cached structures (100 COD, 100 MP, random), Cu K-alpha1, 2theta 1-130 deg, 3 worker processes as the download uses, 17.1 s end to end including worker start (1 process: 0.210 s/CIF; the i5-1335U laptop measured 0.8717 s/CIF on 2026-11-16); disk size in 4 KiB clusters. COD over rsync (cod_rsync_per_s, 2026-11-17, i5 PC): 16 files/s for the app's 300-file steps including the connection, 601 files in 42.4 s end to end, MSYS2 rsync 3.5.2; used only when rsync is bundled.",
   "cod_mean_cif_kb": 15.47,
   "cod_disk_kb": 17.69,
-  "cod_per_s": 2.45,
+  "cod_per_s": 12.0,
   "cod_rsync_per_s": 16.0,
   "cod_theoretical_fraction": 0.0302,
   "mp_mean_cif_kb": 2.58,
   "mp_disk_kb": 5.06,
   "mp_per_s": 59.78,
   "mp_index_s": 85.0,
-  "stick_s_per_cif": 0.8717,
+  "stick_s_per_cif": 0.2565,
   "stick_workers": 3,
   "stick_disk_kb": 19.73
  },
@@ -110,10 +110,10 @@
     "total": 3256.1
    },
    "minutes": {
-    "cod": 335.5,
+    "cod": 68.5,
     "mp": 18.5,
-    "sticks": 528.2,
-    "total": 882.2
+    "sticks": 155.4,
+    "total": 242.4
    }
   }
  ]
