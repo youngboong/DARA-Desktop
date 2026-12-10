@@ -29,8 +29,9 @@ const SEVERITY_TONE = { info: 'info', warning: 'review', severe: 'fail' };
 /** Displacement estimate severity. */
 export const severityTone = level => SEVERITY_TONE[level] || 'neutral';
 
-/** Fit-quality chips are neutral; GOF above 2 is the one threshold the task page flags. */
-export const gofTone = gof => (Number(gof) > 2 ? 'review' : 'neutral');
+/** Fit-quality chips are neutral; GOF above 3 is flagged, the same limit the confidence banner and
+ * fit cautions use (GOF_HIGH in confidence.py, POOR_GOF in fit_cautions.py): lab data rarely reaches 1. */
+export const gofTone = gof => (Number(gof) > 3 ? 'review' : 'neutral');
 
 /** Peak-diagnostic chips: only unexplained peaks ask for a look. */
 export const peakCountTone = count => (Number(count) > 0 ? 'review' : 'neutral');

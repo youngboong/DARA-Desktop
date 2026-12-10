@@ -21,7 +21,9 @@ assert.equal(severityTone('severe'), 'fail');
 
 // Metrics stay neutral unless a threshold is violated.
 assert.equal(gofTone(1.4), 'neutral');
-assert.equal(gofTone(2.5), 'review');
+assert.equal(gofTone(2.84), 'neutral');
+assert.equal(gofTone(3), 'neutral');
+assert.equal(gofTone(3.2), 'review');
 assert.equal(gofTone(undefined), 'neutral');
 assert.equal(peakCountTone(0), 'neutral');
 assert.equal(peakCountTone(3), 'review');
