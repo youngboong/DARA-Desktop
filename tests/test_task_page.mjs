@@ -97,6 +97,8 @@ import { controlsLabel, phaseTableTsv } from '../src/dara/server/ui/src/componen
     'Li2CO3\tC2/c\t88.20\t0.08',
     'LiO8\tCm\tLe Bail\t',
   ].join('\n'));
+  // the clipboard keeps the plain symbol the screen shows with an overbar
+  assert.equal(phaseTableTsv(['Si_227_(cod_1)-0'], { symbolOf: () => 'Fd-3m' }).split('\n')[1], 'Si\tFd-3m\t\t');
   assert.equal(controlsLabel({ lattice: 'refine', lattice_percent: 2, orientation: 'SPHAR4', peak_width: 'inherit' }),
     'Controls: preferred orientation SPHAR4, lattice ±2 %');
   assert.equal(controlsLabel({ lattice: 'inherit', orientation: 'inherit', peak_width: 'inherit' }), null);

@@ -411,7 +411,7 @@ import {
 
   // same formula twice
   const versions = [{ version: 1, phases: ['TiO2_136_(cod_1)-0'] }, { version: 11, label: 'Added Fe2O3 · all phases refined', phases: ['Fe2O3_167_(cod_2)-0'], origin: { added: ['Fe2O3_167_(cod_2)-0'] } }];
-  assert.equal(addedLabel('Fe2O3', { symbol: 'R-3m', ref: 'Fe2O3_166_(cod_3)-0' }, { displayedPhases: ['TiO2_136_(cod_1)-0'], versions }), 'Added Fe2O3 (R-3m)');
+  assert.equal(addedLabel('Fe2O3', { symbol: 'R-3m', ref: 'Fe2O3_166_(cod_3)-0' }, { displayedPhases: ['TiO2_136_(cod_1)-0'], versions }), 'Added Fe2O3 (R3̄m)');
   assert.equal(addedLabel('Fe2O3', { ref: 'Fe2O3_166_(cod_3)-0' }, { versions }), 'Added Fe2O3 (SG 166)');
   assert.equal(addedLabel('Fe3O4', { symbol: 'Fd-3m', ref: 'Fe3O4_227_(cod_4)-0' }, { displayedPhases: ['TiO2_136_(cod_1)-0'], versions }), 'Added Fe3O4');
   const twins = [...versions, { version: 14, label: 'Added Fe2O3 · all phases refined', origin: { added: ['Fe2O3_166_(cod_3)-0'] } }];
@@ -423,7 +423,7 @@ import {
     ['Bi2O3 (SG 14)', 'Nb16.8O42', 'Bi2O3 (SG 15)']);
   const y2o3 = weightRows({ weight_percent: { 'Y2O3_206_(cod_1)-0': 90 } }, { weight_percent: { 'Y2O3_199_(cod_2)-0': 88 } },
     name => (name.includes('206') ? 'Ia-3' : 'I2_13'));
-  assert.deepEqual(y2o3.map(row => row.formula), ['Y2O3 (Ia-3)', 'Y2O3 (I2₁3)']);
+  assert.deepEqual(y2o3.map(row => row.formula), ['Y2O3 (Ia3̄)', 'Y2O3 (I2₁3)']);
 
   // deep link of the fit view
   assert.equal(fitFromSearch('?id=9'), undefined);
@@ -462,7 +462,7 @@ import { phaseSymbolLookup } from '../src/dara/server/ui/src/components/versions
   const strip = deltaStrip({ weight_percent: { 'TiO2_136_(cod_1)-0': 70, 'Fe2O3_167_(cod_2)-0': 30 } },
     { weight_percent: { 'TiO2_136_(cod_1)-0': 68, 'Fe2O3_167_(cod_2)-0': 29, 'Fe2O3_166_(cod_3)-0': 3 } }, symbols);
   assert.deepEqual(strip.filter(row => row.key.startsWith('wt:')).map(row => row.label),
-    ['TiO2 wt%', 'Fe2O3 (R-3c) wt%', 'Fe2O3 (R-3m) wt%']);
+    ['TiO2 wt%', 'Fe2O3 (R3̄c) wt%', 'Fe2O3 (R3̄m) wt%']);
   assert.deepEqual(deltaStrip({ weight_percent: { 'Fe2O3_167_(cod_2)-0': 1 } }, { weight_percent: { 'Fe2O3_166_(cod_3)-0': 1 } })
     .filter(row => row.key.startsWith('wt:')).map(row => row.label), ['Fe2O3 (SG 167) wt%', 'Fe2O3 (SG 166) wt%']);
 
@@ -470,7 +470,7 @@ import { phaseSymbolLookup } from '../src/dara/server/ui/src/components/versions
   const selected = selectedPhasesRequest({ current: ['TiO2_136_(cod_1)-0', 'Fe2O3_167_(cod_2)-0'],
     selected: ['TiO2_136_(cod_1)-0', 'Fe2O3_167_(cod_2)-0', 'Fe2O3_166_(cod_3)-0'],
     available: ['TiO2_136_(cod_1)-0', 'Fe2O3_167_(cod_2)-0', 'Fe2O3_166_(cod_3)-0'], symbolOf: symbols });
-  assert.equal(selected.label, 'Selected phases: TiO2, Fe2O3 (R-3c), Fe2O3 (R-3m)');
+  assert.equal(selected.label, 'Selected phases: TiO2, Fe2O3 (R3̄c), Fe2O3 (R3̄m)');
 
   // a member that only differs in phase order is "stored #N", like mergedLabel
   const order = [{ source_index: 0, rwp: 3, merged_results: [{ source_index: 4, differing_phases: [] }] }];
@@ -483,9 +483,9 @@ import { phaseSymbolLookup } from '../src/dara/server/ui/src/components/versions
     { version: 11, label: 'Added Fe2O3', origin: { added: ['Fe2O3_167_(cod_2)-0'] }, phase_symbols: { 'Fe2O3_167_(cod_2)-0': 'R-3c' } },
     { version: 14, label: 'Added Fe2O3', origin: { added: ['Fe2O3_166_(cod_3)-0'] } },
   ];
-  assert.equal(versionLabel(rows[0], rows), 'Added Fe2O3 (R-3c)');
+  assert.equal(versionLabel(rows[0], rows), 'Added Fe2O3 (R3̄c)');
   assert.equal(versionLabel(rows[1], rows), 'Added Fe2O3 (SG 166)');
-  assert.equal(versionLabel(rows[1], rows, symbols), 'Added Fe2O3 (R-3m)');
+  assert.equal(versionLabel(rows[1], rows, symbols), 'Added Fe2O3 (R3̄m)');
   console.log('follow-up label fixes ok');
 }
 
@@ -549,7 +549,7 @@ import { phaseRecordLine, sameFitAs } from '../src/dara/server/ui/src/components
   assert.equal(sameFitAs(rows[0], rows), null, 'the earliest copy has no twin');
   assert.equal(sameFitAs(rows[2], rows), null, 'other phases');
   assert.equal(sameFitAs(rows[3], rows), null, 'other Rwp');
-  assert.equal(phaseRecordLine('Fe2O3_167_(cod_9000139)-0', 'R-3c'), 'Fe2O3, R-3c, COD 9000139');
+  assert.equal(phaseRecordLine('Fe2O3_167_(cod_9000139)-0', 'R-3c'), 'Fe2O3, R3̄c, COD 9000139');
   assert.equal(phaseRecordLine('LiCoO2_166_(icsd_51182)-None'), 'LiCoO2, SG 166, ICSD 51182');
   assert.equal(phaseRecordLine('custom'), 'custom');
 }
@@ -579,15 +579,18 @@ import { weightSpread } from '../src/dara/server/ui/src/components/versions.mjs'
 }
 
 // --- one space-group format, phase identity on screen -------------------------------------------
-import { databaseIdOf, distinctPhaseLabel, formatSpaceGroup, formatSymbolsInText, removeManyRequest } from '../src/dara/server/ui/src/components/versions.mjs';
+import { databaseIdOf, distinctPhaseLabel, formatSpaceGroup, formatSymbolsInText, plainSpaceGroup, removeManyRequest } from '../src/dara/server/ui/src/components/versions.mjs';
 {
   assert.equal(formatSpaceGroup('P12_1/c1', 14), 'P2₁/c');
   assert.equal(formatSpaceGroup('C12/c1'), 'C2/c');
   assert.equal(formatSpaceGroup('C1m1'), 'Cm');
   assert.equal(formatSpaceGroup('P4_2/mnm'), 'P4₂/mnm');
   assert.equal(formatSpaceGroup('P2_12_12_1'), 'P2₁2₁2₁');
-  assert.equal(formatSpaceGroup('P-3c1'), 'P-3c1', 'a trigonal symbol is not shortened');
-  assert.equal(formatSpaceGroup('P-1'), 'P-1');
+  assert.equal(formatSpaceGroup('P-3c1'), 'P3̄c1', 'a trigonal symbol is not shortened');
+  assert.equal(formatSpaceGroup('P-1'), 'P1̄');
+  assert.equal(formatSpaceGroup('Fm-3m'), 'Fm3̄m', 'shown with an overbar');
+  assert.equal(plainSpaceGroup('Fm-3m'), 'Fm-3m', 'copies and exports stay plain');
+  assert.equal(plainSpaceGroup('P12_1/c1'), 'P2₁/c');
   assert.equal(formatSpaceGroup(null, null), '?');
   assert.equal(formatSymbolsInText('ZrO2 · P121/c1: Same compound as ZrO2 · P121/c1 (P121/c1).', ['P12_1/c1']),
     'ZrO2 · P2₁/c: Same compound as ZrO2 · P2₁/c (P2₁/c).');

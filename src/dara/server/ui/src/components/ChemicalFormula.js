@@ -6,7 +6,7 @@ import { spaceGroupParts } from './versions.mjs';
 // formula. Also one already written by formatSpaceGroup ("P2₁2₁2₁": subscript digits). A lattice letter,
 // then only digits, glide or mirror letters and - _ / : ; without a digit or sign at least four letters
 // ("Pnma"), so "Pd" or "Ca" stay formulas and a mineral name ("Bixbyite") is never a symbol.
-export const isSpaceGroup = text => /^[PIFCRAB][0-9abcdemn\-_/:₀-₉]+$/.test(text) && (/[0-9\-_/₀-₉]/.test(text) || text.length >= 4);
+export const isSpaceGroup = text => /^[PIFCRAB][0-9abcdemn\-_/:₀-₉\u0304]+$/.test(text) && (/[0-9\-_/₀-₉]/.test(text) || text.length >= 4);
 
 function Segment({ text }) {
   // A database record ("COD 1010912") is plain text: its digits are not counts.

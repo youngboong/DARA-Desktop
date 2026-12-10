@@ -221,7 +221,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
       <p>Fine-tunes the detector width and the axial Soller slits of “{profile}” from its datasheet values against a measured line-profile standard, models the standard's own size and transparency separately, and saves a new profile; the original stays unchanged. Continues on the server if you close this window.</p>
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
-          options={[{ value: 'LaB6', label: 'LaB6 (Pm-3m)' }, { value: 'Si', label: 'Si (Fd-3m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
+          options={[{ value: 'LaB6', label: 'LaB6 (Pm3\u0304m)' }, { value: 'Si', label: 'Si (Fd3\u0304m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
         <label>Radiation<br /><Select aria-label="Calibration radiation" value={radiation} onChange={setRadiation} style={{ width: 100 }}
           options={['Cu', 'Co', 'Cr', 'Fe', 'Mo'].map(value => ({ value, label: value }))} /></label>
         <div>Measured standard pattern<br /><FilePick file={file} onChange={setFile} accept={PATTERN_FILES} label="Select the standard pattern file" /></div>

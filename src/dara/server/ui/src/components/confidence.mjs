@@ -4,6 +4,7 @@
 
 import { levelTone, toneColor } from './statusTone.mjs';
 import { figureStylePairs } from './figureExport.mjs';
+import { formatSpaceGroup } from './versions.mjs';
 
 const finite = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 const fixed = (value, digits) => Number(value).toFixed(digits);
@@ -285,7 +286,7 @@ export function unexplainedTooltipLines(diagnostics) {
       const hint = entry.hint;
       if (hint && hint.formula) {
         // "trace" only for minor peaks: a significant peak is not a trace amount
-        line += `, consistent with ${entry.class === 'minor' ? 'trace ' : ''}${hint.formula}${hint.spacegroup_symbol ? ` (${hint.spacegroup_symbol})` : ''}`;
+        line += `, consistent with ${entry.class === 'minor' ? 'trace ' : ''}${hint.formula}${hint.spacegroup_symbol ? ` (${formatSpaceGroup(hint.spacegroup_symbol)})` : ''}`;
       }
       const attribution = entry.attribution;
       if (attribution && finite(attribution.parent_two_theta)) {

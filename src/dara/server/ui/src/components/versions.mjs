@@ -311,11 +311,11 @@ function identityRows(a, b) {
 }
 
 /**
- * Short Hermann–Mauguin symbol with subscripted screw axes, the one space-group format of the UI:
- * `P2₁/c` from BGMN's full `P12_1/c1`, `C2/c` from `C12/c1`, `Cm` from `C1m1`, `P4₂/mnm`,
- * `R-3c`; `SG 14` when only the number is known, `?` when neither is.
+ * Short Hermann–Mauguin symbol with subscripted screw axes, for copies and exports: `P2₁/c` from
+ * BGMN's full `P12_1/c1`, `C2/c` from `C12/c1`, `Cm` from `C1m1`, `P4₂/mnm`, `R-3c`; `SG 14` when
+ * only the number is known, `?` when neither is.
  */
-export function formatSpaceGroup(symbol, number) {
+export function plainSpaceGroup(symbol, number) {
   if (symbol) {
     const short = String(symbol).trim()
       // Monoclinic full symbols name the two non-unique axes with 1: drop them (b, c or a unique).
@@ -324,6 +324,11 @@ export function formatSpaceGroup(symbol, number) {
   }
   return finite(number) ? `SG ${Number(number)}` : '?';
 }
+
+const OVERBAR = '\u0304'; // combining macron on the digit before it, as seriesTrends.mjs labels
+
+/** `plainSpaceGroup` with rotoinversions overbarred (`Fm3̄m`, `R3̄c`), the one space-group format shown in the UI. */
+export const formatSpaceGroup = (symbol, number) => plainSpaceGroup(symbol, number).replace(/-(\d)/g, `$1${OVERBAR}`);
 
 // Symbols without underscores whose digit pairs are not (or not all) screw axes: P312, not P3₁2.
 const SCREW_FREE_FORMS = {
@@ -340,6 +345,7 @@ const SCREW_FREE_FORMS = {
  */
 export function spaceGroupParts(symbol) {
   let text = String(symbol || '').trim().replace(/[\s:].*$/, '')
+    .replace(/(\d)\u0304/g, '-$1') // an overbarred digit from formatSpaceGroup
     .replace(/[₀-₉]/g, digit => `_${SUBSCRIPT_DIGITS.indexOf(digit)}`)
     .replace(/^([A-Z])1(\S+)1$/, '$1$2');
   if (!text.includes('_') && SCREW_FREE_FORMS[text]) text = SCREW_FREE_FORMS[text];
@@ -982,7 +988,7 @@ export function phaseTableTsv(phases = [], { details = {}, symbolOf = () => null
     const label = distinctPhaseLabel(name, phases, symbolOf).split(', ');
     const record = (phases || []).filter(other => identityOf(other) === identityOf(name)).length > 1 ? databaseIdOf(name) : null;
     const amount = row.le_bail ? 'Le Bail' : finite(row.weight_percent) ? Number(row.weight_percent).toFixed(2) : '';
-    return [[label[0], record].filter(Boolean).join(' '), formatSpaceGroup(symbolOf(name), spacegroupOfPhase(name)),
+    return [[label[0], record].filter(Boolean).join(' '), plainSpaceGroup(symbolOf(name), spacegroupOfPhase(name)),
       amount, finite(row.weight_esd_percent) && !row.le_bail ? Number(row.weight_esd_percent).toFixed(2) : ''];
   });
   return [['Phase', 'Space group', 'wt%', '± e.s.d.'], ...rows].map(cells => cells.join('\t')).join('\n');
