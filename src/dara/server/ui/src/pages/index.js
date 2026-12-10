@@ -937,6 +937,11 @@ function Submission() {
           }));
           if (!wavelengthConfirmed) break;
         }
+        if (wavelengthAsked && !wavelengthConfirmed) {
+          // "Don't identify" stops the batch: this file and the ones after it are not sent.
+          rows.slice(index).forEach(rest => update(rest.key, { state: 'skipped' }));
+          break;
+        }
         if (!response.ok || data.wf_id == null) throw new Error(detailMessage(data.detail, `Not saved (HTTP ${response.status}).`));
         update(row.key, { state: 'running', taskId: data.wf_id });
         started.push([row.key, data.wf_id]);

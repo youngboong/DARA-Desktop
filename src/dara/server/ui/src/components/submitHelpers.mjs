@@ -251,10 +251,12 @@ export function batchName(names) {
 
 /**
  * Row of a file in "Identify all": `{text, tone}` from its state (`queued`, `sending`, `running`
- * {taskId}, `done` {taskId, phases}, `failed` {error}); tone `ok` / `fail` / undefined.
+ * {taskId}, `done` {taskId, phases}, `failed` {error}, `skipped`: not sent after "Don't identify");
+ * tone `ok` / `fail` / undefined.
  */
 export function batchRowView(entry) {
   if (!entry || entry.state === 'queued') return { text: 'Queued' };
+  if (entry.state === 'skipped') return { text: 'Not identified' };
   if (entry.state === 'sending') return { text: 'Uploading' };
   if (entry.state === 'running') return { text: 'Searching' };
   if (entry.state === 'done') {

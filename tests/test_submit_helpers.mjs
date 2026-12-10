@@ -148,6 +148,7 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.deepEqual(batchRowView({ state: 'failed', error: 'Could not read pattern' }), { text: 'Could not read pattern', tone: 'fail' });
   assert.equal(batchRowView({ state: 'running' }).text, 'Searching');
   assert.equal(batchRowView(undefined).text, 'Queued');
+  assert.deepEqual(batchRowView({ state: 'skipped' }), { text: 'Not identified' });
   assert.match(hexId(), /^[0-9a-f]{12}$/);
   console.log('batch helpers ok');
 }
