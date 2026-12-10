@@ -70,8 +70,9 @@ export function PhasesCell({ entry, limit = 3 }) {
   const hidden = labels.length - limit;
   return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{phasesTooltip(entry.summary)}</div>}>
     <span className="dara-row-phases">
-      {labels.slice(0, limit).map((item, index) => <React.Fragment key={index}>{index ? ', ' : ''}<ChemicalFormula formula={item} /></React.Fragment>)}
-      {hidden > 0 ? `, … (+${hidden})` : ''}
+      {/* A label is "formula, space group": phases are split by "; " so the comma stays inside one phase. */}
+      {labels.slice(0, limit).map((item, index) => <React.Fragment key={index}>{index ? '; ' : ''}<ChemicalFormula formula={item} /></React.Fragment>)}
+      {hidden > 0 ? `; … (+${hidden})` : ''}
     </span>
   </Tooltip>;
 }

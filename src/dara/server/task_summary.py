@@ -11,7 +11,8 @@ logger = logging.getLogger(__name__)
 
 # single source of truth: every stale-summary check compares against this
 # (5: labels with the CIFs' conventional formulas and ``display_formulas`` kept with the digest)
-SUMMARY_SCHEMA = 5
+# (6: uploaded CIFs ("FeBiO3_161") labelled as formula and space group, not by their stored name)
+SUMMARY_SCHEMA = 6
 
 # Task uuids whose summary could not be refreshed; they are not retried until restart.
 SUMMARY_REFRESH_GAVE_UP: set[str] = set()

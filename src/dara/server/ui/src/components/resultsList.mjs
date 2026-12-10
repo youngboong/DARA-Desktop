@@ -42,7 +42,11 @@ export function phasesLabel(summary, limit = 3) {
   return labels.length > limit ? `${shown}, … (+${labels.length - limit})` : shown;
 }
 
+/** One line per final phase: its label and source ("ZnO, P63mc — Experimental structure (COD 9004178)"); stored
+ * names ("ZnO_186_(cod_9004178)") only for summaries without `phases`. */
 export function phasesTooltip(summary) {
+  const phases = Array.isArray(summary?.phases) ? summary.phases.filter(item => item?.label) : [];
+  if (phases.length) return phases.map(item => [item.label, item.provenance?.label].filter(Boolean).join(' — ')).join('\n');
   const names = Array.isArray(summary?.final_phases) ? summary.final_phases : [];
   return names.length ? names.join('\n') : null;
 }

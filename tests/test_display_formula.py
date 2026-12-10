@@ -112,3 +112,13 @@ def test_unwrapped_group_merges_adjacent_same_element():
     assert df._clean("Fe2 (Ti O3) O2") == "Fe2TiO5"
     assert df.display_formula({"_chemical_formula_structural": "Fe2 (Ti O3) O2"}, "Fe4Ti2O10") == "Fe2TiO5"
     assert df._clean("H.5 Ti O2") == "H0.5TiO2"  # nothing to merge: unchanged
+
+
+def test_phase_display_name_of_an_uploaded_cif():
+    """An uploaded CIF's name has no "_(source)": it still reads as formula and space group."""
+    from dara.plot import display_formulas_scope, phase_display_name
+
+    assert phase_display_name("FeBiO3_161") == "FeBiO<sub>3</sub>, R3c"
+    with display_formulas_scope({"FeBiO3_161": "BiFeO3"}):
+        assert phase_display_name("FeBiO3_161") == "BiFeO<sub>3</sub>, R3c"
+    assert phase_display_name("FeBiO3") == "FeBiO3"

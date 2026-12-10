@@ -1435,7 +1435,9 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // Candidate rows numbered by search rank; the best one is the automatic fit (selection null = v1).
   const v1Index = data.all_results.findIndex(other => other.rwp === data.final_result?.rwp);
   const candidateRows = data.all_results.map((item, index) => ({ ...item, candidate_number: index + 1,
-    source_index: item.source_index ?? index, sel: index === v1Index ? null : (item.source_index ?? index) }));
+    source_index: item.source_index ?? index, sel: index === v1Index ? null : (item.source_index ?? index),
+    // v1's tray counts the cautions its Cautions list shows (the final fit adds task-level ones, e.g. references_unavailable).
+    ...(index === v1Index && Array.isArray(data.final_result?.cautions) ? { cautions: data.final_result.cautions } : {}) }));
   // A phase (formula and space group) keeps one compartment colour in every tray; two database
   // records of one compound in a fit get different fills.
   const identityKey = phase => { const parsed = parsePhaseReference(phase); return `${tidyFormula(parsed.formula)}:${parsed.spaceGroup}`; };
