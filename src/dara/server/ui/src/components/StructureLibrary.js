@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Descriptions, Input, Modal, Progress, Space, Spin, Typography } from 'antd';
 import {
@@ -33,6 +33,9 @@ export default function StructureLibrary() {
   const [customText, setCustomText] = useState('');
   const [job, setJob] = useState(null);
   const custom = parseElements(customText);
+  // The poll below outlives renders: it reads the elements typed now, not those at its start.
+  const customRef = useRef(custom);
+  customRef.current = custom;
 
   const load = (elements = []) => fetch(`${URL}/structure-library${elements.length ? `?elements=${elements.join(',')}` : ''}`)
     .then(response => response.json().then(data => (response.ok ? data : Promise.reject(new Error(data.detail || 'Unavailable')))))
@@ -47,7 +50,7 @@ export default function StructureLibrary() {
     const timer = setInterval(() => {
       fetch(`${URL}/structure-library/progress`).then(response => response.json()).then(data => {
         setJob(data.job);
-        if (!data.job?.running) load(custom);
+        if (!data.job?.running) load(customRef.current);
       }).catch(() => {});
     }, 1500);
     return () => clearInterval(timer);
