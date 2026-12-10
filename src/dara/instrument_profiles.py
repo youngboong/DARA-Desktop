@@ -211,12 +211,17 @@ def with_soller(device_text, factor):
     return _SOLLER.sub(lambda m: f"{m.group(1)}{float(m.group(2)) * factor:.5g}", device_text)
 
 
+def scan_grid(start, factors, bounds):
+    """The values :func:`scan_minimum` evaluates first: ``factors`` x ``start`` within ``bounds``."""
+    return sorted({min(max(start * f, bounds[0]), bounds[1]) for f in factors})
+
+
 def scan_minimum(rwp_at, start, factors, bounds):
     """Value with the lowest Rwp: a log grid of ``factors`` x ``start`` within ``bounds``, then one
     parabolic step. Returns (best, {value: Rwp}); ``rwp_at`` is called at most len(factors) + 1 times."""
     import numpy as np
 
-    grid = sorted({min(max(start * f, bounds[0]), bounds[1]) for f in factors})
+    grid = scan_grid(start, factors, bounds)
     curve = {value: rwp_at(value) for value in grid}
     best = min(curve, key=curve.get)
     index = grid.index(best)
@@ -242,16 +247,18 @@ def fit_standard(folder, pattern_path, standard, wavelength):
     """
     import numpy as np
 
-    from dara.refine import do_refinement
+    from dara.refine import do_refinement, single_refinement_threads
     from dara.refinement_controls import DEFAULT_PHASE_PARAMS, RefinementControls, apply_controls
     from dara.utils import get_number, rwp
 
     params = apply_controls(None, RefinementControls(lattice="refine", lattice_percent=1, orientation="isotropic",
                                                      peak_width="instrument_only"))
     params["b1"] = DEFAULT_PHASE_PARAMS["b1"]
+    # the fits run one after another: BGMN may use the whole machine (same result, less time)
     result = do_refinement(pattern_path, [standard_cif(standard)], wavelength=wavelength,
                            instrument_profile=Path(folder) / "instrument.geq", working_dir=Path(folder) / "fit",
-                           phase_params=params, refinement_params={"eps1": "0_-0.002^0.002"},
+                           phase_params=params,
+                           refinement_params={"eps1": "0_-0.002^0.002", "n_threads": single_refinement_threads()},
                            observed_peaks=np.zeros((0, 2)))  # no peak markers needed
     phase = next(iter(result.lst_data.phases_results.values()))
     size = get_number((phase.model_extra or {}).get("GrainSize(1,1,1)"))
@@ -325,13 +332,39 @@ def calibrate_profile_parameters(device_text, start_geq, pattern_path, standard,
         rwp_start = fit_standard(baseline, pattern_path, standard, wavelength)[0]
         step()
         fits = {}
+        compiled = {}
+
+        def key_of(detw, factor):
+            return round(detw, 6), factor if factor is None else round(factor, 6)
+
+        def compile_at(detw, factor):
+            return compile_device_file(with_soller(with_detw(device_text, detw), factor), absorption_cm=absorption)
+
+        def precompile(points):
+            """Compile the profiles of a scan grid side by side in processes (the FPA .ger is pure Python,
+            MAKEGEQ runs seconds); the fits stay serial. Any failure leaves the compile to ``evaluate``."""
+            from concurrent.futures import ProcessPoolExecutor
+
+            todo = {key_of(*p): p for p in points if key_of(*p) not in fits and key_of(*p) not in compiled}
+            if len(todo) < 2:
+                return
+            texts = [with_soller(with_detw(device_text, detw), factor) for detw, factor in todo.values()]
+            try:
+                with ProcessPoolExecutor(max_workers=len(todo)) as pool:
+                    for key, files in zip(todo, pool.map(compile_device_file, texts, [1800] * len(texts),
+                                                         [absorption] * len(texts))):
+                        compiled[key] = files
+            except Exception:  # noqa: BLE001
+                import logging
+
+                logging.getLogger(__name__).warning("Parallel profile compile failed; compiling one by one", exc_info=True)
 
         def evaluate(detw, factor):
-            key = (round(detw, 6), factor if factor is None else round(factor, 6))
+            key = key_of(detw, factor)
             if key not in fits:
                 folder = Path(tmp) / str(len(fits))
                 folder.mkdir()
-                geq, ger = compile_device_file(with_soller(with_detw(device_text, detw), factor), absorption_cm=absorption)
+                geq, ger = compiled.pop(key) if key in compiled else compile_at(detw, factor)
                 (folder / "instrument.geq").write_bytes(geq)
                 if ger:
                     (folder / "instrument.ger").write_bytes(ger)
@@ -343,8 +376,11 @@ def calibrate_profile_parameters(device_text, start_geq, pattern_path, standard,
         # Soller value soaks up the axial error (seen on a synthetic LaB6 with both terms off)
         soller_curve = {}
         if soller is not None:
+            soller_bounds = (SOLLER_FACTORS[0], SOLLER_FACTORS[-1])
+            precompile([(start, value) for value in scan_grid(1.0, SOLLER_FACTORS, soller_bounds)])
             soller, soller_curve = scan_minimum(lambda value: evaluate(start, value)[0], 1.0, SOLLER_FACTORS,
-                                                (SOLLER_FACTORS[0], SOLLER_FACTORS[-1]))
+                                                soller_bounds)
+        precompile([(value, soller) for value in scan_grid(start, SCAN_FACTORS, DETW_BOUNDS)])
         detw, curve = scan_minimum(lambda value: evaluate(value, soller)[0], start, SCAN_FACTORS, DETW_BOUNDS)
         rwp, size = evaluate(detw, soller)
         sav = with_soller(with_detw(device_text, detw), soller)
