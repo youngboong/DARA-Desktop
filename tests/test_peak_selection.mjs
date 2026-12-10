@@ -62,7 +62,7 @@ const diag = {
 const hints = collectHints(diag);
 assert.equal(hints.length, 2);
 assert.deepEqual(hints[0].matched_peaks, [35.42, 43.05]);
-assert.equal(hintText(hints[0]), 'Trace Fe3O4 (Fd-3m) matches 35.42°, 43.05°');
+assert.equal(hintText(hints[0]), 'Trace Fe3O4 (Fd3̄m) matches 35.42°, 43.05°');
 assert.equal(hintText(hints[1]), 'Trace MgO matches 42.90°');
 assert.deepEqual(collectHints(null), []);
 // a hint that explains a significant peak is worded "Consistent with", not "Trace"

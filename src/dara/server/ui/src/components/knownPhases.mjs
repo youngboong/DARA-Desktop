@@ -1,4 +1,5 @@
 // Known-phase refinement: reuse of a result's phase set, and the outcome of each listed phase.
+import { formatSpaceGroup } from './versions.mjs';
 
 /** Task id of ``?phase_set=<id>`` (a positive integer), else ``null``. */
 export function phaseSetIdFromSearch(search) {
@@ -21,7 +22,7 @@ export function withoutPhaseSet(search) {
 
 /** "Phases from Task 12: ZrO2 (P2_1/c), Li2CO3 (C2/c)" (``phases``: [{formula, spacegroup}]). */
 export function phaseSetLabel(taskId, phases) {
-  const text = (phases || []).map(item => (item.spacegroup ? `${item.formula} (${item.spacegroup})` : item.formula)).join(', ');
+  const text = (phases || []).map(item => (item.spacegroup ? `${item.formula} (${formatSpaceGroup(item.spacegroup)})` : item.formula)).join(', ');
   return `Phases from Task ${taskId}: ${text}`;
 }
 

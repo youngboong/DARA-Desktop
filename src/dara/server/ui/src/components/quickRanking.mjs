@@ -49,7 +49,9 @@ export function rankingRows(response) {
     peaksText: `${row.matched}/${row.expected}`,
     latticeText: latticePercent(row.lattice_scale),
     spacegroupText: row.spacegroup_symbol ? `${row.spacegroup_symbol} (${row.spacegroup})` : (row.spacegroup ?? '—'),
-    tags: flagTags(row.flags),
+    // a Materials Project structure standing in for a COD entry that could not be used
+    tags: [...flagTags(row.flags), ...(row.stand_in_for
+      ? [{ label: `instead of ${sourceInfo(row.stand_in_for).label}`, color: 'default' }] : [])],
     sourceLabel: sourceInfo(row.source).label,
   }));
 }
@@ -153,14 +155,24 @@ const HIDDEN_THEORETICAL = /^(\d+) computed-only \(theoretical\) .* hidden/;
 export const rankingNotes = response => (response?.caveats || []).filter(text => !HIDDEN_THEORETICAL.test(text));
 
 /**
- * Pool line: "54 candidates". Structures that could not be ranked are stated among the caveats, and
- * the theoretical switch says whether computed structures are in; timings and cache counts are not shown.
+ * The one count of a ranking, as in the Search-match view and on the Run card: the ranked rows on
+ * screen ("47 phases ranked"), then the compounds listed without a structure ("+3 without structure").
+ * The theoretical switch says whether computed structures are in; timings and cache counts are not shown.
  */
 export function poolText(response) {
-  const pool = response?.pool;
-  if (!pool) return '';
-  const n = pool.candidates ?? 0;
-  return `${n} candidate${n === 1 ? '' : 's'}`;
+  if (!response?.pool && !response?.ranking) return '';
+  const n = (response.ranking || []).length;
+  const without = (response.unranked || []).length;
+  return `${n} phase${n === 1 ? '' : 's'} ranked${without ? `, +${without} without structure` : ''}`;
+}
+
+/** Rows of the compounds without a usable structure (listed under the ranking), with display strings. */
+export function unrankedRows(response) {
+  return (response?.unranked || []).map(row => ({
+    ...row,
+    key: row.source,
+    sourceLabel: sourceInfo(row.source).label,
+  }));
 }
 
 /** Tooltip of the pool line: the candidates per database ("COD 50, MP 4"), or null. */

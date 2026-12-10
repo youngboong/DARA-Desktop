@@ -64,6 +64,15 @@ def _add_symbols(rows) -> None:
             row["spacegroup_symbol"] = None
 
 
+def _error_text(exc: Exception) -> str:
+    """What the analyst reads when a search-match fails: no exception class names."""
+    from dara.structure_db import _is_connection_error
+
+    if _is_connection_error(exc):
+        return "The structure databases could not be reached. Check the internet connection and try again."
+    return str(exc) or "The search-match failed."
+
+
 def _run(params: dict) -> dict:
     from dara.search.quick_rank import quick_ranking
     from dara.server.reference_library_router import library_candidates
@@ -72,7 +81,7 @@ def _run(params: dict) -> dict:
     extra = library_candidates(params.pop("library_ids", None) or [])
     with _RUN_LOCK:
         result = quick_ranking(**params, extra_candidates=extra)
-    _add_symbols(result["ranking"] + result["combination"])
+    _add_symbols(result["ranking"] + result["combination"] + (result.get("unranked") or []))
     return result
 
 
@@ -145,7 +154,7 @@ async def _start_and_wait(params: dict, key_parts, wavelength_mismatch: dict | N
                 job["status"] = "cancelled"
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Quick ranking failed", exc_info=True)
-                job["error"] = f"{type(exc).__name__}: {exc}"
+                job["error"] = _error_text(exc)
                 job["status"] = "error"
 
         job["task"] = asyncio.create_task(runner())

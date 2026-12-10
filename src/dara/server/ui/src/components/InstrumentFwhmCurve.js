@@ -7,7 +7,7 @@ import { cagliotiLine, curveRangeText, curveText } from './instrumentCurve.mjs';
 const { Text } = Typography;
 const Plot = Loadable({ loader: () => import('./RefinementPlotly'), loading: () => <Spin /> });
 
-const STANDARDS = [{ value: 'LaB6', label: 'LaB6 (Pm-3m)' }, { value: 'Si', label: 'Si (Fd-3m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }];
+const STANDARDS = [{ value: 'LaB6', label: 'LaB6 (Pm3\u0304m)' }, { value: 'Si', label: 'Si (Fd3\u0304m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }];
 const RADIATIONS = ['Cu', 'Co', 'Cr', 'Fe', 'Mo'];
 const curveUrl = profile => `${API}/instrument-profiles/${encodeURIComponent(profile)}/fwhm-curve`;
 const detail = async (response, fallback) => {

@@ -180,7 +180,7 @@ assert.ok(unexplainedTooltipLines({ missing_classified: [
 ] }).every((line, index) => index === 0 ? /consistent with Fe3O4$/.test(line) : /consistent with trace MgO$/.test(line)));
 assert.deepEqual(unexplainedTooltipLines(classified), [
   '32.43°, 0.8%, S/N 6.1, instrument, Kβ line of 36.00°',
-  '33.44°, 3.8%, S/N 5.4, minor, consistent with trace Fe2O3 (R-3c)',
+  '33.44°, 3.8%, S/N 5.4, minor, consistent with trace Fe2O3 (R3̄c)',
   '37.65°, 0.8%, S/N 11.4, instrument, W Lα1 line of 39.24°',
   '46.58°, 2.7%, S/N 15.3, significant',
   '2 weak features within noise',

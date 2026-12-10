@@ -284,7 +284,9 @@ async def _finish_automatic(index, uuid, pattern, params, search_kwargs, element
                              "Search-match." if weak else NO_SUGGESTION)
     except Exception as exc:  # noqa: BLE001 - stored like a failed refinement
         logger.warning("Automatic identification %s failed", index, exc_info=True)
-        error = str(exc) if isinstance(exc, ValueError) else f"The search-match failed: {type(exc).__name__}: {exc}"
+        from dara.server.quick_rank_router import _error_text
+
+        error = str(exc) if isinstance(exc, ValueError) else f"The search-match failed: {_error_text(exc)}"
         _update_record(index, uuid, {"status": "FIZZLED", "end_time": datetime.now(timezone.utc), "error": error})
         return
     with get_worker_store() as store:  # the accepted phases, stored as "Save identification" stores them
