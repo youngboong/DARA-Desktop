@@ -18,6 +18,7 @@ from pymatgen.core import Composition
 
 from dara import known_phases
 from dara.cif import Cif
+from dara.cif_names import unique_stems
 from dara.prediction.core import PhasePredictor
 from dara.refine import RefinementPhase, do_refinement, do_refinement_no_saving, with_single_refinement_threads
 from dara.schema import PhaseSearchDocument, RefinementDocument
@@ -690,29 +691,32 @@ class PhaseSearchMaker(Maker):
         fallback_dbs: list[StructureDatabase] = []
         # Known-phase mode: the formula of every user-supplied structure, by stem. It satisfies a
         # listed formula of the same reduced formula, which is then neither looked up nor grouped twice.
+        # File stem of every user-supplied CIF; a repeated name gets _2, _3, ... instead of overwriting.
+        first_cifs = list(fixed_phase_cifs or cifs or [])
+        additional_cifs = list(additional_cifs or [])
+        stems = unique_stems(
+            [cif.filename or cif.name if fixed_phase_cifs else cif.name for cif in first_cifs]
+            + [cif.name for cif in additional_cifs]
+        )
+        user_stems = list(zip(stems, first_cifs + additional_cifs))
+        additional_stems = stems[len(first_cifs):]
         user_formulas = {}
         if analysis_mode == "known_mixture":
             user_formulas = {
-                **{(cif.filename or cif.name): known_phases.formula_of_cif(cif) for cif in fixed_phase_cifs or []},
-                **{cif.name: known_phases.formula_of_cif(cif) for cif in additional_cifs or []},
+                stem: known_phases.formula_of_cif(cif)
+                for stem, cif in (user_stems if fixed_phase_cifs else user_stems[len(first_cifs):])
             }
         if fixed_phase_cifs:
             if analysis_mode != "known_mixture":
                 raise ValueError("Fixed phase structures need known-mixture mode.")
             logger.info("Using the %d exact structures of an earlier result.", len(fixed_phase_cifs))
-            for cif in fixed_phase_cifs:
-                stem = cif.filename or cif.name
+            fixed_stems = stems[: len(first_cifs)]
+            for stem, cif in user_stems:
                 (cifs_path / f"{stem}.cif").write_text(str(cif))
-                fixed_stems.append(stem)
-            for cif in additional_cifs or []:
-                (cifs_path / f"{cif.name}.cif").write_text(str(cif))
         elif cifs is not None:
             logger.info("CIFs provided. Skipping CIF download and phase prediction.")
-            for cif in cifs + (additional_cifs or []):
-                cp = cifs_path / f"{cif.name}.cif"
-
-                with open(cp, "w") as f:
-                    f.write(str(cif))
+            for stem, cif in user_stems:
+                (cifs_path / f"{stem}.cif").write_text(str(cif))
         else:
             if cif_dbs is None:
                 cif_dbs = [CODDatabase()]
@@ -791,11 +795,8 @@ class PhaseSearchMaker(Maker):
                     e_hull_filter=database_e_hull_filter,
                     **predict_kwargs,
                 )
-            if additional_cifs:
-                for cif in additional_cifs:
-                    cp = cifs_path / f"{cif.name}.cif"
-                    with open(cp, "w") as f:
-                        f.write(str(cif))
+            for stem, cif in user_stems:
+                (cifs_path / f"{stem}.cif").write_text(str(cif))
             for db in [*cif_dbs, *fallback_dbs]:
                 cod_unavailable.extend(
                     str(i) for i in getattr(db, "last_unavailable", []) if str(i) not in cod_unavailable
@@ -826,7 +827,7 @@ class PhaseSearchMaker(Maker):
         cif_paths, rejected, validation_warnings = screen_candidate_cifs(
             cif_paths,
             allowed_elements=elements if analysis_mode == "elemental" else None,
-            protected_stems={cif.name for cif in (additional_cifs or [])} | set(fixed_stems),
+            protected_stems=set(additional_stems) | set(fixed_stems),
             repaired=repaired,
         )
         candidate_summary["cod_unavailable"] = cod_unavailable
@@ -857,7 +858,7 @@ class PhaseSearchMaker(Maker):
             wmin=range_params.get("wmin"),
             wmax=range_params.get("wmax"),
             excluded_ranges=range_params.get("excluded_ranges"),
-            protected_stems={cif.name for cif in (additional_cifs or [])} | set(fixed_stems),
+            protected_stems=set(additional_stems) | set(fixed_stems),
             protected_formulas=precursors,
             enabled=enabled,
         )
@@ -883,7 +884,7 @@ class PhaseSearchMaker(Maker):
             measured = {stem_formula(stem) for stem in stems if stem not in computed}
             dropped, candidate_summary["ranking_cap"] = search_candidate_cap(
                 xrd_data.angles, xrd_data.intensities, outcome.sticks, stems,
-                protected={cif.name for cif in (additional_cifs or [])} | set(fixed_stems)
+                protected=set(additional_stems) | set(fixed_stems)
                 | {
                     stem for stem in stems
                     if stem_formula(stem) in named and (stem not in computed or stem_formula(stem) not in measured)
@@ -897,7 +898,7 @@ class PhaseSearchMaker(Maker):
             cif_paths = [path for path, stem in zip(cif_paths, stems) if stem not in dropped]
         t_prefilter = time.monotonic()
 
-        additional_cifs_name_set = {cif.name for cif in (additional_cifs or [])}
+        additional_cifs_name_set = set(additional_stems)
         if additional_cifs:
             for i in range(len(cif_paths)):
                 if cif_paths[i].stem in additional_cifs_name_set:

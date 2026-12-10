@@ -214,6 +214,25 @@ def test_sticks_phase_caches_every_downloaded_non_theoretical_structure(caches, 
     assert lib.status(["recommended"], [], DATA)["sticks"]["cached"] == 2
 
 
+def test_remaining_counts_only_what_a_download_would_still_do(caches, monkeypatch):
+    monkeypatch.setattr(quick_rank, "simulate_reflections", lambda *a: (np.array([20.0]), np.array([1.0]), np.array([4.4])))
+    est = lib.estimate(["recommended"], [], DATA)
+    full = lib.remaining(est, lib.status(["recommended"], [], DATA), DATA)
+    assert full["count"] == 6 + 10 and full["minutes"]["total"] == est["minutes"]["total"]  # nothing cached yet
+    folder = caches / "cod"
+    folder.mkdir()
+    for code in ("1000001", "1000003", "1000004", "1000007", "1000009"):
+        (folder / f"{code}.cif").write_text(CIF)
+    (folder / "1000004.cif").write_text(CIF + "_cod_struct_determination_method theoretical\n")
+    (folder / ".library-unavailable.json").write_text('["1000010"]')  # COD does not have it
+    part = lib.remaining(est, lib.status(["recommended"], [], DATA), DATA, mp_enabled=False)
+    assert part["count"] == 4  # four CIFs still need sticks; the theoretical one never does
+    assert part["download_mb"]["total"] == 0 and part["minutes"]["total"] == round(4 * 0.5 / 60, 1)
+    lib._precompute_sticks(["1000001", "1000003", "1000004", "1000007", "1000009"], [], 1, lib.Progress(False), None)
+    done = lib.remaining(est, lib.status(["recommended"], [], DATA), DATA, mp_enabled=False)
+    assert done["count"] == 0 and done["minutes"]["total"] == 0 and done["disk_mb"]["total"] == 0
+
+
 def test_mp_listing_failure_skips_mp_and_still_downloads_cod(caches, monkeypatch):
     from dara import known_phases
 

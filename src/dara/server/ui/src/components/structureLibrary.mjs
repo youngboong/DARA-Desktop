@@ -49,12 +49,17 @@ export function progressText(line) {
   return parts.join(', ');
 }
 
-/** Cached / total line of a status block ("COD 1 171 of 20 167"). */
-export function cachedText(label, block) {
-  if (!block) return `${label}: —`;
-  if (block.total == null) return `${label}: not listed yet (listed when downloading)`;
-  const total = Number.isFinite(block.total) ? block.total.toLocaleString('en-US') : '?';
-  return `${label}: ${Number(block.cached || 0).toLocaleString('en-US')} of ${total} downloaded`;
+/** `[label, value]` rows of what a download still has to do, or `null` when everything is on this computer. */
+export function remainingRows(remaining) {
+  if (!remaining) return [];
+  if (!remaining.count) return null;
+  const count = `${remaining.mp_estimated ? '~' : ''}${remaining.count.toLocaleString('en-US')} structures`;
+  return [
+    ['Remaining', count],
+    ...(remaining.download_mb.total > 0 ? [['Download', sizeText(remaining.download_mb.total)]] : []),
+    ['Disk space', sizeText(remaining.disk_mb.total)],
+    ['Expected time', durationText(remaining.minutes.total)],
+  ];
 }
 
 /** Outcome of a finished job: `{type, text}` for an Alert, or `null` while running / never run. */

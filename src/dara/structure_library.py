@@ -202,12 +202,19 @@ def estimate(pack_ids=(), elements=(), data: dict | None = None) -> dict:
         ratio = ref["counts"]["mp"] / max(1, ref["counts"]["cod"])
         mp, mp_estimated = int(round(cod * ratio)), True
     sticks = round((cod * (1 - m["cod_theoretical_fraction"]) + mp))
-    workers = m["stick_workers"]
-    result = {
+    return {
         "elements": chosen,
         "e_hull_cutoff": cutoff,
         "counts": {"cod": cod, "mp": mp, "sticks": sticks},
         "mp_estimated": mp_estimated,
+        **_cost(cod, mp, sticks, m),
+        "stick_workers": m["stick_workers"],
+    }
+
+
+def _cost(cod: int, mp: int, sticks: int, m: dict) -> dict:
+    """Download MB, disk MB and minutes of fetching ``cod`` + ``mp`` CIFs and simulating ``sticks``."""
+    result = {
         "download_mb": {
             "cod": round(cod * m["cod_mean_cif_kb"] / 1024, 1),
             "mp": round(mp * m["mp_mean_cif_kb"] / 1024, 1),
@@ -219,15 +226,32 @@ def estimate(pack_ids=(), elements=(), data: dict | None = None) -> dict:
         },
         "minutes": {
             "cod": round(cod / (m["cod_rsync_per_s"] if rsync_executable() else m["cod_per_s"]) / 60, 1),
-            "mp": round(mp / m["mp_per_s"] / 60 + m["mp_index_s"] / 60, 1),
-            "sticks": round(sticks * m["stick_s_per_cif"] / workers / 60, 1),
+            "mp": round((mp / m["mp_per_s"] + (m["mp_index_s"] if mp else 0)) / 60, 1),
+            "sticks": round(sticks * m["stick_s_per_cif"] / m["stick_workers"] / 60, 1),
         },
-        "stick_workers": workers,
     }
-    result["download_mb"]["total"] = round(sum(result["download_mb"].values()), 1)
-    result["disk_mb"]["total"] = round(sum(result["disk_mb"].values()), 1)
-    result["minutes"]["total"] = round(sum(result["minutes"].values()), 1)
+    for block in result.values():
+        block["total"] = round(sum(block.values()), 1)
     return result
+
+
+def remaining(est: dict, st: dict, data: dict | None = None, *, mp_enabled: bool = True) -> dict:
+    """What a download of ``est``'s element set still has to do, given its cache ``status`` ``st``.
+
+    ``count`` is the structures not ready yet (CIF missing, or reflections not simulated);
+    ``0`` means up to date. Materials Project adds nothing when it is not configured.
+    """
+    m = (data or load_packs())["measured"]
+    cod = max(0, st["cod"]["total"] - st["cod"]["cached"] - st["cod"]["unavailable"])
+    mp, todo = 0, st["sticks"]["todo"]["cod"]
+    if mp_enabled:
+        listed = st["mp"]["total"]
+        mp = est["counts"]["mp"] if listed is None else max(0, listed - st["mp"]["cached"])
+        todo += st["sticks"]["todo"]["mp"]
+    sticks = todo + round(cod * (1 - m["cod_theoretical_fraction"])) + mp
+    return {"count": cod + mp + todo,
+            "mp_estimated": mp_enabled and st["mp"]["total"] is None and est["mp_estimated"],
+            **_cost(cod, mp, sticks, m)}
 
 
 def status(pack_ids=(), elements=(), data: dict | None = None) -> dict:
@@ -251,13 +275,16 @@ def status(pack_ids=(), elements=(), data: dict | None = None) -> dict:
     sticks_cached = sum(1 for i in cod_ids if f"cod_{i}" in stick_have)
     if mp_ids:
         sticks_cached += sum(1 for i in mp_ids if f"mp_{i}" in stick_have)
+    todo = _stick_todo(cod_ids, mp_ids or [])
     return {
         "elements": chosen,
         "cod": {"total": len(cod_ids), "cached": cod_cached,
                 "unavailable": sum(1 for i in cod_ids if i in unavailable)},
         "mp": {"total": len(mp_ids) if mp_ids is not None else None,
                "cached": sum(1 for i in mp_ids if i in mp_have) if mp_ids is not None else None},
-        "sticks": {"cached": sticks_cached},
+        "sticks": {"cached": sticks_cached, "todo": {
+            source: sum(1 for source_id, _ in todo if source_id.startswith(f"{source}:")) for source in ("cod", "mp")
+        }},
         "folders": {"cod": str(cod_cache_dir()), "mp": str(mp_cache_dir()), "sticks": str(stick_dir)},
     }
 
@@ -461,9 +488,11 @@ def _stick_job(items, wavelength_a, two_theta_range):
     return len(items)
 
 
-def _precompute_sticks(cod_ids, mp_ids, workers: int, progress: Progress, cancel_file) -> None:
-    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+_THEORETICAL: dict[str, bool] = {}  # COD file -> flagged theoretical (a cached COD file never changes)
 
+
+def _stick_todo(cod_ids, mp_ids) -> list[tuple[str, str]]:
+    """``[(source_id, cif path)]`` of cached structures whose sticks are still to simulate."""
     from dara.search.quick_rank import stick_path, wavelength_lines
     from dara.structure_db import cod_cache_dir, is_theoretical_cif, mp_cache_dir
 
@@ -473,11 +502,25 @@ def _precompute_sticks(cod_ids, mp_ids, workers: int, progress: Progress, cancel
     cod_files, mp_files = _listing(cod_folder, ".cif"), _listing(mp_folder, ".cif")
     todo = []
     for i in cod_ids:
-        if i in cod_files and f"cod_{i}" not in have and not is_theoretical_cif(cod_folder / f"{i}.cif"):
-            todo.append((f"cod:{i}", str(cod_folder / f"{i}.cif")))
+        if i in cod_files and f"cod_{i}" not in have:
+            path = str(cod_folder / f"{i}.cif")
+            if path not in _THEORETICAL:
+                _THEORETICAL[path] = is_theoretical_cif(path)
+            if not _THEORETICAL[path]:
+                todo.append((f"cod:{i}", path))
     for i in mp_ids:
         if i in mp_files and f"mp_{i}" not in have:
             todo.append((f"mp:{i}", str(mp_folder / f"{i}.cif")))
+    return todo
+
+
+def _precompute_sticks(cod_ids, mp_ids, workers: int, progress: Progress, cancel_file) -> None:
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
+    from dara.search.quick_rank import wavelength_lines
+
+    lam1, _ = wavelength_lines(STICK_WAVELENGTH)
+    todo = _stick_todo(cod_ids, mp_ids)
     total = len(todo)
     progress.emit("sticks", 0, total, 0, f"{total} structures to simulate with {workers} worker(s)")
     chunks = [todo[i : i + STICK_CHUNK] for i in range(0, total, STICK_CHUNK)]

@@ -6,7 +6,7 @@ import {
   toggleKey,
 } from '../src/dara/server/ui/src/components/quickRanking.mjs';
 import {
-  cachedText, durationText, jobOutcome, parseElements, progressPercent, progressText, sizeText,
+  durationText, jobOutcome, parseElements, progressPercent, progressText, remainingRows, sizeText,
 } from '../src/dara/server/ui/src/components/structureLibrary.mjs';
 
 const response = {
@@ -129,8 +129,15 @@ assert.equal(durationText(12), 'about 12 min');
 assert.equal(progressPercent({ done: 5, total: 20 }), 25);
 assert.equal(progressPercent({ done: 0, total: 0 }), null);
 assert.equal(progressText({ done: 1200, total: 20167, eta_s: 600, message: '' }), '1,200 of 20,167, 10 min left');
-assert.equal(cachedText('COD', { total: 20167, cached: 1171 }), 'COD: 1,171 of 20,167 downloaded');
-assert.equal(cachedText('MP', { total: null, cached: null }), 'MP: not listed yet (listed when downloading)');
+const left = (count, download, disk, minutes, mp = false) => ({
+  count, mp_estimated: mp, download_mb: { total: download }, disk_mb: { total: disk }, minutes: { total: minutes },
+});
+assert.equal(remainingRows(left(0, 0, 0, 0)), null); // up to date: no size, time or button
+assert.deepEqual(remainingRows(left(90385, 594.8, 2530.8, 186.5)), [
+  ['Remaining', '90,385 structures'], ['Download', '595 MB'], ['Disk space', '2.5 GB'], ['Expected time', 'about 3 h 7 min'],
+]);
+assert.deepEqual(remainingRows(left(40, 0, 0.8, 3.2, true)).map(([label]) => label), ['Remaining', 'Disk space', 'Expected time']);
+assert.equal(remainingRows(left(40, 0, 0.8, 3.2, true))[0][1], '~40 structures');
 assert.equal(jobOutcome({ running: true }), null);
 assert.equal(jobOutcome({ running: false, exit_code: 0 }).type, 'success');
 assert.equal(jobOutcome({ running: false, exit_code: 2, last: { message: 'Stopped' } }).text, 'Stopped');

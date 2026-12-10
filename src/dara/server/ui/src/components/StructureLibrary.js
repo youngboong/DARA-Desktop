@@ -1,27 +1,26 @@
 import React, { useEffect, useState } from 'react';
+import { CheckCircleOutlined } from '@ant-design/icons';
 import { Alert, Button, Descriptions, Input, Modal, Progress, Space, Spin, Typography } from 'antd';
 import {
-  cachedText, durationText, jobOutcome, parseElements, phaseLabel, progressPercent, progressText, sizeText,
+  jobOutcome, parseElements, phaseLabel, progressPercent, progressText, remainingRows,
 } from './structureLibrary.mjs';
 
 const URL = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8001/api';
 
-function EstimateLines({ estimate, status }) {
-  if (!estimate) return null;
+/** What a download still has to do, or that everything is already on this computer. */
+function RemainingLines({ remaining }) {
+  const rows = remainingRows(remaining);
+  if (rows === null) {
+    return (
+      <Typography.Text>
+        <CheckCircleOutlined style={{ color: 'var(--dara-ok)', marginRight: 8 }} />Up to date
+      </Typography.Text>
+    );
+  }
+  if (!rows.length) return null;
   return (
     <Descriptions size="small" column={1} bordered>
-      <Descriptions.Item label="Structures">
-        {`COD ${estimate.counts.cod.toLocaleString('en-US')}`}<br />
-        {`Materials Project ${estimate.mp_estimated ? '~' : ''}${estimate.counts.mp.toLocaleString('en-US')}`}
-      </Descriptions.Item>
-      <Descriptions.Item label="Download">{sizeText(estimate.download_mb.total)}</Descriptions.Item>
-      <Descriptions.Item label="Disk space">{sizeText(estimate.disk_mb.total)}</Descriptions.Item>
-      <Descriptions.Item label="Expected time">{durationText(estimate.minutes.total)}</Descriptions.Item>
-      {status ? (
-        <Descriptions.Item label="On this computer">
-          {cachedText('COD', status.cod)}<br />{cachedText('Materials Project', status.mp)}
-        </Descriptions.Item>
-      ) : null}
+      {rows.map(([label, value]) => <Descriptions.Item key={label} label={label}>{value}</Descriptions.Item>)}
     </Descriptions>
   );
 }
@@ -61,6 +60,9 @@ export default function StructureLibrary() {
     .catch(reason => setError(String(reason.message || reason)));
 
   const pack = overview?.packs?.[0];
+  // the shown custom estimate is for the typed elements and says nothing is left to fetch
+  const customUpToDate = overview?.custom?.remaining?.count === 0
+    && [...custom].sort().join(' ') === overview.custom.elements.join(' ');
   const running = Boolean(job?.running);
   const line = job?.last;
   const percent = progressPercent(line);
@@ -79,8 +81,10 @@ export default function StructureLibrary() {
             <>
               <Typography.Text strong>{pack.name}</Typography.Text>
               <Typography.Text type="secondary">{pack.elements.join(' ')}</Typography.Text>
-              <EstimateLines estimate={pack.estimate} status={pack.status} />
-              <Button type="primary" disabled={running} onClick={() => post('download', { packs: [pack.id] })}>Download</Button>
+              <RemainingLines remaining={pack.remaining} />
+              {pack.remaining?.count ? (
+                <Button type="primary" disabled={running} onClick={() => post('download', { packs: [pack.id] })}>Download</Button>
+              ) : null}
             </>
           ) : null}
           {overview ? (
@@ -90,9 +94,9 @@ export default function StructureLibrary() {
                 <Input placeholder="e.g. Li Co Ni Mn O" value={customText} onChange={event => setCustomText(event.target.value)}
                   onPressEnter={() => custom.length && load(custom)} aria-label="Custom elements" />
                 <Button disabled={!custom.length} onClick={() => load(custom)}>Estimate</Button>
-                <Button disabled={!custom.length || running} onClick={() => post('download', { elements: custom })}>Download</Button>
+                <Button disabled={!custom.length || running || customUpToDate} onClick={() => post('download', { elements: custom })}>Download</Button>
               </Space.Compact>
-              {overview.custom ? <EstimateLines estimate={overview.custom.estimate} status={overview.custom.status} /> : null}
+              {overview.custom ? <RemainingLines remaining={overview.custom.remaining} /> : null}
             </>
           ) : null}
           {running || outcome ? (
