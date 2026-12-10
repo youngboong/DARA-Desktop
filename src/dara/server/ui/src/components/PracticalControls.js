@@ -215,10 +215,10 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
   const fit = result?.calibration;
   const button = <Button size="middle" disabled={!enabled && !job} onClick={() => setOpen(true)}>{running ? 'Calibrating…' : 'Calibrate with a standard…'}</Button>;
   return <>{enabled || job ? button : <Tooltip title="Needs a flat-specimen reflection (Bragg-Brentano) profile with a device file (.sav) and a numeric DetW: built from the instrument setup or most bundled templates."><span>{button}</span></Tooltip>}
-    <Modal title="Calibrate the profile with a standard" open={open} width={560} onCancel={() => setOpen(false)}
+    <Modal title={<>Calibrate the profile with a standard <Tooltip title={`Fine-tunes the detector width and the axial Soller slits of “${profile}” from its datasheet values against a measured line-profile standard; the standard's own crystallite size and transparency are modelled separately.`}><QuestionCircleOutlined aria-label="How the calibration works" tabIndex={0} style={{ color: 'var(--dara-text-hint)' }} /></Tooltip></>} open={open} width={560} onCancel={() => setOpen(false)}
       onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
       okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} confirmLoading={starting} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
-      <p>Fine-tunes the detector width and the axial Soller slits of “{profile}” from its datasheet values against a measured line-profile standard, models the standard's own size and transparency separately, and saves a new profile; the original stays unchanged. Continues on the server if you close this window.</p>
+      {!job ? <p>Saves a new profile fitted to your standard; the original stays unchanged.</p> : null}
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
           options={[{ value: 'LaB6', label: 'LaB6 (Pm-3m)' }, { value: 'Si', label: 'Si (Fd-3m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
@@ -227,7 +227,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
         <div>Measured standard pattern<br /><FilePick file={file} onChange={setFile} accept={PATTERN_FILES} label="Select the standard pattern file" /></div>
       </Space> : null}
       {running ? <><Progress percent={Math.round(100 * job.completed / job.total)} status="active" />
-        <p>{`“${job.profile}” with ${job.standard}`}</p>
+        <p>{`“${job.profile}” with ${job.standard}. Continues on the server if you close this window.`}</p>
         {statusError ? <Alert type="warning" showIcon message={`Status not updated: ${statusError}. The calibration continues on the server.`} /> : null}</> : null}
       {job?.status === 'failed' ? <Alert type="error" showIcon message="Calibration failed" description={job.error} /> : null}
       {fit ? <Alert type={fit.passed ? 'success' : 'warning'} showIcon
