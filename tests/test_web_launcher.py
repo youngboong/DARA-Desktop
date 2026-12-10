@@ -354,3 +354,9 @@ def test_download_bgmn_extracts_good_archive_and_keeps_existing_files(tmp_path):
     assert (folder / "mine.txt").read_text(encoding="utf-8") == "keep me"
     assert opener.urls == ["http://example.invalid/b.zip"]
     assert [item.name for item in tmp_path.iterdir()] == ["BGMNwin"]  # no temp files left behind
+
+
+def test_installer_keeps_exact_file_times():
+    # Inno's default 2-second rounding makes the precompiled .pyc files stale (slow first start).
+    text = (REPO_ROOT / "packaging" / "DARA.iss").read_text(encoding="utf-8")
+    assert re.search(r"(?m)^TimeStampRounding=0\s*$", text)

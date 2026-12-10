@@ -55,6 +55,9 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
+; Keep exact file times. The default 2-second rounding made about 40% of the bundled .pyc files stale,
+; so the first start after every install or update recompiled them (17-26 s instead of 6 s).
+TimeStampRounding=0
 OutputDir={#OutputDir}
 OutputBaseFilename=DARA-Setup-{#AppVersion}
 SetupIconFile={#RepoRoot}\logo\dara.ico
