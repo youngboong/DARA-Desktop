@@ -101,6 +101,23 @@ def test_cod_download_moves_to_the_mirror_when_the_main_server_refuses(monkeypat
                     "https://qiserver.ugr.es/cod/1000033.cif"]  # the mirror is remembered
 
 
+def test_cod_download_moves_to_the_mirror_after_a_short_connect_timeout(monkeypatch):
+    import requests
+
+    timeouts = []
+
+    def get(url, timeout):
+        timeouts.append(timeout)
+        if "crystallography.net" in url:
+            raise requests.exceptions.ConnectTimeout("no answer")
+        return SimpleNamespace(raise_for_status=lambda: None, content=b"cif")
+
+    monkeypatch.setattr(structure_db.requests, "get", get)
+    monkeypatch.setattr(structure_db, "_cod_server", [0])
+    structure_db._get_cod_cif("1000032")
+    assert len(timeouts) == 2 and all(t[0] <= 5 for t in timeouts)
+
+
 def test_serialized_peak_markers_are_restored_as_arrays():
     metrics = RefinementMetrics(rwp=12.3, missing_peaks=[[25.1, 100.0]])
 

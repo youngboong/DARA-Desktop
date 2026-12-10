@@ -689,6 +689,9 @@ COD_URLS = (
     "https://qiserver.ugr.es/cod/{cod_id}.cif",
 )
 _cod_server = [0]  # index of the server that answered last; tried first next time
+#: (connect, read) timeouts in seconds. A server that drops the connection silently otherwise
+#: costs the Windows TCP connect timeout (~21 s) before the mirror is tried.
+COD_TIMEOUT_S = (5, 30)
 
 
 def _get_cod_cif(cod_id: str) -> requests.Response:
@@ -697,7 +700,7 @@ def _get_cod_cif(cod_id: str) -> requests.Response:
     order = [first] + [i for i in range(len(COD_URLS)) if i != first]
     for position, index in enumerate(order):
         try:
-            response = requests.get(COD_URLS[index].format(cod_id=cod_id), timeout=30)
+            response = requests.get(COD_URLS[index].format(cod_id=cod_id), timeout=COD_TIMEOUT_S)
         except requests.exceptions.ConnectionError:
             if position == len(order) - 1:
                 raise
