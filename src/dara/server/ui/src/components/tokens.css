@@ -40,6 +40,8 @@ body { background: var(--dara-ground); color: var(--dara-text); }
 /* antd removes outlines on :focus; keyboard focus gets a ring again (ochre on the green bar). */
 :root :focus-visible { outline: 2px solid var(--dara-accent) !important; outline-offset: 1px; }
 :root .ant-layout-header :focus-visible { outline-color: var(--dara-shell-mark) !important; }
+/* antd's dialogs park focus on an empty, hidden sentinel: no ring on it (it drew a stray mark at the corner). */
+:root [tabindex][aria-hidden='true']:focus-visible { outline: none !important; }
 .ant-table-tbody > tr.ant-table-row:focus-visible { outline-offset: -2px; }
 * { scrollbar-color: var(--dara-border-strong) transparent; }
 .ant-typography, .ant-table, .ant-descriptions, h1, h2, h3, h4, h5 { color: var(--dara-text); }
