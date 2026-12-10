@@ -88,7 +88,6 @@ NAMED_SLACK = STOP_GAIN
 VARIANT_AT_FRACTION = 0.035
 MAX_ROWS = 60
 MAX_STICKS = 60
-FAILED_NAMED = 6  # structures named in the caveat of those whose sticks could not be calculated
 
 
 # --------------------------------------------------------------------------- #
@@ -222,6 +221,7 @@ class Candidate:
     e_above_hull: float | None = None
     theoretical: bool = False
     sticks: tuple | None = None  # merged (two_theta, intensity, d)
+    stand_in_for: str | None = None  # the source this MP structure replaces (it could not be used)
 
     @property
     def kind(self) -> str:
@@ -240,13 +240,15 @@ class Pool:
     unavailable: int = 0
     sources: dict = field(default_factory=dict)
     caveats: list[str] = field(default_factory=list)
+    #: compounds without a usable structure: ``{source, formula, spacegroup, reason}``, listed under the ranking
+    unranked: list[dict] = field(default_factory=list)
 
     def summary(self) -> dict:
         return {
             "rows": self.rows, "cached": self.cached, "missing_cif": self.missing_cif,
             "simulated": self.simulated, "failed": self.failed, "sources": dict(self.sources),
             "candidates": len(self.candidates), "downloaded": self.downloaded,
-            "unavailable": self.unavailable,
+            "unavailable": self.unavailable, "without_structure": len(self.unranked),
         }
 
 
@@ -382,18 +384,16 @@ def _fetch_missing(pool: Pool, sources: list[str], report, should_stop) -> bool:
             except ConnectionError:
                 logger.warning("Quick ranking: COD is not reachable", exc_info=True)
                 pool.caveats.append(
-                    "COD (www.crystallography.net) is not reachable: the structures not downloaded "
-                    "yet were not ranked; rank again when the connection is back."
+                    "COD (www.crystallography.net) is not reachable: run again when the connection is back "
+                    "to rank its structures that are not downloaded yet."
                 )
         if mp_ids:
             lib._check_cancel(should_stop)
             try:
                 MaterialsProjectDatabase().download_to_cache(mp_ids, "queries")
-            except Exception as exc:  # noqa: BLE001 - offline or a bad key: rank what is cached
+            except Exception:  # noqa: BLE001 - offline or a bad key: rank what is cached
                 logger.warning("Quick ranking: Materials Project download failed", exc_info=True)
-                pool.caveats.append(
-                    f"Materials Project structures could not be downloaded ({type(exc).__name__})."
-                )
+                pool.caveats.append("Materials Project structures could not be downloaded.")
             report("downloading", total, total)
     except lib.Cancelled:
         return True
@@ -420,7 +420,8 @@ def stick_range(angles, wmin=None, wmax=None) -> tuple[float, float]:
 def candidate_records(candidates) -> list[dict]:
     """JSON rows of ranked candidates (no sticks), for :func:`cached_candidates`."""
     return [{"source": c.source, "formula": c.formula, "spacegroup": c.spacegroup, "path": str(c.path),
-             "e_above_hull": c.e_above_hull, "theoretical": bool(c.theoretical)} for c in candidates]
+             "e_above_hull": c.e_above_hull, "theoretical": bool(c.theoretical),
+             "stand_in_for": c.stand_in_for} for c in candidates]
 
 
 def cached_candidates(records, wavelength, two_theta_range) -> list[Candidate] | None:
@@ -435,7 +436,8 @@ def cached_candidates(records, wavelength, two_theta_range) -> list[Candidate] |
             return None
         out.append(Candidate(source=row["source"], formula=row["formula"], spacegroup=row.get("spacegroup"),
                              path=path, e_above_hull=row.get("e_above_hull"),
-                             theoretical=bool(row.get("theoretical")), sticks=sticks))
+                             theoretical=bool(row.get("theoretical")), sticks=sticks,
+                             stand_in_for=row.get("stand_in_for")))
     return out
 
 
@@ -483,9 +485,12 @@ def build_pool(
             try:
                 listed = mp_pool_rows(elements, e_hull_cutoff, mp_limit, list(precursors or []))
             except Exception as exc:  # noqa: BLE001
+                from dara.structure_db import _is_connection_error
+
                 logger.warning("Quick ranking: Materials Project query failed", exc_info=True)
                 pool.caveats.append(
-                    f"The Materials Project query failed ({type(exc).__name__}): COD only."
+                    "Materials Project is not reachable: COD only." if _is_connection_error(exc)
+                    else "The Materials Project query failed: COD only."
                 )
                 listed = []
             mp_rows = [r for r in listed if include_theoretical or not r.get("theoretical")]
@@ -498,12 +503,27 @@ def build_pool(
     cod_folder, mp_folder = cod_cache_dir(), mp_cache_dir()
     missing = [f"cod:{code}" for _, code, _, _ in cod_rows if not (cod_folder / f"{code}.cif").is_file()]
     missing += [f"mp:{r['material_id']}" for r in mp_rows if not (mp_folder / f"{r['material_id']}.cif").is_file()]
-    if fetch and missing and _fetch_missing(pool, missing, report, should_stop):
-        return pool
+    if fetch and missing:
+        if _fetch_missing(pool, missing, report, should_stop):
+            return pool
+        # once more for what a passing failure left out; a COD 404 (removed entry) is not asked again
+        removed = _removed_cod()
+        again = [s for s in missing if not _cached_cif(s).is_file() and s.split(":", 1)[1] not in removed]
+        if again and _fetch_missing(pool, again, report, should_stop):
+            return pool
+    removed = _removed_cod() if missing else set()
+    lost: list[dict] = []  # without a usable structure: an MP stand-in or a row under the ranking
+
+    def lose(source, formula, sg, reason):
+        lost.append({"source": source, "formula": formula, "spacegroup": sg, "reason": reason})
+
+    not_fetched = "download failed" if fetch else "not downloaded yet"
     for formula, code, sg, e_hull in cod_rows:
         path = cod_folder / f"{code}.cif"
         if not path.is_file():
             pool.missing_cif += 1
+            lose(f"cod:{code}", _reduced(formula), int(sg) if sg is not None else None,
+                 "removed from COD" if code in removed else not_fetched)
         elif not _cod_theoretical(path):
             entries.append(Candidate(
                 source=f"cod:{code}", formula=_reduced(formula),
@@ -513,6 +533,7 @@ def build_pool(
         path = mp_folder / f"{row['material_id']}.cif"
         if not path.is_file():
             pool.missing_cif += 1
+            lose(f"mp:{row['material_id']}", row["formula"], row.get("spacegroup"), not_fetched)
             continue
         entries.append(Candidate(
             source=f"mp:{row['material_id']}", formula=row["formula"],
@@ -524,18 +545,11 @@ def build_pool(
     if fetch and missing:
         pool.downloaded = len(missing) - pool.missing_cif
         pool.unavailable = pool.missing_cif
-    if pool.missing_cif:
-        pool.caveats.append(
-            f"{pool.missing_cif} of {pool.rows} reference structures "
-            + ("could not be downloaded" if fetch else "are not downloaded yet")
-            + " and were not ranked."
-        )
     fresh: set[str] = set()
     if simulate:
         todo = [e for e in entries if cached_sticks(e.source, wavelength_a, two_theta_range) is None]
         if len(todo) >= PARALLEL_STICKS_MIN:
             fresh = _simulate_in_processes(todo, wavelength_a, two_theta_range, report, should_stop)
-    failed: list[str] = []
     for index, entry in enumerate(entries):
         if should_stop is not None and should_stop():
             break
@@ -553,17 +567,104 @@ def build_pool(
         entry.sticks = _usable_sticks(cached)
         if entry.sticks is None:
             pool.failed += 1
-            failed.append(f"{entry.formula} ({entry.source})")
+            lose(entry.source, entry.formula, entry.spacegroup, "unreadable CIF")
             continue
         pool.candidates.append(entry)
         pool.sources[entry.kind] = pool.sources.get(entry.kind, 0) + 1
-    if failed:
-        shown = ", ".join(failed[:FAILED_NAMED]) + (f" and {len(failed) - FAILED_NAMED} more" if len(failed) > FAILED_NAMED else "")
-        pool.caveats.append(
-            f"The reflections of {len(failed)} reference structure{'s' if len(failed) != 1 else ''} could not be "
-            f"calculated from the CIF, so {'they were' if len(failed) != 1 else 'it was'} not ranked: {shown}."
-        )
+    if lost and not (should_stop is not None and should_stop()):
+        _stand_ins(pool, lost, wavelength_a, two_theta_range, include_theoretical=include_theoretical,
+                   query=fetch and use_mp)
     return pool
+
+
+def _cached_cif(source: str) -> Path:
+    from dara.structure_db import cod_cache_dir, mp_cache_dir
+
+    kind, ident = source.split(":", 1)
+    return (cod_cache_dir() if kind == "cod" else mp_cache_dir()) / f"{ident}.cif"
+
+
+def _removed_cod() -> set[str]:
+    from dara.structure_library import _read_unavailable
+
+    return _read_unavailable()
+
+
+#: Energy above hull (eV/atom) up to which Materials Project is asked for a stand-in structure.
+STAND_IN_E_HULL = 0.5
+STAND_IN_TRIES = 3  # MP structures tried per compound before it is listed without a structure
+
+
+def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, include_theoretical, query) -> None:
+    """Keep compounds whose structure could not be used in the ranking.
+
+    A compound (formula, space group) another entry already represents needs nothing. Otherwise the
+    Materials Project structure of the same formula stands in (same space group first, then the lowest
+    energy above hull; from the MP cache, else asked for when ``query``). A compound with none is
+    listed in ``pool.unranked`` with the reason.
+    """
+    from dara.structure_db import MaterialsProjectDatabase, mp_cache_dir, mp_cache_rows
+
+    have = {(c.formula, c.spacegroup) for c in pool.candidates}
+    todo, seen = [], set()
+    for row in lost:
+        key = (row["formula"], row["spacegroup"])
+        if key not in have and key not in seen:
+            seen.add(key)
+            todo.append(row)
+    if not todo:
+        return
+    folder = mp_cache_dir()
+    used = {c.source for c in pool.candidates} | {row["source"] for row in lost}
+    wanted = {row["formula"] for row in todo}
+
+    def options() -> dict[str, list[dict]]:
+        found: dict[str, list[dict]] = {}
+        for mid, row in mp_cache_rows().items():
+            if (row.get("formula") in wanted and f"mp:{mid}" not in used
+                    and (include_theoretical or not row.get("theoretical")) and (folder / f"{mid}.cif").is_file()):
+                found.setdefault(row["formula"], []).append(row)
+        return found
+
+    found = options()
+    absent = sorted(wanted - set(found))
+    if absent and query:
+        from dara import known_phases
+
+        if known_phases.mp_configured():
+            try:
+                MaterialsProjectDatabase()._query(formulas=absent, e_hull_filter=STAND_IN_E_HULL,
+                                                  max_structures=20 * len(absent))
+                found = options()
+            except Exception:  # noqa: BLE001 - offline or a bad key: the compounds are listed instead
+                logger.warning("Quick ranking: Materials Project stand-in query failed", exc_info=True)
+    for row in todo:
+        choices = sorted(found.get(row["formula"], []), key=lambda r: (
+            r.get("spacegroup") != row["spacegroup"],
+            r["e_above_hull"] if r.get("e_above_hull") is not None else float("inf")))
+        stand_in = None
+        for choice in choices[:STAND_IN_TRIES]:
+            source = f"mp:{choice['material_id']}"
+            if source in used:
+                continue
+            path = folder / f"{choice['material_id']}.cif"
+            cached = cached_sticks(source, wavelength_a, two_theta_range)
+            if cached is None:
+                cached = simulate_sticks(source, path, wavelength_a, two_theta_range)
+                pool.simulated += 1
+            sticks = _usable_sticks(cached)
+            if sticks is not None:
+                stand_in = Candidate(
+                    source=source, formula=row["formula"], spacegroup=choice.get("spacegroup"), path=path,
+                    e_above_hull=choice.get("e_above_hull"), theoretical=bool(choice.get("theoretical")),
+                    sticks=sticks, stand_in_for=row["source"])
+                break
+        if stand_in is None:
+            pool.unranked.append(row)
+            continue
+        used.add(stand_in.source)
+        pool.candidates.append(stand_in)
+        pool.sources["mp"] = pool.sources.get("mp", 0) + 1
 
 
 #: Uncached structures from which the sticks are simulated in worker processes: a pymatgen
@@ -872,6 +973,7 @@ def _row_payload(rank: int, row: dict, lam1: float, lo: float, hi: float) -> dic
         "duplicates": len(row["members"]) - 1,
         "e_above_hull": cand.e_above_hull,
         "theoretical": bool(cand.theoretical),
+        "stand_in_for": cand.stand_in_for,
         "sticks": _sticks_for_display(cand, result, lam1, lo, hi),
     }
 
@@ -1320,7 +1422,7 @@ def quick_ranking(
         return {"status": "done", "pool": Pool().summary(), "ranking": [], "combination": [], "fwhm": None,
                 "profile": None, "background": {"settings": settings},
                 "elapsed_s": round(time.perf_counter() - started, 3), "pool_s": 0.0, "caveats": [caveat],
-                "_candidates": []}
+                "unranked": [], "_candidates": []}
     pool = build_pool(
         elements, precursors, lam1, two_theta_range, e_hull_cutoff=e_hull_cutoff,
         use_cod=use_cod, use_mp=use_mp, mp_limit=mp_limit, include_theoretical=include_theoretical,
@@ -1359,7 +1461,8 @@ def quick_ranking(
         "background": result["background"],
         "elapsed_s": round(time.perf_counter() - started, 3),
         "pool_s": round(pool_s, 3),
-        "caveats": pool.caveats + result["caveats"],
+        "caveats": list(dict.fromkeys(pool.caveats + result["caveats"])),  # a retried download says it once
+        "unranked": pool.unranked,  # compounds without a usable structure, listed under the ranking
         "_candidates": candidates,  # the ranked pool, kept by the router for residual steps; not JSON
     }
 

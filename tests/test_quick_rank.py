@@ -344,11 +344,11 @@ def test_missing_cifs_are_fetched_on_demand_and_failures_counted(fetch_caches, m
     monkeypatch.setattr(structure_db.MaterialsProjectDatabase, "download_to_cache", mp_download)
     pool = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), fetch=True,
                          progress=lambda *step: steps.append(step))
-    assert sorted(calls) == ["1000002", "1000003"]  # the cached CIF is not fetched again
+    assert sorted(calls) == ["1000002", "1000003", "1000003"]  # cached: not fetched; a failure: once more
     summary = pool.summary()
     assert summary["downloaded"] == 2 and summary["unavailable"] == summary["missing_cif"] == 1
     assert summary["candidates"] == 3 and summary["sources"] == {"cod": 2, "mp": 1}
-    assert any("1 of 4 reference structures could not be downloaded" in c for c in pool.caveats)
+    assert pool.unranked == []  # Li2O (225) is ranked from the other entries
     assert {s[0] for s in steps} == {"listing", "downloading", "simulating"}
     assert all(isinstance(s[1], int) and isinstance(s[2], int) for s in steps)
     assert ("downloading", 3, 3) in steps
@@ -367,7 +367,7 @@ def test_unreachable_cod_ranks_the_cache_and_says_so(fetch_caches, monkeypatch):
     calls = []
     _fake_cod(monkeypatch, calls, failing=set(codes))
     pool = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), use_mp=False, fetch=True)
-    assert len(calls) == qr.FETCH_CHUNK  # gave up after one failed step, not 9 retries
+    assert len(calls) == 2 * qr.FETCH_CHUNK  # gave up after one failed step (and its one retry), not 9 retries
     assert len(pool.candidates) == 1 and pool.unavailable == 9 and pool.downloaded == 0
     assert any("not reachable" in c for c in pool.caveats)
 
@@ -811,7 +811,7 @@ def test_a_misfit_left_inside_an_accepted_phase_does_not_pick_a_phase(monkeypatc
     assert [c["formula"] for c in qr.rank(x, y, cands, wavelength="Cu")["combination"]][:2] == ["Aa", "Ww"]
 
 
-def test_structures_whose_sticks_fail_are_named_in_a_caveat(fetch_caches, monkeypatch):
+def test_structures_whose_sticks_fail_are_covered_by_their_compound(fetch_caches, monkeypatch):
     tmp, use_index = fetch_caches
     use_index(["1000001", "1000002"])
     (tmp / "cod").mkdir()
@@ -826,7 +826,7 @@ def test_structures_whose_sticks_fail_are_named_in_a_caveat(fetch_caches, monkey
     monkeypatch.setattr(qr, "simulate_reflections", simulate)
     pool = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), use_mp=False)
     assert pool.failed == 1 and len(pool.candidates) == 1
-    assert any("could not be calculated" in c and "Li2O (cod:1000002)" in c for c in pool.caveats)
+    assert pool.unranked == []  # the same compound is ranked from cod:1000001
 
 
 def test_mp_pool_rows_are_kept_on_disk_for_a_day(tmp_path, monkeypatch):
@@ -926,3 +926,64 @@ def test_sticks_simulated_in_processes_match_the_serial_ones(fetch_caches, monke
         assert a.source == b.source
         for x, y in zip(a.sticks, b.sticks):
             np.testing.assert_array_equal(x, y)
+
+
+def test_lost_compounds_get_an_mp_stand_in_or_a_row_without_structure(fetch_caches, monkeypatch):
+    """A compound whose COD CIF cannot be used is not dropped: an MP structure of the formula stands
+    in (same space group first), else it is listed with the reason (decision 3)."""
+    import json
+
+    from dara import structure_db, structure_library
+
+    tmp, _ = fetch_caches
+
+    class FakeDB:
+        preparsed_info = {"Li-O": [("Li2O", "1000001", 225, 0.0), ("Li2O2", "1000002", 194, 0.0),
+                                   ("LiO2", "1000003", 58, 0.0), ("Li2O", "1000004", 62, 0.0)]}
+
+    monkeypatch.setattr(structure_db, "shared_cod_database", lambda: FakeDB())
+    (tmp / "cod").mkdir()
+    (tmp / "cod" / "1000001.cif").write_text(FETCH_CIF)
+    (tmp / "cod" / "1000004.cif").write_text("not a CIF")
+    calls = []
+    _fake_cod(monkeypatch, calls, failing={"1000002"})
+    monkeypatch.setattr(structure_library, "_read_unavailable", lambda: {"1000003"})  # a COD 404
+    mp = tmp / "mp"
+    mp.mkdir()
+    rows = [  # Li2O2: the 194 structure is preferred over a lower-energy one of another group
+        {"material_id": "mp-2", "formula": "Li2O2", "spacegroup": 194, "e_above_hull": 0.02, "theoretical": False},
+        {"material_id": "mp-3", "formula": "Li2O2", "spacegroup": 12, "e_above_hull": 0.0, "theoretical": False},
+    ]
+    for row in rows:
+        (mp / f"{row['material_id']}.cif").write_text(FETCH_CIF)
+    (mp / "index-queries.json").write_text(json.dumps(rows))
+    monkeypatch.setattr(structure_db, "mp_cache_rows", lambda: {r["material_id"]: r for r in rows})
+
+    def simulate(path, lam, rng):
+        if "1000004" in str(path):
+            raise ValueError("Invalid CIF file with no structures!")
+        return np.array([20.0, 30.0]), np.array([100.0, 50.0]), np.array([4.4, 3.0])
+
+    monkeypatch.setattr(qr, "simulate_reflections", simulate)
+    pool = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), use_mp=False, fetch=True)
+    assert calls == ["1000002", "1000002"]  # retried once; the 404 entry is not asked again
+    stand_ins = {c.source: c.stand_in_for for c in pool.candidates if c.stand_in_for}
+    assert stand_ins == {"mp:mp-2": "cod:1000002"}
+    assert sorted((r["source"], r["reason"]) for r in pool.unranked) == [
+        ("cod:1000003", "removed from COD"), ("cod:1000004", "unreadable CIF")]
+    assert pool.summary()["without_structure"] == 2
+    x, y = _pattern([(A_D, A_I, 2000, 1.0)])
+    monkeypatch.setattr(qr, "build_pool", lambda *a, **k: pool)
+    out = qr.quick_ranking(x, y, elements=["Li", "O"], use_mp=False)
+    assert out["unranked"] == pool.unranked
+    assert all(row.get("stand_in_for") in (None, "cod:1000002") for row in out["ranking"])
+
+
+def test_search_match_errors_name_no_exception_class():
+    import requests
+
+    from dara.server.quick_rank_router import _error_text
+
+    text = _error_text(requests.exceptions.SSLError("HTTPSConnectionPool(...): certificate verify failed"))
+    assert "SSLError" not in text and "internet connection" in text
+    assert _error_text(ValueError("Bad pattern.")) == "Bad pattern."
