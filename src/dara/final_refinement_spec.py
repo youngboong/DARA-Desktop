@@ -17,6 +17,7 @@ from inspect import signature
 from pathlib import Path
 from typing import Any
 
+from dara.cif_names import unique_stems
 from dara.refine import RefinementPhase, do_refinement
 from dara.refinement_controls import (
     DEFAULT_PHASE_PARAMS,
@@ -85,14 +86,17 @@ def job_parity_inputs(function_kwargs: dict | None) -> dict:
     Never raises; unreadable data yields empty values.
     """
     names: set[str] = set()
+    cif_names: list[str] = []
     for cif in _decoded_additional_cifs(function_kwargs):
         try:
-            names.add(str(cif.name))
+            cif_names.append(str(cif.name))
         except Exception:  # noqa: BLE001 - a broken CIF must not break the spec
             pass
         filename = getattr(cif, "filename", None)
         if filename:
             names.add(Path(str(filename)).stem)
+    # same file stems as dara.jobs writes (a repeated name gets _2, _3, ...)
+    names.update(unique_stems(cif_names))
     kwargs = function_kwargs or {}
     params = kwargs.get("additional_cif_params")
     overrides = kwargs.get("final_refinement_overrides")

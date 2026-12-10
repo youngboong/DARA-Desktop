@@ -17,3 +17,20 @@ def strip_none(name) -> str:
     """Drop the ``-None`` suffix of names made for a missing energy above hull."""
     text = str(name or "")
     return text[:-5] if text.endswith("-None") else text
+
+
+def unique_stems(names) -> list[str]:
+    """``names`` with ``_2``, ``_3``, ... added to repeats, so each CIF gets its own file.
+
+    Compared case-insensitively: ``Fe2O3.cif`` and ``fe2o3.cif`` are one file on Windows.
+    """
+    used: set[str] = set()
+    stems = []
+    for name in names:
+        stem, n = str(name), 1
+        while stem.casefold() in used:
+            n += 1
+            stem = f"{name}_{n}"
+        used.add(stem.casefold())
+        stems.append(stem)
+    return stems

@@ -910,6 +910,29 @@ def test_job_with_a_fixed_phase_set_uses_exactly_those_structures_and_no_databas
     assert all(entry["status"] != "no_structure" for entry in known)
 
 
+def test_user_cifs_with_the_same_name_each_keep_their_own_file(monkeypatch, tmp_path):
+    from dara.cif_names import unique_stems
+    from test_runtime_budget import run_job, salt
+
+    assert unique_stems(["A", "a", "A_2", "A", "B"]) == ["A", "a_2", "A_2_2", "A_3", "B"]
+    small, large = Cif.from_str(salt("Na", 5.64)), Cif.from_str(salt("Na", 5.80))
+    assert small.name == large.name
+    seen = {}
+
+    def search(by_stem):
+        seen.update(by_stem)
+        return []
+
+    run_job(monkeypatch, tmp_path, search_returns=search, make_kwargs={
+        "additional_cifs": [small, large], "additional_cif_params": {"lattice_range": 0.05},
+    })
+    name = small.name
+    # the second upload is not lost and still gets the user-CIF parameters
+    assert seen[name].params == seen[f"{name}_2"].params == {"lattice_range": 0.05}
+    texts = {stem: seen[stem].path.read_text() for stem in (name, f"{name}_2")}
+    assert "5.64" in texts[name] and "5.8" in texts[f"{name}_2"]
+
+
 # ---- verdict and rerun ---------------------------------------------------------------------------
 def test_no_structure_is_always_among_the_verdict_reasons():
     from dara.server.confidence import _overall
