@@ -29,6 +29,14 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
         "Check the element list, enable COD/MP, or upload reference CIFs.",
     ),
     (
+        # identification_router.NO_SUGGESTION: an automatic Search-match found nothing to save.
+        "no_suggestion",
+        re.compile(r"search-match suggests no phase", re.I),
+        "The search-match found no phase",
+        "No candidate explains a significant share of the pattern. Check the elements and the databases, "
+        "or pick the phases yourself with Search-match.",
+    ),
+    (
         "final_refinement_failed",
         re.compile(r"Final refinement failed for every candidate", re.I),
         "Final refinement failed for every candidate",

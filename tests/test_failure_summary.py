@@ -15,6 +15,7 @@ def _tb(last):
         (_tb("RuntimeError: No peaks are detected in the pattern"), "no_peaks"),
         (_tb("ValueError: No reference CIFs were found for the given elements"), "no_candidates"),
         (_tb("ValueError: No reference structure was found for La(OH)3. Enable Materials Project or add a CIF."), "no_candidates"),
+        ("The search-match suggests no phase for this pattern (no candidate explains a significant share of it).", "no_suggestion"),
         (_tb("RuntimeError: Final refinement failed for every candidate."), "final_refinement_failed"),
         (_tb("ValueError: MP_API_KEY is not set"), "mp_key"),
         (_tb("mp_api.client.exceptions.MPRestError: Materials Project request failed: 403 Forbidden"), "mp_key"),
@@ -126,7 +127,7 @@ from dara.server.failure_summary import REMEDY_LABELS, remedy_changes  # noqa: E
 
 _ALL_CODES = [
     "interrupted", "no_peaks", "no_candidates", "final_refinement_failed", "mp_key",
-    "bgmn_exit", "timeout", "network", "ray", "memory", "unknown", "eflech_timeout",
+    "bgmn_exit", "timeout", "network", "ray", "memory", "unknown", "eflech_timeout", "no_suggestion",
 ]
 
 
