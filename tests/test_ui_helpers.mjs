@@ -56,6 +56,8 @@ assert.equal(phasesLabel({ final_phase_labels: [] }), null);
 assert.equal(phasesLabel(null), null);
 assert.equal(phasesTooltip(summary), 'x\ny');
 assert.equal(phasesTooltip({}), null);
+assert.equal(phasesTooltip({ final_phases: ['ZnO_186_(cod_9004178)'], phases: [{ label: 'ZnO, P63mc',
+  provenance: { label: 'Experimental structure (COD 9004178)' } }] }), 'ZnO, P63mc — Experimental structure (COD 9004178)');
 assert.equal(tasksQuery({ page: 2, limit: 10 }), 'page=2&limit=10');
 assert.equal(tasksQuery({ page: 1, limit: 25, state: 'FIZZLED,CANCELLED' }), 'page=1&limit=25&state=FIZZLED%2CCANCELLED');
 assert.equal(tasksQuery({ page: 1, limit: 25, user: 'a b', name: 'BiFeO3 (x)', selected: [3, 4] }),
