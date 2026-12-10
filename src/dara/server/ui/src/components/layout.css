@@ -184,7 +184,8 @@ code {
   gap: 6px;
 }
 
-.dara-tray-rest i {
+/* The swatch only: space groups inside the label are <i> too. */
+.dara-tray-rest > span > i {
   display: inline-block;
   width: 10px;
   height: 10px;
