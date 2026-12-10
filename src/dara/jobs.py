@@ -683,7 +683,7 @@ class PhaseSearchMaker(Maker):
 
         from dara.task_progress import report_progress, checkpoint_candidate
 
-        report_progress("Loading reference structures / reaction prediction")
+        report_progress("Loading reference structures")
         cod_unavailable: list[str] = []
         mp_offline_cache = 0
         fixed_stems: list[str] = []

@@ -1492,7 +1492,7 @@ class SearchTree(BaseSearchTree):
 
     def _detect_peak_in_pattern(self) -> pd.DataFrame:
         from dara.task_progress import report_progress
-        report_progress("Detecting measured peaks (EFLECH)")
+        report_progress("Detecting measured peaks")
         logger.info("Detecting peaks in the pattern.")
         if (
             self.enable_angular_cut
