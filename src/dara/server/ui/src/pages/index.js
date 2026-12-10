@@ -468,7 +468,7 @@ function Submission() {
     setAnalysisMode('known_mixture');
     fetch(`${URL}/task/${id}/phase-set`)
       .then(async response => {
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail || 'The phases of this task could not be loaded.');
         return data;
       })
@@ -488,7 +488,7 @@ function Submission() {
     setLoadingClone(true);
     fetch(`${URL}/task/${sourceId}/rerun-settings`)
       .then(async response => {
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail || 'Saved input could not be loaded.');
         return data;
       })
@@ -639,7 +639,7 @@ function Submission() {
     const body = new FormData();
     body.append('pattern_file', file);
     const response = await fetch(`${URL}/pattern/inspect`, { method: 'POST', body });
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Could not inspect the pattern.');
     return data;
   };
@@ -1079,7 +1079,7 @@ function Submission() {
     const send = confirmedWavelength => {
       if (confirmedWavelength) formData.set('confirm_wavelength', 'true');
       return fetch(`${URL}${seriesMode ? '/submit-series' : '/submit'}`, { method: 'POST', body: formData })
-        .then(response => response.json())
+        .then(response => response.json().catch(() => ({ detail: `The server could not take the analysis (HTTP ${response.status}).` })))
         .then(data => {
           // Once the server confirms the submission, UI follow-up failures must never be reported as a failed submission.
           if (data.message === 'submitted' && data.series_id) {
