@@ -227,7 +227,7 @@ def test_remaining_counts_only_what_a_download_would_still_do(caches, monkeypatc
     (folder / ".library-unavailable.json").write_text('["1000010"]')  # COD does not have it
     part = lib.remaining(est, lib.status(["recommended"], [], DATA), DATA, mp_enabled=False)
     assert part["count"] == 4  # four CIFs still need sticks; the theoretical one never does
-    assert part["download_mb"]["total"] == 0 and part["minutes"]["total"] == round(4 * 0.5 / 60, 1)
+    assert part["download_mb"]["total"] == 0 and part["minutes"]["total"] == round(4 * 0.5 / lib.stick_workers() / 60, 1)
     lib._precompute_sticks(["1000001", "1000003", "1000004", "1000007", "1000009"], [], 1, lib.Progress(False), None)
     done = lib.remaining(est, lib.status(["recommended"], [], DATA), DATA, mp_enabled=False)
     assert done["count"] == 0 and done["minutes"]["total"] == 0 and done["disk_mb"]["total"] == 0
@@ -569,3 +569,18 @@ def test_estimate_uses_the_rsync_rate_only_when_rsync_is_available(caches, monke
     assert lib.rsync_executable() == str(caches / "rsync.exe")
     assert lib.estimate(["recommended"], [], data)["minutes"]["cod"] == round(6 / 8.0 / 60, 1)
     assert lib.load_packs()["measured"]["cod_rsync_per_s"] > lib.load_packs()["measured"]["cod_per_s"]
+
+
+def test_stick_workers_scale_with_the_cpu_and_stay_capped(monkeypatch):
+    monkeypatch.setattr(lib.os, "cpu_count", lambda: 24)
+    assert lib.stick_workers() == lib.STICK_WORKER_CAP
+    monkeypatch.setattr(lib.os, "cpu_count", lambda: 4)
+    assert lib.stick_workers() == 3
+    monkeypatch.setattr(lib.os, "cpu_count", lambda: 1)
+    assert lib.stick_workers() == 1
+    monkeypatch.setattr(lib.os, "cpu_count", lambda: None)
+    assert lib.stick_workers() == 1
+    # the estimate divides the measured process-seconds by the workers this PC runs
+    monkeypatch.setattr(lib.os, "cpu_count", lambda: 24)
+    m = dict(DATA["measured"], stick_s_per_cif=0.2565)
+    assert lib._cost(0, 0, 109062, m)["minutes"]["sticks"] == round(109062 * 0.2565 / 8 / 60, 1)

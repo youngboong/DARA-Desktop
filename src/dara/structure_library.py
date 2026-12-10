@@ -62,6 +62,15 @@ STICK_WAVELENGTH = "Cu"
 # cached as the canonical (1, 130) range of quick_rank: serves every scan up to 2theta = 124 deg
 # (the ranking needs the scan +-6 deg); (1, 90) would only serve scans ending below 84 deg
 STICK_RANGE = (1.0, 130.0)
+# Peak RSS of one stick worker (2026-12-10): 250 MB on 50 random cached CIFs, 430 MB on the 50
+# largest (up to 4 MB each); 8 workers stay under 3.5 GB on a 16 GB PC. 8 workers simulated 1024
+# CIFs 2.2x faster than 3 on a 24-core PC (45 s vs 100 s).
+STICK_WORKER_CAP = 8
+
+
+def stick_workers() -> int:
+    """Stick simulation processes on this PC: one core is left to the app and the UI."""
+    return max(1, min((os.cpu_count() or 2) - 1, STICK_WORKER_CAP))
 
 
 class Cancelled(Exception):
@@ -208,7 +217,7 @@ def estimate(pack_ids=(), elements=(), data: dict | None = None) -> dict:
         "counts": {"cod": cod, "mp": mp, "sticks": sticks},
         "mp_estimated": mp_estimated,
         **_cost(cod, mp, sticks, m),
-        "stick_workers": m["stick_workers"],
+        "stick_workers": stick_workers(),
     }
 
 
@@ -227,7 +236,8 @@ def _cost(cod: int, mp: int, sticks: int, m: dict) -> dict:
         "minutes": {
             "cod": round(cod / (m["cod_rsync_per_s"] if rsync_executable() else m["cod_per_s"]) / 60, 1),
             "mp": round((mp / m["mp_per_s"] + (m["mp_index_s"] if mp else 0)) / 60, 1),
-            "sticks": round(sticks * m["stick_s_per_cif"] / m["stick_workers"] / 60, 1),
+            # stick_s_per_cif is process-seconds per CIF (measured with stick_workers processes)
+            "sticks": round(sticks * m["stick_s_per_cif"] / stick_workers() / 60, 1),
         },
     }
     for block in result.values():
@@ -564,7 +574,7 @@ def download(pack_ids=(), elements=(), sources=("cod", "mp"), *, sticks=True, wo
         progress.emit("error", 0, 0, 0, str(exc))
         return EXIT_ERROR
     cutoff = _search_cutoff(data)
-    workers = workers or int(data["measured"].get("stick_workers", 2))
+    workers = workers or stick_workers()
     partial = False
     cod_ids: list[str] = []
     mp_ids: list[str] = []
