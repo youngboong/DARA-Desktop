@@ -101,7 +101,7 @@ def test_estimate_needs_no_network(caches, monkeypatch):
     def no_network(*args, **kwargs):
         raise AssertionError("network used")
 
-    monkeypatch.setattr(structure_db.requests, "get", no_network)
+    monkeypatch.setattr(structure_db, "_http_get", no_network)
     monkeypatch.setattr(structure_db.MaterialsProjectDatabase, "rows_within", no_network)
     out = lib.estimate(["recommended"], [], DATA)
     assert out["counts"]["cod"] == 6 and out["counts"]["mp"] == 10 and not out["mp_estimated"]
@@ -475,7 +475,7 @@ class _Response:
 
 def test_rsync_delivers_everything_and_caches_what_http_would(caches, monkeypatch):
     http_calls, rsync_calls = [], []
-    monkeypatch.setattr(structure_db.requests, "get", lambda url, timeout: http_calls.append(url) or _Response())
+    monkeypatch.setattr(structure_db, "_http_get", lambda url, timeout: http_calls.append(url) or _Response())
     assert lib.download(["recommended"], [], ["cod"], sticks=False, data=DATA) == lib.EXIT_DONE
     by_http = {p.name: p.read_bytes() for p in (caches / "cod").glob("*.cif")}
     assert len(by_http) == 6 and len(http_calls) == 6

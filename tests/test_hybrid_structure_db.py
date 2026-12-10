@@ -72,7 +72,7 @@ def test_cod_download_retries_three_times(monkeypatch):
         attempts.append((args, kwargs))
         raise ConnectionError("temporary COD connection reset")
 
-    monkeypatch.setattr(structure_db.requests, "get", fail_download)
+    monkeypatch.setattr(structure_db, "_http_get", fail_download)
     monkeypatch.setattr(structure_db.time, "sleep", delays.append)
 
     with pytest.raises(ConnectionError, match="temporary COD connection reset"):
@@ -93,12 +93,49 @@ def test_cod_download_moves_to_the_mirror_when_the_main_server_refuses(monkeypat
             raise requests.exceptions.ConnectionError("connection refused")
         return SimpleNamespace(raise_for_status=lambda: None, content=b"cif")
 
-    monkeypatch.setattr(structure_db.requests, "get", get)
+    monkeypatch.setattr(structure_db, "_http_get", get)
     monkeypatch.setattr(structure_db, "_cod_server", [0])
     structure_db._get_cod_cif("1000032")
     structure_db._get_cod_cif("1000033")
     assert urls == ["https://www.crystallography.net/cod/1000032.cif", "https://qiserver.ugr.es/cod/1000032.cif",
                     "https://qiserver.ugr.es/cod/1000033.cif"]  # the mirror is remembered
+
+
+@pytest.mark.parametrize("error", ["ConnectTimeout", "ReadTimeout"])  # ReadTimeout: a slow TLS handshake
+def test_cod_download_probes_an_unanswered_server_briefly(monkeypatch, error):
+    import requests
+
+    calls = []
+
+    def get(url, timeout):
+        calls.append((url.split("/")[2], timeout))
+        if "crystallography.net" in url:
+            raise getattr(requests.exceptions, error)("no answer")
+        return SimpleNamespace(raise_for_status=lambda: None, content=b"cif")
+
+    monkeypatch.setattr(structure_db, "_http_get", get)
+    monkeypatch.setattr(structure_db, "_cod_server", [0])
+    monkeypatch.setattr(structure_db, "_cod_answered", set())
+    structure_db._get_cod_cif("1000032")
+    # the mirror, the last resort, keeps the full timeout; once it answered it is asked first
+    assert calls == [("www.crystallography.net", (5, 30)), ("qiserver.ugr.es", 30)]
+    calls.clear()
+    structure_db._get_cod_cif("1000033")
+    assert calls == [("qiserver.ugr.es", 30)]
+
+
+def test_cod_download_waits_the_full_time_for_a_server_that_answered(monkeypatch):
+    import requests
+
+    def get(url, timeout):
+        assert timeout == 30
+        raise requests.exceptions.ReadTimeout("slow")
+
+    monkeypatch.setattr(structure_db, "_http_get", get)
+    monkeypatch.setattr(structure_db, "_cod_server", [1])
+    monkeypatch.setattr(structure_db, "_cod_answered", {0, 1})
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        structure_db._get_cod_cif("1000032")
 
 
 def test_serialized_peak_markers_are_restored_as_arrays():

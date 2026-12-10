@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import itertools
 import os
+import queue
 import re
 import tempfile
 import threading
@@ -486,7 +487,8 @@ class CODDatabase(StructureDatabase):
             Path(__file__).parent / "data/cod_filtered_info_2024.json.gz"
         )
 
-    #: Concurrent connections to the COD server. 4 gave 2.3 CIF/s through this path, 12 gave 6.0/s (2026-12, mirror);
+    #: Concurrent connections to the COD server. 4 gave 2.3 CIF/s through this path, 12 gave 6.0/s (2026-12, mirror),
+    #: 16/s once the connections were kept alive (parsing is ~2 ms per CIF, not the limit);
     #: 12 keeps most of the gain without hammering a free academic service. rsync stays the bulk path.
     MAX_WORKERS = 12
     #: Pause (seconds) a worker makes before each request.
@@ -689,6 +691,27 @@ COD_URLS = (
     "https://qiserver.ugr.es/cod/{cod_id}.cif",
 )
 _cod_server = [0]  # index of the server that answered last; tried first next time
+_cod_answered: set[int] = set()  # servers that answered in this process
+COD_TIMEOUT_S = 30
+#: Timeouts (connect incl. TLS handshake, read) for a server that has not answered yet while another
+#: one is left to try. A server that drops connections silently otherwise costs the Windows TCP
+#: connect timeout (~21 s) per process before the mirror is tried.
+COD_PROBE_TIMEOUT_S = (5, 30)
+
+
+_sessions: queue.SimpleQueue = queue.SimpleQueue()  # idle sessions, each used by one thread at a time
+
+
+def _http_get(url: str, timeout) -> requests.Response:
+    """``GET`` over a kept-alive connection: a new TLS handshake per CIF tripled its time (1.4 s vs 0.5 s)."""
+    try:
+        session = _sessions.get_nowait()
+    except queue.Empty:
+        session = requests.Session()
+    try:
+        return session.get(url, timeout=timeout)
+    finally:
+        _sessions.put(session)
 
 
 def _get_cod_cif(cod_id: str) -> requests.Response:
@@ -696,12 +719,20 @@ def _get_cod_cif(cod_id: str) -> requests.Response:
     first = _cod_server[0]
     order = [first] + [i for i in range(len(COD_URLS)) if i != first]
     for position, index in enumerate(order):
+        last = position == len(order) - 1
+        probe = not last and index not in _cod_answered
         try:
-            response = requests.get(COD_URLS[index].format(cod_id=cod_id), timeout=30)
+            response = _http_get(COD_URLS[index].format(cod_id=cod_id),
+                                 timeout=COD_PROBE_TIMEOUT_S if probe else COD_TIMEOUT_S)
         except requests.exceptions.ConnectionError:
-            if position == len(order) - 1:
+            if last:
                 raise
             continue
+        except requests.exceptions.Timeout:
+            if not probe:  # a slow answer of a known server: the caller retries
+                raise
+            continue
+        _cod_answered.add(index)
         response.raise_for_status()
         _cod_server[0] = index
         return response
