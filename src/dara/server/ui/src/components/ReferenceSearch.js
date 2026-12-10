@@ -18,15 +18,19 @@ export default function ReferenceSearch({ onAdd, busy = false }) {
   const [adding, setAdding] = React.useState(null);
   const [error, setError] = React.useState('');
 
+  const latest = React.useRef(0); // only the newest search's answer is shown (an older, slower one is dropped)
+
   const search = async value => {
     const text = (value || '').trim();
+    const sequence = ++latest.current;
     setQuery(text);
-    if (!text) { setItems(null); return; }
+    if (!text) { setItems(null); setLoading(false); return; }
     setLoading(true); setError('');
     try {
-      setItems((await requestJson(`/reference-search?q=${encodeURIComponent(text)}`)).items || []);
-    } catch (e) { setError(e.message); setItems(null); }
-    finally { setLoading(false); }
+      const items = (await requestJson(`/reference-search?q=${encodeURIComponent(text)}`)).items || [];
+      if (sequence === latest.current) setItems(items);
+    } catch (e) { if (sequence === latest.current) { setError(e.message); setItems(null); } }
+    finally { if (sequence === latest.current) setLoading(false); }
   };
 
   const add = async item => {
