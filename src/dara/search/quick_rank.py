@@ -530,6 +530,11 @@ def build_pool(
             + ("could not be downloaded" if fetch else "are not downloaded yet")
             + " and were not ranked."
         )
+    fresh: set[str] = set()
+    if simulate:
+        todo = [e for e in entries if cached_sticks(e.source, wavelength_a, two_theta_range) is None]
+        if len(todo) >= PARALLEL_STICKS_MIN:
+            fresh = _simulate_in_processes(todo, wavelength_a, two_theta_range, report, should_stop)
     failed: list[str] = []
     for index, entry in enumerate(entries):
         if should_stop is not None and should_stop():
@@ -540,6 +545,8 @@ def build_pool(
             if not simulate:
                 continue
             cached = simulate_sticks(entry.source, entry.path, wavelength_a, two_theta_range)
+            pool.simulated += 1
+        elif entry.source in fresh:
             pool.simulated += 1
         else:
             pool.cached += 1
@@ -557,6 +564,44 @@ def build_pool(
             f"calculated from the CIF, so {'they were' if len(failed) != 1 else 'it was'} not ranked: {shown}."
         )
     return pool
+
+
+#: Uncached structures from which the sticks are simulated in worker processes: a pymatgen
+#: simulation takes ~0.3 s of pure Python, and starting a worker ~3 s.
+PARALLEL_STICKS_MIN = 16
+STICK_CHUNK = 4
+
+
+def _simulate_in_processes(entries, wavelength_a, two_theta_range, report, should_stop) -> set[str]:
+    """Simulate and cache the sticks of ``entries`` in worker processes; returns the sources done.
+
+    Any failure of the pool leaves the rest to the serial loop of :func:`build_pool`.
+    """
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
+    from dara.structure_library import _stick_job
+
+    chunks = [entries[i : i + STICK_CHUNK] for i in range(0, len(entries), STICK_CHUNK)]
+    workers = max(1, min(len(chunks), (os.cpu_count() or 2) // 2, 8))
+    done: set[str] = set()
+    try:
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            pending = {executor.submit(_stick_job, [(e.source, str(e.path)) for e in chunk],
+                                       wavelength_a, two_theta_range): chunk for chunk in chunks}
+            while pending:
+                finished, _ = wait(pending, timeout=1.0, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    chunk = pending.pop(future)
+                    future.result()
+                    done.update(e.source for e in chunk)
+                report("simulating", len(done), len(entries))
+                if should_stop is not None and should_stop():
+                    for future in pending:
+                        future.cancel()
+                    break
+    except Exception:  # noqa: BLE001
+        logger.warning("Quick ranking: parallel stick simulation failed; simulating serially", exc_info=True)
+    return done
 
 
 # --------------------------------------------------------------------------- #

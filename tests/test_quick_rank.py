@@ -898,3 +898,31 @@ def test_a_saved_identification_keeps_the_ranking_it_was_accepted_from(tmp_path,
     view = asyncio.run(router_module._start_and_wait(params, ["k"], stored=lambda: kept(uuid, params)))
     assert view["status"] == "done" and view["combination"] == result["combination"]
     router_module._JOBS.clear()
+
+
+def test_sticks_simulated_in_processes_match_the_serial_ones(fetch_caches, monkeypatch):
+    import shutil
+
+    from dara.search import prefilter
+
+    tmp, use_index = fetch_caches
+    monkeypatch.setattr(qr, "simulate_reflections", prefilter.simulate_reflections)  # the workers' function
+    data = Path(__file__).parent / "test_data"
+    codes = {"1000001": "BiFeO3", "1000002": "Bi2Fe4O9"}
+    use_index(list(codes))
+    (tmp / "cod").mkdir()
+    for code, name in codes.items():
+        shutil.copy(data / f"{name}.cif", tmp / "cod" / f"{code}.cif")
+    monkeypatch.setattr(qr, "PARALLEL_STICKS_MIN", 1)
+    serial_simulate = qr.simulate_sticks
+    monkeypatch.setattr(qr, "simulate_sticks", None)  # this process must not simulate
+    parallel = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), use_mp=False)
+    monkeypatch.setattr(qr, "simulate_sticks", serial_simulate)
+    assert parallel.simulated == 2 and parallel.cached == 0 and len(parallel.candidates) == 2
+    shutil.rmtree(tmp / "stick")
+    monkeypatch.setattr(qr, "PARALLEL_STICKS_MIN", 10**9)
+    serial = qr.build_pool(["Li", "O"], [], L1, (10.0, 86.0), use_mp=False)
+    for a, b in zip(parallel.candidates, serial.candidates):
+        assert a.source == b.source
+        for x, y in zip(a.sticks, b.sticks):
+            np.testing.assert_array_equal(x, y)
