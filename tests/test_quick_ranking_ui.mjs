@@ -38,7 +38,7 @@ assert.equal(latticePercent(1.004), '+0.4 %');
 assert.equal(latticePercent(1.0), '0.0 %');
 assert.deepEqual(sourceInfo('cod:1513300'), { label: 'COD 1513300', url: 'https://www.crystallography.net/cod/1513300.html' });
 assert.equal(sourceInfo('mp:mp-1').label, 'MP mp-1');
-assert.deepEqual(flagTags(['weak', 'variant of Y2O3', 'other']).map(tag => tag.color), ['orange', 'blue', 'default']);
+assert.deepEqual(flagTags(['weak', 'picked', 'variant of Y2O3', 'other']).map(tag => tag.color), ['review', 'accent', 'default', 'default']);
 
 const rows = rankingRows(response);
 assert.equal(rows[0].key, 'cod:1513300');
@@ -84,7 +84,15 @@ const preview = overlayTraces(response, ['cod:1513300'], { 'cod:1513300': '#1234
 assert.equal(preview.length, 3);
 assert.equal(preview[1].line.color, '#123456');
 assert.equal(preview[2].line.dash, 'dot');
-assert.equal(overlayTraces(response, ['cod:1513300'], {}, 'cod:1513300')[1].line.width, 3);
+assert.equal(overlayTraces(response, ['cod:1513300'], {}, 'cod:1513300')[1].line.width, 2.5);
+// the preview is dotted in the colour the row takes when added
+const { nextColor } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+assert.equal(preview[2].line.color, nextColor({ 'cod:1513300': '#123456' }));
+assert.equal(nextColor(assignColors({}, ['a'])), assignColors({}, ['a', 'b']).b);
+// on the background curve: no net pattern, each stick rises from the curve
+const lifted = overlayTraces(response, ['cod:1513300'], {}, null, { base: { two_theta: [0, 100], net: [10, 10] } });
+assert.equal(lifted.length, 1);
+assert.deepEqual(lifted[0].y, [10, 130.5, null, 10, 40, null]);
 assert.equal(overlayTraces(response, [], {}, 'nope').length, 1);
 
 // pool line: one count, the rows on screen (as on the Run card), then those without a structure
@@ -174,15 +182,16 @@ test('residual helpers: status by unexplained peaks, next matches, residual prof
   // above the top of the shown data near each peak (5 % of the highest point), the selected one larger
   const shown = unexplainedMarkers([[19.3, 400], [31.5, 1300]], { two_theta: [19.2, 19.3, 25, 31.5], net: [300, 500, 1000, 1300] }, 31.5);
   assert.deepEqual(shown.y, [565, 1365]);
-  assert.deepEqual([shown.marker.size, shown.marker.color], [[9, 13], ['#874d00', '#3f6c8f']]);
-  assert.deepEqual(zoomWindow(11, [10, 100]), [10, 13]);
+  assert.deepEqual([shown.marker.size, shown.marker.color, shown.marker.symbol], [[9, 10], ['#874d00', '#3f6c8f'], 'triangle-down']);
+  assert.deepEqual(zoomWindow(11, [10, 100]), [10, 14]);
   assert.deepEqual(zoomWindow(50, [10, 100], 1), [49, 51]);
 });
 
 test('intensity range of a zoom window', async () => {
   const { windowRange } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
   const profile = { two_theta: [10, 11, 12, 13], net: [5, 50, 20, 900] };
-  assert.deepEqual(windowRange(profile, [10.5, 12.5]), [0, 55.00000000000001]);
+  assert.deepEqual(windowRange(profile, [10.5, 12.5]), [0, 54]);
+  assert.deepEqual(windowRange(profile, [10.5, 12.5], 108), [0, 108], 'a small bump keeps its size against the whole pattern');
   assert.equal(windowRange(profile, [20, 30]), null);
 });
 
@@ -215,7 +224,12 @@ test('background view: measured and background only when the response carries th
   assert.equal(backgroundTraces({ two_theta: [10, 20], observed: [1], intensity: [1, 2] }), null);
   assert.deepEqual(backgroundSettings(null), { method: 'auto', granularity: 20, bending_factor: 0 });
   assert.deepEqual(backgroundSettings({ method: 'sonneveld_visser', granularity: 400, bending_factor: -1 }),
-    { method: 'sonneveld_visser', granularity: 200, bending_factor: 0 });
+    { method: 'sonneveld_visser', granularity: 100, bending_factor: 0 });
+  // stored settings of the older, wider ranges are clamped without an error; bending in steps of 0.5
+  assert.deepEqual(backgroundSettings({ method: 'sonneveld_visser', granularity: 2, bending_factor: 37.3 }),
+    { method: 'sonneveld_visser', granularity: 5, bending_factor: 10 });
+  assert.equal(backgroundSettings({ bending_factor: 2.3 }).bending_factor, 2.5);
+  assert.equal(backgroundSettings({ granularity: 33.6 }).granularity, 34);
   assert.equal(backgroundSettings({ method: 'rolling_minimum' }).method, 'auto', 'the server default is "auto"');
 });
 
@@ -326,4 +340,67 @@ test('zoom after a Plotly relayout: the whole range resets both axes, a pan keep
   assert.deepEqual(zoomAfterRelayout(peak, { yRange: null }, bounds), { range: [18, 22], y: null, whole: false });
   // the normal view (y autorange) stays autorange under the wheel
   assert.deepEqual(zoomAfterRelayout({ range: null, y: null }, { xRange: [30, 40] }, bounds), { range: [30, 40], y: null, whole: false });
+});
+
+test('what is left: next matches only while one adds a meaningful share; nothing significant left', async () => {
+  const { nextMatches, unexplainedStatus, NEXT_MIN_GAIN } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const residual = { unexplained_peaks: [], next: [
+    { rank: 1, formula: 'A', source: 'cod:1', explained: 0.05, score: 0.05, matched: 5, expected: 6 },
+    { rank: 2, formula: 'B', source: 'cod:2', explained: NEXT_MIN_GAIN - 0.001, score: 0.02, matched: 5, expected: 6 },
+    { rank: 3, formula: 'C', source: 'cod:3', explained: 0.2, score: 0.2, matched: 1, expected: 6 }] };
+  const next = nextMatches(residual, []);
+  assert.deepEqual(next.map(row => row.key), ['cod:1']);
+  assert.equal(unexplainedStatus(residual, next), 'No unexplained peaks');
+  assert.equal(unexplainedStatus(residual, []), 'Nothing significant left');
+  assert.equal(unexplainedStatus({ unexplained_peaks: [[30, 100]] }, []), '1 unexplained peak');
+});
+
+test('adding a peak candidate adds the record whose lines were shown, not its group representative', async () => {
+  const { withAddedRow, peakCandidateRows, rankingRows } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const ranking = [{ rank: 1, formula: 'NbBiO4', source: 'cod:1524671', sources: ['cod:1524671', 'mp:mp-555100'], score: 0.17, matched: 9, expected: 11, flags: [] }];
+  const rows = rankingRows({ ranking });
+  const [candidate] = peakCandidateRows({ candidates: [{ formula: 'NbBiO4', source: 'mp:mp-555100', sources: ['mp:mp-555100'], score: 0.06,
+    matched: 13, expected: 15, flags: ['polymorph'], sticks: [[31.93, 50]], line: { two_theta: 31.93, rel: 0.52 } }] }, rows);
+  assert.equal(candidate.key, 'cod:1524671', 'shown beside its ranking row');
+  assert.equal(candidate.source, 'mp:mp-555100');
+  const added = withAddedRow({ ranking, job_id: 'j' }, candidate);
+  assert.equal(added.job_id, 'j');
+  assert.deepEqual(added.ranking.map(row => [row.source, row.rank]), [['cod:1524671', 1], ['mp:mp-555100', 2]]);
+  assert.deepEqual(added.ranking[1].sticks, [[31.93, 50]]);
+  assert.equal(added.ranking[1].key, undefined, 'display fields are not stored');
+  assert.deepEqual(rankingRows(added).map(row => row.key), ['cod:1524671', 'mp:mp-555100']);
+  // a record the ranking lists already is not added twice
+  assert.equal(withAddedRow(added, { ...candidate }), added);
+});
+
+test('peak focus band', async () => {
+  const { peakFocusShapes } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  assert.deepEqual(peakFocusShapes(null), []);
+  const [band] = peakFocusShapes(30);
+  assert.deepEqual([band.x0, band.x1, band.yref], [29.88, 30.12, 'paper']);
+});
+
+test('Rachinger Kα2 stripping: lab anodes only, removes Kα2 doublet, preserves smooth background', async () => {
+  const { kalphaPair, stripKalpha2 } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  assert.deepEqual(kalphaPair('Cu'), [1.540598, 1.544426]);
+  assert.equal(kalphaPair('0.4128'), null);
+  assert.equal(kalphaPair(null), null);
+  const [l1, l2] = kalphaPair('Cu');
+  const x = Array.from({ length: 401 }, (_, i) => 58 + i * 0.01); // 58..62 deg where Cu Kα1/Kα2 separate clearly
+  const p1 = 60.0;
+  const p2 = (360 / Math.PI) * Math.asin(Math.sin((p1 * Math.PI) / 360) * (l2 / l1));
+  const gauss = (t, c) => Math.exp(-0.5 * ((t - c) / 0.03) ** 2);
+  const k1 = x.map(t => 1000 * gauss(t, p1));
+  const doublet = x.map((t, i) => k1[i] + 500 * gauss(t, p2));
+  const stripped = stripKalpha2(x, doublet, 'Cu');
+  const atK2 = x.findIndex(t => t >= p2);
+  assert.ok(stripped[atK2] < 20, `Kα2 peak removed (got ${stripped[atK2]})`);
+  assert.ok(Math.abs(stripped[200] - 1000) < 5, `Kα1 peak preserved (got ${stripped[200]})`);
+  // With background: smooth background stays untouched
+  const bg = x.map(t => 200 + (t - 58) * 10);
+  const withBg = stripKalpha2(x, doublet.map((y, i) => y + bg[i]), 'Cu', bg);
+  assert.ok(Math.abs(withBg[atK2] - bg[atK2]) < 20, 'background preserved at stripped Kα2 position');
+  assert.ok(Math.abs(withBg[0] - bg[0]) < 1e-9, 'baseline unchanged');
+  // Non-anode wavelength returns input unchanged
+  assert.equal(stripKalpha2(x, doublet, '0.4128'), doublet);
 });

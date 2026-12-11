@@ -1,11 +1,22 @@
 // Pure helpers of the quick ranking workspace (search-match). No React, no fetch: tested with node.
-import { TRAY_LINES } from './composition.mjs';
 import { seedAnchors } from './backgroundAnchors.mjs';
 
 export const MAX_REFINE = 12; // Known-phase refinement takes at most 12 phases
-const PREVIEW_COLOR = '#c99a2e'; // --dara-shell-mark: apart from the grey measured line and the TRAY_LINES of selected phases
+/**
+ * Stick colour of a selected phase, in selection order: the Okabe-Ito colour-blind-safe set,
+ * deepened to read as 1.5 px sticks on white; the swatches and the table use the same colour.
+ */
+export const PHASE_COLORS = ['#0b6fae', '#d07a00', '#079473', '#b85d95', '#3a9fd6', '#c4511a', '#77712a', '#5a4f99'];
+const MEASURED_COLOR = '#1c1f1d'; // --dara-text: the observed pattern as a thin dark line
+const BACKGROUND_COLOR = '#c99a2e'; // --dara-shell-mark
+const UNEXPLAINED_COLOR = '#874d00'; // --dara-review: a peak that needs a look
+const CHOSEN_COLOR = '#3f6c8f'; // --dara-accent: the peak whose candidates are shown
+// A candidate in the residual's next matches is worth adding when it explains at least this share of
+// the net pattern with at least 2 lines: the greedy suggestion's own stop rule (quick_rank.STOP_GAIN).
+export const NEXT_MIN_GAIN = 0.03;
 
-const FLAG_COLORS = { picked: 'green', weak: 'orange', polymorph: 'purple', theoretical: 'gold' };
+// Tones of the flags: the suggestion's picks in the data blue, weak picks in the review colour, the rest quiet.
+const FLAG_TONES = { picked: 'accent', weak: 'review' };
 
 /** Table key of a ranking row: its source id (unique per row). */
 export const rowKey = row => row.source;
@@ -14,7 +25,7 @@ export const rowKey = row => row.source;
 export function flagTags(flags) {
   return (flags || []).map(flag => ({
     label: flag,
-    color: FLAG_COLORS[flag] || (String(flag).startsWith('variant of') ? 'blue' : 'default'),
+    color: FLAG_TONES[flag] || 'default',
   }));
 }
 
@@ -77,33 +88,45 @@ export function assignColors(previous, selectedKeys) {
   keys.forEach((key, index) => {
     if (colors[key]) return;
     const used = new Set(Object.values(colors));
-    colors[key] = TRAY_LINES.find(color => !used.has(color)) || TRAY_LINES[index % TRAY_LINES.length];
+    colors[key] = nextColor(colors, index);
   });
   return colors;
 }
 
-const stickXY = sticks => {
+/** The colour a row selected next would take (the first one no selected row uses). */
+export function nextColor(colors, index = Object.keys(colors || {}).length) {
+  const used = new Set(Object.values(colors || {}));
+  return PHASE_COLORS.find(color => !used.has(color)) || PHASE_COLORS[index % PHASE_COLORS.length];
+}
+
+// Vertical segments of `sticks` ([2θ, height]); each rises from `base(2θ)` (the baseline, or the
+// background curve when the measured pattern is shown with it).
+const stickXY = (sticks, base = () => 0) => {
   const x = [];
   const y = [];
   for (const [tt, height] of sticks || []) {
     if (!Number.isFinite(tt) || !Number.isFinite(height)) continue;
+    const from = base(tt);
     x.push(tt, tt, null);
-    y.push(0, Math.max(0, height), null);
+    y.push(from, from + Math.max(0, height), null);
   }
   return { x, y };
 };
 
 /**
  * Plotly traces: the net pattern, vertical sticks of each selected row in its colour, and the
- * focused row (the preview) drawn dotted when it is not selected, bold when it is.
+ * focused row (the preview) drawn dotted in the colour it takes when added, bolder when it is selected.
+ * `options.base` ({two_theta, net}, the background curve) lifts the sticks onto it and leaves the
+ * pattern out (the measured pattern with its background is drawn by the caller).
  */
-export function overlayTraces(response, selectedKeys, colors = assignColors({}, selectedKeys), focusedKey = null) {
+export function overlayTraces(response, selectedKeys, colors = assignColors({}, selectedKeys), focusedKey = null, options = {}) {
   const traces = [];
   const profile = response?.profile;
-  if (profile?.two_theta?.length) {
+  const base = options.base ? at => curveAt(options.base, at) : undefined;
+  if (profile?.two_theta?.length && !base) {
     traces.push({
       type: 'scatter', mode: 'lines', name: 'Measured (background removed)', x: profile.two_theta, y: profile.net,
-      line: { color: '#4a504c', width: 1 }, hoverinfo: 'x+y',
+      line: { color: MEASURED_COLOR, width: 1 }, hoverinfo: 'x+y',
     });
   }
   const chosen = new Set(selectedKeys || []);
@@ -112,11 +135,11 @@ export function overlayTraces(response, selectedKeys, colors = assignColors({}, 
     const selected = chosen.has(key);
     if (!selected && key !== focusedKey) return;
     traces.push({
-      type: 'scatter', mode: 'lines', name: `${row.formula} (${sourceInfo(row.source).label})`, ...stickXY(row.sticks),
+      type: 'scatter', mode: 'lines', name: `${row.formula} (${sourceInfo(row.source).label})`, ...stickXY(row.sticks, base),
       connectgaps: false, hoverinfo: 'name',
       line: selected
-        ? { color: colors[key] || TRAY_LINES[0], width: key === focusedKey ? 3 : 2 }
-        : { color: PREVIEW_COLOR, width: 2, dash: 'dot' },
+        ? { color: colors[key] || PHASE_COLORS[0], width: key === focusedKey ? 2.5 : 1.5 }
+        : { color: nextColor(colors), width: 1.5, dash: 'dot' },
     });
   });
   return traces;
@@ -229,12 +252,14 @@ export function requestKey(entries) {
 // --- what is left after the selected phases (POST /quick-ranking/{job}/residual) -------------
 
 /**
- * Status of a selection from its residual: the number of unexplained peaks. (The `explained`
+ * Status of a selection from its residual: the number of unexplained peaks, or, without any, whether a
+ * candidate would still add a meaningful share (`next`: the meaningful next matches). (The `explained`
  * share is not a completeness measure: it stays well below 100 % for a complete phase set.)
  */
-export function unexplainedStatus(residual) {
+export function unexplainedStatus(residual, next = null) {
   const n = (residual?.unexplained_peaks || []).length;
-  return n ? `${n} unexplained peak${n === 1 ? '' : 's'}` : 'No unexplained peaks';
+  if (n) return `${n} unexplained peak${n === 1 ? '' : 's'}`;
+  return next && !next.length ? 'Nothing significant left' : 'No unexplained peaks';
 }
 
 /**
@@ -249,9 +274,26 @@ function asRankingRow(row, rows) {
   return { ...row, key: match ? match.key : row.key, inRanking: Boolean(match) };
 }
 
-/** Up to `limit` best matches for the remaining peaks as table rows; `inRanking` when the row can be selected. */
+/**
+ * Up to `limit` best matches for what is left as table rows; `inRanking` when the row's structure is
+ * in the ranking. Only matches that would still add a meaningful share (NEXT_MIN_GAIN, 2 lines).
+ */
 export function nextMatches(residual, rows = [], limit = 3) {
-  return rankingRows({ ranking: (residual?.next || []).slice(0, limit) }).map(row => asRankingRow(row, rows));
+  const worth = row => !Number.isFinite(row.explained) || (row.explained >= NEXT_MIN_GAIN && (row.matched ?? 2) >= 2);
+  return rankingRows({ ranking: (residual?.next || []).filter(worth).slice(0, limit) }).map(row => asRankingRow(row, rows));
+}
+
+/**
+ * The ranking response with `row` (a peak candidate or next match, one database record) as a row of
+ * its own when the ranking lists that structure under another record: the analyst adds the record
+ * whose lines were shown, not the group's representative (its lattice can differ, its line miss the peak).
+ */
+export function withAddedRow(response, row) {
+  const ranking = response?.ranking || [];
+  if (!row?.source || ranking.some(item => item.source === row.source)) return response;
+  const { key, inRanking, lineText, line, scoreText, explainedText, peaksText, latticeText, spacegroupText, tags, sourceLabel, ...raw } = row;
+  const rank = Math.max(0, ...ranking.map(item => item.rank || 0)) + 1;
+  return { ...response, ranking: [...ranking, { ...raw, rank, flags: [...(raw.flags || [])], alternatives: [] }] };
 }
 
 /** The ranking response with the residual net pattern in place of the measured one (the "what is left" view). */
@@ -272,8 +314,8 @@ export function curveAt(profile, at) {
 /**
  * Markers above the unexplained peaks: a small downward triangle `pad` above the shown `profile` at
  * each peak's 2θ (the server reports the observed peak's apex, so the marker sits on that peak and
- * never on a neighbour's flank); the `selected` peak (its 2θ) is drawn larger in the interactive
- * colour. `meta: 'unexplained'` identifies them on click.
+ * never on a neighbour's flank); the `selected` peak (its 2θ) uses the interactive colour and a
+ * slightly larger triangle. `meta: 'unexplained'` identifies them on click.
  */
 export function unexplainedMarkers(peaks, profile = null, selected = null) {
   const x = (peaks || []).map(peak => peak[0]).filter(Number.isFinite);
@@ -284,8 +326,8 @@ export function unexplainedMarkers(peaks, profile = null, selected = null) {
   return {
     type: 'scatter', mode: 'markers', name: 'Unexplained peaks', meta: 'unexplained', x, y: x.map(top), cliponaxis: false,
     marker: {
-      symbol: 'triangle-down', size: x.map(at => (isSelected(at) ? 13 : 9)),
-      color: x.map(at => (isSelected(at) ? '#3f6c8f' : '#874d00')), line: { width: 0 },
+      symbol: 'triangle-down', size: x.map(at => (isSelected(at) ? 10 : 9)),
+      color: x.map(at => (isSelected(at) ? CHOSEN_COLOR : UNEXPLAINED_COLOR)), line: { width: 0 },
     },
     hovertemplate: 'Unexplained peak %{x:.2f}° 2θ<br>Click for candidates<extra></extra>',
   };
@@ -313,8 +355,17 @@ export function peakCandidateRows(response, rows = []) {
 export const withPreviewRow = (response, row) => (row
   ? { ...response, ranking: [...(response?.ranking || []).filter(item => rowKey(item) !== rowKey(row)), row] } : response);
 
-/** 2θ window of `half` degrees on either side of `x`, kept inside `bounds`. */
-export function zoomWindow(x, bounds, half = 2) {
+/**
+ * Plotly shapes marking the chosen peak at 2θ `x`: a faint band of ±`half` degrees over the whole
+ * height, so the peak is found at a glance and the curve under it stays readable.
+ */
+export const peakFocusShapes = (x, half = 0.12) => (Number.isFinite(x) ? [{
+  type: 'rect', xref: 'x', yref: 'paper', x0: x - half, x1: x + half, y0: 0, y1: 1, layer: 'below',
+  line: { width: 0 }, fillcolor: 'rgba(63, 108, 143, 0.08)',
+}] : []);
+
+/** 2θ window of `half` degrees on either side of `x`, kept inside `bounds` (wide enough to keep the neighbours in view). */
+export function zoomWindow(x, bounds, half = 3) {
   const [lo, hi] = Array.isArray(bounds) && bounds.every(Number.isFinite) ? bounds : [-Infinity, Infinity];
   return [Math.max(lo, x - half), Math.min(hi, x + half)];
 }
@@ -341,20 +392,64 @@ export function zoomAfterRelayout(zoom, change, bounds) {
   return { range: isWhole(range) ? null : range, y, whole: false };
 }
 
-/** Intensity range [0, 1.1 × highest net value] of `profile` inside the 2θ `range` (null when there is none). */
-export function windowRange(profile, range) {
+/**
+ * Intensity range [0, top] of `profile` inside the 2θ `range` (null when there is none): 1.08 × the
+ * highest value in the window, so a neighbour's strong peak is never cut, and at least `floor` (a
+ * share of the whole pattern), so a small bump keeps its true size instead of filling the frame.
+ */
+export function windowRange(profile, range, floor = 0) {
   let top = -Infinity;
   (profile?.two_theta || []).forEach((x, i) => {
     const y = profile.net?.[i];
     if (x >= range[0] && x <= range[1] && Number.isFinite(y)) top = Math.max(top, y);
   });
-  return top > 0 ? [0, top * 1.1] : null;
+  return top > 0 ? [0, Math.max(top * 1.08, floor)] : null;
 }
 
 // Kα1 of the lab anodes (Å), as the setup lists them.
 const ANODES = { Cu: 1.540598, Co: 1.78901, Cr: 2.28976, Fe: 1.936042, Mo: 0.7093 };
+// (Kα1, Kα2) in Å of the lab anodes (matches dara.utils.ANODE_LINES_A); null for synchrotron/numeric.
+const KALPHA_PAIRS = {
+  cu: [1.540598, 1.544426], cr: [2.28976, 2.293663], fe: [1.936042, 1.93998],
+  co: [1.78901, 1.7929], ni: [1.65791, 1.661747], mo: [0.709319, 0.713609],
+};
+const KALPHA2_RATIO = 0.5;
 const anodeOf = angstrom => (Number.isFinite(angstrom)
   ? Object.keys(ANODES).find(name => Math.abs(ANODES[name] - angstrom) < 0.002) || `${angstrom.toFixed(4)} Å` : null);
+
+/** `[Kα1, Kα2]` in Å for a lab anode name, or null for numeric/synchrotron wavelengths. */
+export const kalphaPair = wavelength => (typeof wavelength === 'string'
+  ? KALPHA_PAIRS[wavelength.trim().toLowerCase()] || null : null);
+
+/**
+ * Rachinger Kα2 stripping for display (mirrors `dara.export.pattern_treatment.treat`).
+ * With `background`, strips the net signal and adds the background back unchanged.
+ */
+export function stripKalpha2(twoTheta, intensity, wavelength, background = null) {
+  const pair = kalphaPair(wavelength);
+  if (!pair || !twoTheta?.length || intensity?.length !== twoTheta.length) return intensity;
+  const ratio = pair[0] / pair[1];
+  const base = background?.length === twoTheta.length ? background : null;
+  const net = base ? intensity.map((y, i) => y - base[i]) : intensity;
+  const out = new Array(twoTheta.length);
+  const floor = base ? -Infinity : 0;
+  let j = -1;
+  for (let i = 0; i < twoTheta.length; i += 1) {
+    const shifted = (360 / Math.PI) * Math.asin(Math.min(1, Math.max(-1, Math.sin((twoTheta[i] * Math.PI) / 360) * ratio)));
+    while (j + 1 < i && twoTheta[j + 1] <= shifted) j += 1;
+    if (j < 0) {
+      out[i] = Math.max(net[i], floor);
+      continue;
+    }
+    const step = twoTheta[j + 1] - twoTheta[j];
+    const t = step > 0 ? (shifted - twoTheta[j]) / step : 0;
+    const value = j + 1 === i
+      ? (net[i] - KALPHA2_RATIO * (1 - t) * out[j]) / (1 + KALPHA2_RATIO * t)
+      : net[i] - KALPHA2_RATIO * ((1 - t) * out[j] + t * out[j + 1]);
+    out[i] = Math.max(value, floor);
+  }
+  return base ? out.map((y, i) => Math.max(0, y + base[i])) : out;
+}
 
 /**
  * `{recorded, chosen}` of a ranking's `wavelength_mismatch` (anode names where they match one, else
@@ -376,22 +471,27 @@ export function backgroundTraces(view) {
   const x = view?.two_theta;
   if (!x?.length || view.observed?.length !== x.length || view.intensity?.length !== x.length) return null;
   return [
-    { type: 'scatter', mode: 'lines', name: 'Measured', x, y: view.observed, line: { color: '#4a504c', width: 1 }, hoverinfo: 'x+y' },
-    { type: 'scatter', mode: 'lines', name: 'Background', x, y: view.intensity, line: { color: PREVIEW_COLOR, width: 2 }, hoverinfo: 'x+y' },
+    { type: 'scatter', mode: 'lines', name: 'Measured', x, y: view.observed, line: { color: MEASURED_COLOR, width: 1 }, hoverinfo: 'x+y' },
+    { type: 'scatter', mode: 'lines', name: 'Background', meta: 'bg-curve', x, y: view.intensity, line: { color: BACKGROUND_COLOR, width: 2 }, hoverinfo: 'x+y' },
   ];
 }
 
+/** Slider ranges of the background control: granularity 5..100 (step 1), bending factor 0..10 (step 0.5). */
+export const GRANULARITY = { min: 5, max: 100, step: 1, initial: 20 };
+export const BENDING = { min: 0, max: 10, step: 0.5, initial: 0 };
+const clampTo = (value, { min, max, step, initial }) => (Number.isFinite(value)
+  ? Math.min(max, Math.max(min, Math.round(value / step) * step)) : initial);
+
 /**
- * Background settings of the search-match with the server's defaults and limits: `method` "auto"
- * (the default method) or "sonneveld_visser" (HighScore's: granularity 2..200, bending factor 0..50).
+ * Background settings of the search-match with the control's defaults and limits: `method` "auto"
+ * (the default method) or "sonneveld_visser" (HighScore's granularity and bending factor, kept inside
+ * GRANULARITY and BENDING; stored settings outside them are clamped).
  */
 export function backgroundSettings(settings) {
-  const granularity = Number(settings?.granularity);
-  const bending = Number(settings?.bending_factor);
   return {
     method: settings?.method === 'sonneveld_visser' ? 'sonneveld_visser' : 'auto',
-    granularity: Number.isFinite(granularity) ? Math.min(200, Math.max(2, Math.round(granularity))) : 20,
-    bending_factor: Number.isFinite(bending) ? Math.min(50, Math.max(0, bending)) : 0,
+    granularity: clampTo(Number(settings?.granularity ?? NaN), GRANULARITY),
+    bending_factor: clampTo(Number(settings?.bending_factor ?? NaN), BENDING),
   };
 }
 
