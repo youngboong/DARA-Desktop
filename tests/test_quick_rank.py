@@ -498,6 +498,40 @@ def test_combination_stops_when_no_significant_peak_is_left_unexplained():
     assert [c["formula"] for c in qr.rank(x, y, cands)["combination"]] == ["Aa", "Bb", "Cc"]
 
 
+def test_unexplained_peaks_must_stand_out_of_their_surroundings():
+    # Bi2O3 + Nb2O5 at 500 C with its suggested combination: 31.93 (a faint shoulder), 33.55 and 46.86 deg
+    # are noise bumps on the tails of explained peaks (prominence 0-5 sigma), not peaks
+    from dara.xrd import load_pattern
+
+    sticks = json.loads((DATA / "Bi2O3-Nb2O5_sticks.json").read_text())
+    cands = [qr.Candidate(source=s, formula=v["formula"], spacegroup=v["spacegroup"], path=Path("unused.cif"),
+                          sticks=tuple(np.asarray(v[k], float) for k in ("two_theta", "intensity", "d")))
+             for s, v in sticks.items()]
+    pattern = load_pattern(Path(__file__).parents[1] / "dataset/binary_reactions/Bi2O3-Nb2O5_500C_60min.xrdml")
+    left = qr.residual_step(pattern.angles, pattern.intensities, cands, list(sticks))
+    assert left["explained"] > 0.75
+    assert not [p for p in left["unexplained_peaks"] if any(abs(p[0] - t) < 0.1 for t in (31.93, 33.549, 46.86))]
+
+
+def _extra_peak(x, y, at, height, fwhm=0.1):
+    return y + np.random.default_rng(3).poisson(
+        height * np.exp(-((x - at) ** 2) / (2 * (fwhm / 2.3548) ** 2))).astype(float)
+
+
+def test_weak_real_peaks_are_still_unexplained_peaks():
+    cands = [_cand("cod:1", "Aa", A_D, A_I), _cand("cod:2", "Bb", B_D, B_I)]
+    x, y = _pattern([(A_D, A_I, 20000, 1.0), (B_D, B_I, 12000, 1.0)])
+    # a weak isolated peak (4 % of the strongest) and one on the flank of A's strongest line (21.66 deg),
+    # 0.3 deg away with a clear dip between them
+    strongest = float(_two_theta(A_D[0]))
+    y = _extra_peak(x, _extra_peak(x, y, 40.0, 800), strongest - 0.3, 1500)
+    left = qr.residual_step(x, y, cands, ["cod:1", "cod:2"])
+    found = [p[0] for p in left["unexplained_peaks"]]
+    assert any(abs(t - 40.0) < 0.05 for t in found), found
+    assert any(abs(t - (strongest - 0.3)) < 0.05 for t in found), found
+    assert len(found) == 2, found
+
+
 def test_ranking_reports_a_wavelength_mismatch_without_blocking(monkeypatch):
     import io
 

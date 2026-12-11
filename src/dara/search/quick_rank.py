@@ -49,6 +49,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.signal import peak_prominences
 
 from dara.search.prefilter import (
     PrefilterConfig,
@@ -88,6 +89,10 @@ NAMED_SLACK = STOP_GAIN
 VARIANT_AT_FRACTION = 0.035
 MAX_ROWS = 60
 MAX_STICKS = 60
+# an unexplained peak must stand out of its surroundings: its prominence (height above the higher of
+# the minima on either side) within +-PROMINENCE_FWHM FWHM. On 8 dataset patterns with one phase left
+# out, 3 FWHM kept every left-out phase's strongest peaks and dropped the bumps on explained tails.
+PROMINENCE_FWHM = 3.0
 
 
 # --------------------------------------------------------------------------- #
@@ -1208,8 +1213,11 @@ def residual_maxima(ctx: _Context, lines=()) -> list[list[float]]:
     (``peak_significance``: 8 sigma and 2 %). It is unexplained when no line of ``lines`` (the
     accepted phases' line positions) lies within max(0.1°, model FWHM), the peak list's assignment
     rule (``peak_list.observed_peak_rows``), and the residual at its apex is still above that floor.
-    ``height`` is the observed apex height. A misfit lobe on the flank of an explained peak is not a
-    peak of the pattern and is never reported."""
+    Like the peak search of a commercial search-match it must also stand out of its surroundings:
+    its prominence in the net pattern (height above the higher of the minima on either side within
+    ``PROMINENCE_FWHM`` FWHM) passes the same significance (8 sigma and 2 %), so a noise bump or a
+    shoulder on the tail of a strong peak is not a peak. ``height`` is the observed apex height. A
+    misfit lobe on the flank of an explained peak is not a peak of the pattern and is never reported."""
     from dara.export.peak_list import ASSIGN_TOLERANCE_DEG
     from dara.server.peak_significance import SIGNIFICANT_REL, SIGNIFICANT_SNR
 
@@ -1219,6 +1227,12 @@ def residual_maxima(ctx: _Context, lines=()) -> list[list[float]]:
     top = ctx.net_window if ctx.net_window is not None else profile.window_max
     rising = net > np.r_[-np.inf, net[:-1]]  # first sample of a flat top only
     index = np.flatnonzero((net >= top) & rising & (net > floor) & (ctx.residual > floor))
+    if index.size:
+        wlen = 2 * int(round(PROMINENCE_FWHM * ctx.fwhm / profile.step)) + 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # a zero prominence is an answer here, not a problem
+            prominence = peak_prominences(net, index, wlen=wlen)[0]
+        index = index[prominence >= max(SIGNIFICANT_SNR * profile.sigma, SIGNIFICANT_REL * profile.net_max)]
     lines = np.asarray(lines, dtype=float)
     if lines.size:
         tolerance = max(ASSIGN_TOLERANCE_DEG, ctx.fwhm)
