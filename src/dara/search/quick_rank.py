@@ -72,6 +72,10 @@ CANONICAL_RANGES = ((1.0, 90.0), (1.0, 130.0), (1.0, 178.0))
 
 CONFIG = PrefilterConfig(scale_range=(0.98, 1.02), min_strong=2)
 TOP_GRID_POINTS = 6
+# the amount bound K reads the window maximum (+-window_hw_deg), so tens of grid points tie on it; the
+# lattice scale and shift reported (and the sticks drawn) are the tied point whose lines sit best on the
+# residual, among this many grid points (_aligned)
+TIED_GRID_POINTS = 48
 SCALE_PENALTY = 5.0
 STOP_GAIN = 0.03
 WEAK_GAIN = 0.08
@@ -844,11 +848,33 @@ def _models(ctx: _Context, sticks, rel, points) -> np.ndarray:
     ).reshape(len(points), n)
 
 
+def _aligned(ctx: _Context, d, rel, inside, points) -> tuple:
+    """The point of ``points`` (``(K, scale, shift)``, all with the same K) whose strong lines sit best on
+    the residual: the largest sum over the lines of ``residual(K-alpha1) + 0.5 residual(K-alpha2)``, each
+    line relative to its window maximum (so every line counts alike and a K-alpha1 stick sits left of a
+    blended apex, as it should).
+
+    The scoring keeps the first grid points of a tie (the lowest lattice scales, with a compensating
+    shift); drawn there, the sticks tilt off the observed apexes (Bi2O3 at 500 C: 0.03-0.05 deg left
+    at 26 deg, 0.02-0.06 deg right at 55 deg). The score is not changed by this."""
+    if len(points) == 1:
+        return points[0]
+    strong = np.flatnonzero(inside & (rel >= CONFIG.strong_rel))
+    strong = strong[np.argsort(-rel[strong], kind="stable")][: CONFIG.max_strong]
+    _, scale, shift = (np.array(v)[:, None] for v in zip(*points))
+    pos1, _ = _positions(d[strong][None, :], scale, shift, ctx.lam1)
+    height = np.interp(pos1, ctx.x, ctx.residual)
+    if ctx.lam2:
+        height = height + 0.5 * np.interp(_positions(d[strong][None, :], scale, shift, ctx.lam2)[0], ctx.x, ctx.residual)
+    top = np.interp(pos1, ctx.x, ctx.profile.window_max)
+    return points[int(np.argmax((height / np.maximum(top, 1e-12)).sum(axis=1)))]
+
+
 def _score(ctx: _Context, cand: Candidate) -> dict | None:
     two_theta, weight, d = cand.sticks
     bound = candidate_bound(
         ctx.profile, two_theta, weight, d, wavelength_a=ctx.lam1,
-        excluded_ranges=ctx.profile.excluded, config=CONFIG, top_k=TOP_GRID_POINTS,
+        excluded_ranges=ctx.profile.excluded, config=CONFIG, top_k=TIED_GRID_POINTS,
     )
     if bound["K"] is None or not bound.get("grid_top"):
         return None
@@ -859,6 +885,7 @@ def _score(ctx: _Context, cand: Candidate) -> dict | None:
     lo, hi = ctx.profile.lo, ctx.profile.hi
     inside = (two_theta > lo + CONFIG.edge_margin_deg) & (two_theta < hi - CONFIG.edge_margin_deg)
     rel = weight / weight[inside].max()
+    tied, points = points, points[:TOP_GRID_POINTS]
     amplitude = np.array([k for k, _, _ in points])
     models = _models(ctx, cand.sticks, rel, [(s, z) for _, s, z in points]) * amplitude[:, None]
     explained = np.minimum(models, ctx.residual[None, :]).sum(axis=1) / ctx.total
@@ -881,6 +908,8 @@ def _score(ctx: _Context, cand: Candidate) -> dict | None:
     visible = ok & (pos > lo + CONFIG.edge_margin_deg) & (pos < hi - CONFIG.edge_margin_deg) & ~_in_ranges(
         pos, ctx.profile.excluded, CONFIG.excluded_margin_deg) & (a * rel >= ctx.profile.floor)
     correlated = int(np.sum(visible & (np.interp(pos, ctx.x, ctx.net_window) >= 0.5 * a * rel)))
+    # reported and drawn at the tied grid point that puts the lines on the observed peaks
+    _, scale, shift = _aligned(ctx, d, rel, inside, [p for p in tied if p[0] == points[best][0]])
     return {
         "score": float(scores[best]), "explained": float(explained[best]), "amplitude": a,
         "scale": float(scale), "shift": float(shift), "matched": matched,

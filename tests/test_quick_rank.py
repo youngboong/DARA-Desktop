@@ -532,6 +532,17 @@ def test_weak_real_peaks_are_still_unexplained_peaks():
     assert len(found) == 2, found
 
 
+def test_sticks_are_drawn_where_the_lines_are():
+    # the amount bound ties over the +-0.08 deg window; drawn at the tie's lowest lattice scale (and a
+    # compensating shift) the sticks tilted up to 0.07 deg off the lines of a 0.2 deg wide pattern
+    cands = [_cand("cod:1", "Aa", A_D, A_I), _cand("cod:2", "Bb", B_D, B_I)]
+    for scale in (1.0, 0.996):
+        x, y = _pattern([(A_D, A_I, 20000, scale), (B_D, B_I, 12000, 1.0)], fwhm=0.2)
+        row = next(r for r in qr.rank(x, y, cands)["ranking"] if r["formula"] == "Aa")
+        drawn = np.array([t for t, _ in row["sticks"]])
+        assert np.abs(drawn - _two_theta(A_D, scale)).max() < 0.02, (scale, row["lattice_scale"], row["shift"])
+
+
 def test_ranking_reports_a_wavelength_mismatch_without_blocking(monkeypatch):
     import io
 
