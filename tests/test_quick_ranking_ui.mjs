@@ -379,3 +379,28 @@ test('peak focus band', async () => {
   const [band] = peakFocusShapes(30);
   assert.deepEqual([band.x0, band.x1, band.yref], [29.88, 30.12, 'paper']);
 });
+
+test('Rachinger Kα2 stripping: lab anodes only, removes Kα2 doublet, preserves smooth background', async () => {
+  const { kalphaPair, stripKalpha2 } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  assert.deepEqual(kalphaPair('Cu'), [1.540598, 1.544426]);
+  assert.equal(kalphaPair('0.4128'), null);
+  assert.equal(kalphaPair(null), null);
+  const [l1, l2] = kalphaPair('Cu');
+  const x = Array.from({ length: 401 }, (_, i) => 58 + i * 0.01); // 58..62 deg where Cu Kα1/Kα2 separate clearly
+  const p1 = 60.0;
+  const p2 = (360 / Math.PI) * Math.asin(Math.sin((p1 * Math.PI) / 360) * (l2 / l1));
+  const gauss = (t, c) => Math.exp(-0.5 * ((t - c) / 0.03) ** 2);
+  const k1 = x.map(t => 1000 * gauss(t, p1));
+  const doublet = x.map((t, i) => k1[i] + 500 * gauss(t, p2));
+  const stripped = stripKalpha2(x, doublet, 'Cu');
+  const atK2 = x.findIndex(t => t >= p2);
+  assert.ok(stripped[atK2] < 20, `Kα2 peak removed (got ${stripped[atK2]})`);
+  assert.ok(Math.abs(stripped[200] - 1000) < 5, `Kα1 peak preserved (got ${stripped[200]})`);
+  // With background: smooth background stays untouched
+  const bg = x.map(t => 200 + (t - 58) * 10);
+  const withBg = stripKalpha2(x, doublet.map((y, i) => y + bg[i]), 'Cu', bg);
+  assert.ok(Math.abs(withBg[atK2] - bg[atK2]) < 20, 'background preserved at stripped Kα2 position');
+  assert.ok(Math.abs(withBg[0] - bg[0]) < 1e-9, 'baseline unchanged');
+  // Non-anode wavelength returns input unchanged
+  assert.equal(stripKalpha2(x, doublet, '0.4128'), doublet);
+});

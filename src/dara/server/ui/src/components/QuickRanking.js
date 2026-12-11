@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Loadable from 'react-loadable';
 import styled from 'styled-components';
-import { Alert, Button, InputNumber, message, Popover, Progress, Radio, Slider, Spin, Switch, Table, Tag, Tooltip } from 'antd';
+import { Alert, Button, Checkbox, InputNumber, message, Popover, Progress, Radio, Slider, Spin, Switch, Table, Tag, Tooltip } from 'antd';
 import { ArrowLeftOutlined, CloseOutlined, DownOutlined, PlusOutlined, ReloadOutlined, RightOutlined, WarningOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { navigate } from 'gatsby';
 import ChemicalFormula from './ChemicalFormula';
@@ -11,7 +11,7 @@ import {
   progressText, rankingNotes, rankingRows, unrankedRows, refineSelection, requestKey, rowKeyAction, sourceInfo, suggestedKeys, toggleKey,
   mismatchView, poolSources, startingPoints, unexplainedMarkers, unexplainedStatus, weakNotSelected, windowRange, withPoints, withResidualProfile, zoomWindow,
   alternativeGroups, alternativeOf, alternativeRecords, unexplainedRows, peakTitle, peakCandidateRows, withPreviewRow, zoomAfterRelayout,
-  withAddedRow, peakFocusShapes, curveAt, nextColor, GRANULARITY, BENDING,
+  withAddedRow, peakFocusShapes, curveAt, nextColor, GRANULARITY, BENDING, kalphaPair, stripKalpha2,
 } from './quickRanking.mjs';
 import { viewChangeFromRelayout } from './plotNavigation.mjs';
 import { addAnchor, anchorError, curveWarnings, pchip, removeAnchor } from './backgroundAnchors.mjs';
@@ -689,7 +689,7 @@ const Workspace = styled.section`
  * pattern with reference sticks of the selected and the focused candidate, the candidate table and
  * the selected phases. `onRefine` submits a Known-phase refinement of the selected structures.
  */
-export default function QuickRankingWorkspace({ quick, context, onRefine, onIdentify, alert, mismatch: inspected, onUseRecorded }) {
+export default function QuickRankingWorkspace({ quick, context, wavelength, onRefine, onIdentify, alert, mismatch: inspected, onUseRecorded }) {
   const { state, selected, setSelected, focused, setFocused, colors, residual } = quick;
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
@@ -697,6 +697,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   // A new ranking or an empty selection starts from the pattern view again.
   useEffect(() => { setShowResidual(false); }, [state.data?.job_id, selected.length === 0]);
   const [showBackground, setShowBackground] = useState(true); // the measured pattern with its background
+  const [stripKa2, setStripKa2] = useState(false); // display-only Rachinger Kα2 stripping
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [backgroundPreview, setBackgroundPreview] = useState(null); // live curve while the Background popover is open
   // The plot view: `range` the 2θ window (null: whole pattern), `y` null (autorange), 'fit' (follows the
@@ -729,6 +730,25 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   // HighScore's manual background ("Edit points" in the Background view): base points dragged on
   // the plot; the server draws the curve through them (debounced) on this ranking's pattern.
   const bgView = data?.background;
+  const ka2Offered = Boolean(kalphaPair(wavelength));
+  const applyKa2 = ka2Offered && stripKa2;
+  const strippedObserved = React.useMemo(
+    () => (applyKa2 && bgView?.two_theta?.length && bgView.observed?.length === bgView.two_theta.length
+      ? stripKalpha2(bgView.two_theta, bgView.observed, wavelength, bgView.intensity) : null),
+    [applyKa2, bgView, wavelength],
+  );
+  const strippedPreviewObserved = React.useMemo(
+    () => (applyKa2 && backgroundPreview?.two_theta?.length && backgroundPreview.observed?.length === backgroundPreview.two_theta.length
+      ? stripKalpha2(backgroundPreview.two_theta, backgroundPreview.observed, wavelength, backgroundPreview.intensity) : null),
+    [applyKa2, backgroundPreview, wavelength],
+  );
+  const strippedNet = React.useMemo(
+    () => (applyKa2 && data?.profile?.two_theta?.length && data.profile.net?.length === data.profile.two_theta.length
+      ? stripKalpha2(data.profile.two_theta, data.profile.net, wavelength) : null),
+    [applyKa2, data?.profile, wavelength],
+  );
+  const bgForPlot = strippedObserved ? { ...bgView, observed: strippedObserved } : bgView;
+  const bgPreviewForPlot = strippedPreviewObserved ? { ...backgroundPreview, observed: strippedPreviewObserved } : backgroundPreview;
   useEffect(() => { setPoints(null); }, [data?.job_id]); // a new ranking ends the editing
   const pointsKey = points ? JSON.stringify(points.anchors) : null;
   const pointsError = points ? anchorError(points.anchors) : null;
@@ -767,7 +787,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
     onRemove: index => setPoints(previous => previous && { anchors: removeAnchor(previous.anchors, index), selected: null }),
     onSelect: index => setPoints(previous => previous && { ...previous, selected: index }),
   } : null;
-  const pointTraces = grid ? [backgroundTraces(bgView)[0],
+  const pointTraces = grid ? [backgroundTraces(bgForPlot)[0],
     { type: 'scatter', mode: 'lines', name: 'Background', meta: 'bg-curve', x: grid, hoverinfo: 'skip', line: { color: '#c99a2e', width: 2 },
       y: shownCurve?.view?.intensity?.length === grid.length ? shownCurve.view.intensity : pchip(points.anchors, grid) },
     { type: 'scatter', mode: 'markers', name: 'Base points', meta: 'bg-anchors', cliponaxis: false,
@@ -850,7 +870,8 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   const canRefine = selected.length > 0 && !over && !!data;
   const left = residual?.data || null;
   const bounds = data?.profile ? [data.profile.two_theta?.[0], data.profile.two_theta?.slice(-1)[0]] : null;
-  const shownData = showResidual && left ? withResidualProfile(data, left) : data;
+  const shownData = showResidual && left ? withResidualProfile(data, left)
+    : strippedNet ? { ...data, profile: { ...data.profile, net: strippedNet } } : data;
 
   // The candidates with a line at one unexplained peak: looked up when a peak is chosen (a list row or
   // a marker), from the finished job's pool scored for this selection. A new selection closes it.
@@ -916,11 +937,11 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   };
   // The background view (when the server sends the curve) shows the measured pattern with the
   // background the ranking removed; the sticks stand on that curve, so they still sit on their peaks.
-  const withBackground = pointTraces || (!showBackground ? null : backgroundPreview ? backgroundTraces(backgroundPreview) : backgroundTraces(data?.background));
+  const withBackground = pointTraces || (!showBackground ? null : bgPreviewForPlot ? backgroundTraces(bgPreviewForPlot) : backgroundTraces(bgForPlot));
   // The curve the plot leads with: the measured pattern in the background view, else the net (or residual) pattern.
-  const backgroundShown = !pointTraces && withBackground ? (backgroundPreview || bgView) : null;
+  const backgroundShown = !pointTraces && withBackground ? (bgPreviewForPlot || bgForPlot) : null;
   const curve = backgroundShown ? { two_theta: backgroundShown.two_theta, net: backgroundShown.observed }
-    : pointTraces ? { two_theta: grid, net: bgView.observed } : shownData?.profile;
+    : pointTraces ? { two_theta: grid, net: bgForPlot.observed } : shownData?.profile;
   // Where the sticks start: the background curve in the background views, else the baseline.
   const stickBase = backgroundShown ? { two_theta: backgroundShown.two_theta, net: backgroundShown.intensity }
     : pointTraces ? { two_theta: grid, net: pointTraces[1].y } : null;
@@ -934,7 +955,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   // that curve, so nothing jumps; the point editor then takes over (Accept and rank again, Back to automatic).
   const latentGrid = backgroundShown?.two_theta;
   // the base points of a ranking made with manual points, else points seeded on the shown curve
-  const seedPoints = () => startingPoints({ ...backgroundShown, settings: bgView?.settings?.anchors?.length && !backgroundPreview ? bgView.settings : {} });
+  const seedPoints = () => startingPoints({ ...(backgroundPreview || bgView), settings: bgView?.settings?.anchors?.length && !backgroundPreview ? bgView.settings : {} });
   const curveEdit = latentGrid && !points ? {
     anchors: [], moveX: [latentGrid[0], latentGrid[latentGrid.length - 1]],
     hint: 'Drag the background curve to edit it',
@@ -954,7 +975,9 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   // Drawn in this order: background curve and points, sticks, then the measured line over them (the
   // pattern stays readable where sticks crowd), the unexplained-peak markers on top.
   const isMeasured = trace => String(trace.name || '').startsWith('Measured');
-  const lines = [...(withBackground || []), ...sticks];
+  const ka2Active = applyKa2 && !(showResidual && left && !withBackground);
+  const lines = [...(withBackground || []), ...sticks].map(trace => (ka2Active && isMeasured(trace)
+    ? { ...trace, name: `${trace.name} (Kα2 stripped)` } : trace));
   const traces = !data ? [] : [
     ...lines.filter(trace => !isMeasured(trace)),
     ...(curveEdit ? [{ type: 'scatter', mode: 'markers', meta: 'bg-anchors', x: [], y: [], hoverinfo: 'skip',
@@ -1042,6 +1065,9 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
                     ...(backgroundTraces(data.background) ? [{ value: 'measured', label: <Tooltip title="With the background curve: drag the curve to edit it">Measured</Tooltip> }] : []),
                     { value: 'net', label: <Tooltip title="Background removed">Net</Tooltip> },
                     { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'What the selected phases leave' : 'Select phases first'}>Residual</Tooltip> }]} />
+                {ka2Offered ? <Tooltip title={plotView === 'residual' ? 'Display only (Measured / Net views)' : 'Rachinger Kα2 stripping (display only)'}>
+                  <Checkbox checked={stripKa2} disabled={plotView === 'residual'} onChange={event => setStripKa2(event.target.checked)}>Strip Kα2</Checkbox>
+                </Tooltip> : null}
                 {/* One Background control: the method (automatic, granularity / bending, manual points), rank again. */}
                 {data.background?.settings ? <Popover trigger="click" placement="bottomRight" title="Background" open={backgroundOpen && !points}
                   onOpenChange={value => { setBackgroundOpen(value); if (!value) setBackgroundPreview(null); }}

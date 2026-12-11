@@ -408,8 +408,48 @@ export function windowRange(profile, range, floor = 0) {
 
 // Kα1 of the lab anodes (Å), as the setup lists them.
 const ANODES = { Cu: 1.540598, Co: 1.78901, Cr: 2.28976, Fe: 1.936042, Mo: 0.7093 };
+// (Kα1, Kα2) in Å of the lab anodes (matches dara.utils.ANODE_LINES_A); null for synchrotron/numeric.
+const KALPHA_PAIRS = {
+  cu: [1.540598, 1.544426], cr: [2.28976, 2.293663], fe: [1.936042, 1.93998],
+  co: [1.78901, 1.7929], ni: [1.65791, 1.661747], mo: [0.709319, 0.713609],
+};
+const KALPHA2_RATIO = 0.5;
 const anodeOf = angstrom => (Number.isFinite(angstrom)
   ? Object.keys(ANODES).find(name => Math.abs(ANODES[name] - angstrom) < 0.002) || `${angstrom.toFixed(4)} Å` : null);
+
+/** `[Kα1, Kα2]` in Å for a lab anode name, or null for numeric/synchrotron wavelengths. */
+export const kalphaPair = wavelength => (typeof wavelength === 'string'
+  ? KALPHA_PAIRS[wavelength.trim().toLowerCase()] || null : null);
+
+/**
+ * Rachinger Kα2 stripping for display (mirrors `dara.export.pattern_treatment.treat`).
+ * With `background`, strips the net signal and adds the background back unchanged.
+ */
+export function stripKalpha2(twoTheta, intensity, wavelength, background = null) {
+  const pair = kalphaPair(wavelength);
+  if (!pair || !twoTheta?.length || intensity?.length !== twoTheta.length) return intensity;
+  const ratio = pair[0] / pair[1];
+  const base = background?.length === twoTheta.length ? background : null;
+  const net = base ? intensity.map((y, i) => y - base[i]) : intensity;
+  const out = new Array(twoTheta.length);
+  const floor = base ? -Infinity : 0;
+  let j = -1;
+  for (let i = 0; i < twoTheta.length; i += 1) {
+    const shifted = (360 / Math.PI) * Math.asin(Math.min(1, Math.max(-1, Math.sin((twoTheta[i] * Math.PI) / 360) * ratio)));
+    while (j + 1 < i && twoTheta[j + 1] <= shifted) j += 1;
+    if (j < 0) {
+      out[i] = Math.max(net[i], floor);
+      continue;
+    }
+    const step = twoTheta[j + 1] - twoTheta[j];
+    const t = step > 0 ? (shifted - twoTheta[j]) / step : 0;
+    const value = j + 1 === i
+      ? (net[i] - KALPHA2_RATIO * (1 - t) * out[j]) / (1 + KALPHA2_RATIO * t)
+      : net[i] - KALPHA2_RATIO * ((1 - t) * out[j] + t * out[j + 1]);
+    out[i] = Math.max(value, floor);
+  }
+  return base ? out.map((y, i) => Math.max(0, y + base[i])) : out;
+}
 
 /**
  * `{recorded, chosen}` of a ranking's `wavelength_mismatch` (anode names where they match one, else

@@ -1297,6 +1297,7 @@ function Submission() {
       {/* The workspace replaces the setup on screen; the form stays mounted with its file and values. */}
       {quick.shown ? <QuickRankingWorkspace quick={quick} onRefine={refineRanked} onIdentify={saveIdentification} alert={msgAlert}
         mismatch={wavelengthWarning} onUseRecorded={useRecorded}
+        wavelength={synchrotron ? null : (watchedWavelengthLab || 'Cu')}
         context={[watchedPattern?.name || cloneSource?.filename || null,
           ['Elements', elementSummary], [FORMULA_LABELS[analysisMode], formulaSummary],
           ['Radiation', wavelengthSummary], rangeSummary]} /> : null}
