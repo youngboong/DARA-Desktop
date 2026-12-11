@@ -696,7 +696,7 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
   const [showResidual, setShowResidual] = useState(false);
   // A new ranking or an empty selection starts from the pattern view again.
   useEffect(() => { setShowResidual(false); }, [state.data?.job_id, selected.length === 0]);
-  const [showBackground, setShowBackground] = useState(false); // the measured pattern with its background
+  const [showBackground, setShowBackground] = useState(true); // the measured pattern with its background
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [backgroundPreview, setBackgroundPreview] = useState(null); // live curve while the Background popover is open
   // The plot view: `range` the 2θ window (null: whole pattern), `y` null (autorange), 'fit' (follows the
@@ -1039,8 +1039,8 @@ export default function QuickRankingWorkspace({ quick, context, onRefine, onIden
                 <Radio.Group size="small" optionType="button" aria-label="Plot view" disabled={Boolean(points)} value={plotView}
                   onChange={event => showView(event.target.value)}
                   options={[
-                    { value: 'net', label: <Tooltip title="Background removed">Net</Tooltip> },
                     ...(backgroundTraces(data.background) ? [{ value: 'measured', label: <Tooltip title="With the background curve: drag the curve to edit it">Measured</Tooltip> }] : []),
+                    { value: 'net', label: <Tooltip title="Background removed">Net</Tooltip> },
                     { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'What the selected phases leave' : 'Select phases first'}>Residual</Tooltip> }]} />
                 {/* One Background control: the method (automatic, granularity / bending, manual points), rank again. */}
                 {data.background?.settings ? <Popover trigger="click" placement="bottomRight" title="Background" open={backgroundOpen && !points}
