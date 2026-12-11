@@ -313,21 +313,37 @@ function attachAnchorEditing(gd, editRef) {
     const point = dataToPixel(at.full, x, y);
     if (!point || Math.abs(point.py - at.py) > HIT_PX || edit.blocked(x)) return;
     const added = [roundTo(x, 4), roundTo(y, 2)];
-    const anchors = addAnchor(edit.anchors, added);
-    if (anchors === edit.anchors) return;
+    // `edit.seed()`: the base points a curve without any (an automatic one) starts from, so it does not jump.
+    const base = !edit.anchors.length && edit.seed ? edit.seed() : edit.anchors;
+    const anchors = addAnchor(base, added);
+    if (anchors === base) return;
     stop();
     drag = { edit, index: anchors.findIndex(item => item[0] === added[0]), anchors, moved: false, added };
+    const layer = gd.querySelector('.nsewdrag');
+    if (layer) layer.style.cursor = 'grabbing';
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);
   };
 
-  // Plotly's drag layer keeps a crosshair cursor; show what a press would do instead.
+  // Within HIT_PX of the curve (outside a blocked range) a press adds a point there.
+  const onCurve = (edit, at) => {
+    const x = at.full.xaxis.p2l(at.px - at.full.xaxis._offset);
+    if (edit.blocked(x)) return false;
+    const point = dataToPixel(at.full, x, edit.curveOf(edit.anchors, [x])[0]);
+    return Boolean(point) && Math.abs(point.py - at.py) <= HIT_PX;
+  };
+  // Plotly's drag layer keeps a crosshair cursor; show what a press would do instead, with `edit.hint`
+  // as the hover hint on the curve.
   const onHover = event => {
     const edit = editRef.current;
     const layer = gd.querySelector('.nsewdrag');
     if (!layer || drag) return;
     const at = edit ? mainPanel(event.clientX, event.clientY) : null;
-    layer.style.cursor = at && hitAnchor(edit, at) >= 0 ? (event.altKey ? 'not-allowed' : edit.moveX ? 'move' : 'ns-resize') : '';
+    const anchor = at && hitAnchor(edit, at) >= 0;
+    const curve = at && !anchor && onCurve(edit, at);
+    layer.style.cursor = anchor ? (event.altKey ? 'not-allowed' : edit.moveX ? 'move' : 'ns-resize') : curve ? 'grab' : '';
+    if (curve && edit.hint) layer.setAttribute('title', edit.hint);
+    else layer.removeAttribute('title');
   };
 
   gd.addEventListener('mousedown', onDown, true);
@@ -465,7 +481,8 @@ function attachAnnotating(gd, annotateRef) {
  * curve editing: `{anchors, curveOf(anchors, xs?), blocked(x), onChange, onAdd, onRemove, onSelect, moveX?}`
  * (`curveOf` without `xs` gives the curve on the plotted 2θ grid; `blocked(x)` is true where no
  * anchor may be added; `moveX` [lo, hi] lets a dragged anchor move in 2θ as well, between its
- * neighbours). The curve and anchors are the traces with meta 'bg-curve' / 'bg-anchors'.
+ * neighbours; `seed()` the points a press on a curve without points starts from; `hint` the hover text
+ * on the curve). The curve and anchors are the traces with meta 'bg-curve' / 'bg-anchors'.
  * `annotate` turns on label editing (see attachAnnotating). `figureName` puts journal-style figure
  * downloads (SVG, PNG 600 dpi) of the shown view in the modebar.
  */
