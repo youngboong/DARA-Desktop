@@ -15,7 +15,6 @@ import {
 } from './quickRanking.mjs';
 import { viewChangeFromRelayout } from './plotNavigation.mjs';
 import { addAnchor, anchorError, curveWarnings, pchip, removeAnchor } from './backgroundAnchors.mjs';
-import { BackgroundCurvePanel } from './BackgroundEditor';
 
 const Plot = Loadable({ loader: () => import('./RefinementPlotly'), loading: () => <div className="dara-qr-plot-area" /> });
 const URL = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8001/api';
@@ -1055,40 +1054,50 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
               <span>{previewRow
                 ? <><i className="dara-qr-preview-mark" style={{ borderColor: previewColor }} aria-hidden="true" />{'Preview '}
                   <b><ChemicalFormula formula={previewRow.formula} /></b>{`, ${previewRow.sourceLabel}`}</>
-                : null}</span>
+                : pointsEdit ? 'Drag points · click curve to add · Alt+click to delete' : null}</span>
               <span className="dara-qr-plot-tools">
                 {zoom.range || Array.isArray(zoom.y) ? <Button size="small" icon={<ZoomOutOutlined />} onClick={wholePattern}>Whole pattern</Button> : null}
-                {/* What the plot shows: the net pattern, the measured one with its background, or what the selected phases leave (one choice). */}
-                <Radio.Group size="small" optionType="button" aria-label="Plot view" disabled={Boolean(points)} value={plotView}
-                  onChange={event => showView(event.target.value)}
-                  options={[
-                    ...(backgroundTraces(data.background) ? [{ value: 'measured', label: <Tooltip title="With the background curve: drag the curve to edit it">Measured</Tooltip> }] : []),
-                    { value: 'net', label: <Tooltip title="Background removed">Net</Tooltip> },
-                    { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'What the selected phases leave' : 'Select phases first'}>Residual</Tooltip> }]} />
-                {ka2Offered ? <Tooltip title={plotView === 'residual' ? 'Display only (Measured / Net views)' : 'Rachinger Kα2 stripping (display only)'}>
-                  <Checkbox checked={stripKa2} disabled={plotView === 'residual'} onChange={event => setStripKa2(event.target.checked)}>Strip Kα2</Checkbox>
-                </Tooltip> : null}
-                {/* One Background control: the method (automatic, granularity / bending, manual points), rank again. */}
-                {data.background?.settings ? <Popover trigger="click" placement="bottomRight" title="Background" open={backgroundOpen && !points}
-                  onOpenChange={value => { setBackgroundOpen(value); if (!value) setBackgroundPreview(null); }}
-                  content={<BackgroundForm key={data.job_id} initial={data.background.settings} jobId={data.job_id} onPreview={setBackgroundPreview}
-                    open={backgroundOpen && !points} onClose={closeBackground}
-                    onShow={backgroundTraces(data.background) ? () => showView('measured') : null}
-                    onManual={backgroundTraces(data.background) ? () => { setBackgroundOpen(false); setBackgroundPreview(null); startPoints(); } : null}
-                    onAccept={settings => {
-                      setBackgroundOpen(false);
-                      setBackgroundPreview(null);
-                      setShowBackground(true);
-                      quick.rankWithBackground(settings);
-                    }} />}>
-                  <Button size="small" disabled={Boolean(points)} aria-haspopup="dialog">
-                    {points ? 'Background: editing points' : backgroundLabel(data.background.settings)} <DownOutlined /></Button>
-                </Popover> : null}
+                {pointsEdit ? <>
+                  {(() => {
+                    const issues = [pointsError, ...pointWarnings, ...(shownCurve?.error ? [`Curve preview unavailable: ${shownCurve.error}`] : [])].filter(Boolean);
+                    return issues.length ? <Tooltip title={issues.join(' · ')}><WarningOutlined style={{ color: pointsError ? 'var(--dara-fail)' : 'var(--dara-review)' }} /></Tooltip> : null;
+                  })()}
+                  <Tooltip title={pointsError || null}>
+                    <Button size="small" type="primary" disabled={Boolean(pointsError)} onClick={() => rankWithPoints(points.anchors)}>Confirm and re-rank</Button>
+                  </Tooltip>
+                  {!automatic ? <Button size="small" onClick={backToAutomatic}>Auto</Button> : null}
+                  <Button size="small" onClick={() => setPoints(null)}>Cancel</Button>
+                </> : <>
+                  {/* What the plot shows: the measured pattern with its background, the net pattern, or the residual. */}
+                  <Radio.Group size="small" optionType="button" aria-label="Plot view" value={plotView}
+                    onChange={event => showView(event.target.value)}
+                    options={[
+                      ...(backgroundTraces(data.background) ? [{ value: 'measured', label: <Tooltip title="With the background curve: drag the curve to edit it">Measured</Tooltip> }] : []),
+                      { value: 'net', label: <Tooltip title="Background removed">Net</Tooltip> },
+                      { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'What the selected phases leave' : 'Select phases first'}>Residual</Tooltip> }]} />
+                  {ka2Offered ? <Tooltip title={plotView === 'residual' ? 'Display only (Measured / Net views)' : 'Rachinger Kα2 stripping (display only)'}>
+                    <Checkbox checked={stripKa2} disabled={plotView === 'residual'} onChange={event => setStripKa2(event.target.checked)}>Strip Kα2</Checkbox>
+                  </Tooltip> : null}
+                  {/* One Background control: the method (automatic, granularity / bending, manual points), rank again. */}
+                  {data.background?.settings ? <Popover trigger="click" placement="bottomRight" title="Background" open={backgroundOpen}
+                    onOpenChange={value => { setBackgroundOpen(value); if (!value) setBackgroundPreview(null); }}
+                    content={<BackgroundForm key={data.job_id} initial={data.background.settings} jobId={data.job_id} onPreview={setBackgroundPreview}
+                      open={backgroundOpen} onClose={closeBackground}
+                      onShow={backgroundTraces(data.background) ? () => showView('measured') : null}
+                      onManual={backgroundTraces(data.background) ? () => { setBackgroundOpen(false); setBackgroundPreview(null); startPoints(); } : null}
+                      onAccept={settings => {
+                        setBackgroundOpen(false);
+                        setBackgroundPreview(null);
+                        setShowBackground(true);
+                        quick.rankWithBackground(settings);
+                      }} />}>
+                    <Button size="small" aria-haspopup="dialog">
+                      {backgroundLabel(data.background.settings)} <DownOutlined /></Button>
+                  </Popover> : null}
+                </>}
               </span>
             </div>
-            {/* While the base points are edited their list sits beside the plot, so a drag never moves the plot. */}
-            {data.profile ? <div className={points ? 'dara-plot-with-side' : undefined}><div className="dara-plot-main">
-            <Plot data={traces} useResizeHandler xBounds={bounds} onClick={onPlotClick} anchorEdit={pointsEdit || curveEdit}
+            {data.profile ? <Plot data={traces} useResizeHandler xBounds={bounds} onClick={onPlotClick} anchorEdit={pointsEdit || curveEdit}
               onDoubleClick={onDoubleClick} onRelayout={onRelayout}
               className="dara-qr-plot-area" style={{ width: '100%' }}
               layout={{
@@ -1101,15 +1110,7 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
                 yaxis: { ...AXIS, title: { ...AXIS.title, text: withBackground ? 'Intensity (counts)' : showResidual && left ? 'Residual (counts)' : 'Net intensity (counts)', standoff: 8 },
                   rangemode: 'tozero', ...(shownY ? { range: [...shownY], autorange: false } : {}) },
               }}
-              config={PLOT_CONFIG} /></div>
-            {pointsEdit ? <BackgroundCurvePanel side anchors={points.anchors} selected={points.selected}
-              onChange={pointsEdit.onChange} onSelect={pointsEdit.onSelect} onRemove={pointsEdit.onRemove} error={pointsError}
-              warnings={[...pointWarnings, ...(shownCurve?.error ? [`Curve preview unavailable: ${shownCurve.error}`] : [])]}
-              help="Drag a point to move it, click the curve to add one, Alt+click a point or use the list to remove one."
-              submitText="Accept and rank again" resetText="Back to automatic" canReset={!automatic}
-              resetTitle={!automatic ? 'Rank again with the automatic background (default settings)' : 'This ranking already uses the automatic background'}
-              onSubmit={() => rankWithPoints(points.anchors)} onReset={backToAutomatic} onCancel={() => setPoints(null)} /> : null}
-            </div> : null}
+              config={PLOT_CONFIG} /> : null}
           </section>
           <div className="dara-qr-toolbar">
             <label><Switch size="small" checked={quick.theoretical} onChange={quick.toggleTheoretical} />Theoretical structures</label>
