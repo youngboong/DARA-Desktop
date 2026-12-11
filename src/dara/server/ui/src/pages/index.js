@@ -1298,8 +1298,8 @@ function Submission() {
       {quick.shown ? <QuickRankingWorkspace quick={quick} onRefine={refineRanked} onIdentify={saveIdentification} alert={msgAlert}
         mismatch={wavelengthWarning} onUseRecorded={useRecorded}
         context={[watchedPattern?.name || cloneSource?.filename || null,
-          elementSummary && `Elements ${elementSummary}`, formulaSummary && `${FORMULA_LABELS[analysisMode]} ${formulaSummary}`,
-          <>Radiation {wavelengthSummary}</>, rangeSummary]} /> : null}
+          ['Elements', elementSummary], [FORMULA_LABELS[analysisMode], formulaSummary],
+          ['Radiation', wavelengthSummary], rangeSummary]} /> : null}
       <Container hidden={quick.shown}>
         <h1 className="dara-sr-only">New analysis</h1>
         {firstRun ? <p className="dara-first-run">No analyses yet. Start with the <a href="/tutorial/">tutorial</a>.</p> : null}

@@ -502,23 +502,27 @@ code {
   width: 344px; /* the three methods on one line */
 }
 
-.dara-qr-bg-form > label.dara-qr-bg-show {
-  justify-content: flex-start;
+.dara-qr-bg-form > .ant-radio-group { margin-bottom: var(--dara-space-1); }
+
+/* A slider field: its name and exact value on one line (the value can be typed), the slider under them. */
+.dara-qr-bg-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 0 var(--dara-space-2);
+  margin-top: var(--dara-space-2);
+}
+
+.dara-qr-bg-field > label { color: var(--dara-text); }
+.dara-qr-bg-field .ant-input-number { width: 56px; }
+.dara-qr-bg-field .ant-input-number-input { text-align: right; font-variant-numeric: tabular-nums; padding: 0 6px; }
+.dara-qr-bg-field .ant-slider { grid-column: 1 / -1; margin: 6px 6px 2px; }
+
+.dara-qr-bg-actions {
+  display: flex;
   align-items: center;
   gap: var(--dara-space-2);
-  margin: 0 0 var(--dara-space-2);
-  cursor: pointer;
-}
-
-.dara-qr-bg-form > label {
-  display: flex;
-  justify-content: space-between;
-  margin-top: var(--dara-space-2);
-}
-
-.dara-qr-bg-form > .ant-btn {
-  align-self: flex-start;
-  margin-top: var(--dara-space-2);
+  margin-top: var(--dara-space-3);
 }
 
 .dara-qr-bg-note {
