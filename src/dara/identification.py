@@ -201,7 +201,7 @@ class IdentificationDocument(MSONable):
         fig.add_trace(go.Scatter(x=x, y=fit.plot_data.y_obs, mode="lines", name="Observed",
                                  line=dict(color="rgba(0,0,0,.85)", width=1)))
         fig.add_trace(go.Scatter(x=x, y=bkg, mode="lines", name="Background", hoverinfo="skip",
-                                 line=dict(color="#c8c8c8", width=1)))
+                                 line=dict(color="#c99a2e", width=1.5)))
 
         def sticks(tt, base, top):  # vertical lines as one trace: bottom, top, gap per line
             return np.repeat(tt, 3), np.column_stack([base, top, np.full(np.shape(tt), np.nan)]).ravel()

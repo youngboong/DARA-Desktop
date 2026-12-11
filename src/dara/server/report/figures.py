@@ -35,6 +35,11 @@ FONT_SIZE = 8
 EXCLUDED_LABEL = "Excluded from refinement"
 
 
+def _font_size(width_mm: float) -> float:
+    """Axis/tick font size (pt): 8 pt at single column (85 mm), scaling to 10 pt at double column (170 mm)."""
+    return round(FONT_SIZE + 2.0 * min(max((float(width_mm) - 85.0) / 85.0, 0.0), 1.0), 1)
+
+
 def _default_label(name: str) -> str:
     """Figure label of a phase: name, formula and space group ("Zincite, ZnO (*P*6₃*mc*)"; the name
     left out when it is the formula), in mathtext with the text font (Arial has no Unicode subscript
@@ -154,10 +159,10 @@ def radiation_text(wavelength) -> str | None:
         return f"{name} Kα" if name in {"Cu", "Co", "Cr", "Fe", "Mo", "Ag"} else None
 
 
-def _rc() -> dict:
-    """Matplotlib settings of every figure: Arial 8 pt, inward ticks on all sides, no grid."""
+def _rc(font_size: float = FONT_SIZE) -> dict:
+    """Matplotlib settings of every figure: Arial scaled by width, inward ticks on all sides, no grid."""
     return {
-        "font.size": FONT_SIZE,
+        "font.size": font_size,
         "font.family": "sans-serif",
         "font.sans-serif": FONT_FAMILY,
         "axes.linewidth": 0.6,
@@ -382,18 +387,21 @@ def pattern_figure(
         scale = float(y.max() - y.min()) if normalize else common
         shown.append((x, (y - y.min()) / (scale or 1.0) + index * STACK_STEP, float(y.min()), scale or 1.0, pattern))
 
+    font_size = _font_size(width_mm)
+    label_size = font_size - 1.0
+    font_scale = font_size / FONT_SIZE
     n_phases = len(phases)
     n_strips = n_phases if bars else 0
     legend_rows = n_phases if n_phases and (names != "strips" or not bars) else 0  # strip names need the strips
-    strip_mm = STRIP_MM + (0.0 if legend_rows else STRIP_LABEL_MM)
-    head_mm = HEAD_MM + LEGEND_ROW_MM * legend_rows  # the legend sits above the top pattern
-    stack_mm = width_mm * 0.55 * min(1 + 0.35 * (len(shown) - 1), 3.0) + LEGEND_ROW_MM * legend_rows
+    strip_mm = STRIP_MM + (0.0 if legend_rows else STRIP_LABEL_MM * font_scale)
+    head_mm = HEAD_MM + LEGEND_ROW_MM * font_scale * legend_rows  # the legend sits above the top pattern
+    stack_mm = width_mm * 0.55 * min(1 + 0.35 * (len(shown) - 1), 3.0) + LEGEND_ROW_MM * font_scale * legend_rows
     stack_units = (len(shown) - 1) * STACK_STEP + 1
     unit_mm = (stack_mm - head_mm) / stack_units  # mm per unit of intensity
     axes_mm = stack_mm + (GAP_MM + n_strips * strip_mm if n_strips else 0)
-    height_mm = axes_mm + MARGIN_MM
+    height_mm = axes_mm + MARGIN_MM * font_scale
     units = lambda mm: mm / unit_mm  # noqa: E731
-    deg_per_mm = (high - low) / max(width_mm - 14.0, 10.0)
+    deg_per_mm = (high - low) / max(width_mm - 14.0 * font_scale, 10.0)
     bottom = -units(GAP_MM + n_strips * strip_mm + 0.8) if n_strips else -units(1.0)
     top = stack_units + units(head_mm)
 
@@ -410,7 +418,7 @@ def pattern_figure(
 
     colors = [PHASE_COLORS[i % len(PHASE_COLORS)] for i in range(max(n_phases, 1))]
     markers = [PHASE_MARKERS[i % len(PHASE_MARKERS)] for i in range(max(n_phases, 1))]
-    with _RENDER_LOCK, matplotlib.rc_context(_rc()):
+    with _RENDER_LOCK, matplotlib.rc_context(_rc(font_size)):
         figure = Figure(figsize=(width_mm / 25.4, height_mm / 25.4), layout="constrained")
         FigureCanvasAgg(figure)
         ax = figure.add_subplot()
@@ -441,14 +449,14 @@ def pattern_figure(
                             markeredgewidth=0, color=colors[phase_index], zorder=4)
                     points.append((np.asarray(xs, float), np.asarray(ys, float) + units(0.6)))
             if pattern.get("label"):
-                # above the curve and the marks under the whole label (7 pt Arial: about 0.55 em per character)
-                start = high - (len(str(pattern["label"])) * 0.55 * (FONT_SIZE - 1) / 72 * 25.4 + 2.0) * deg_per_mm
+                # above the curve and the marks under the whole label (label_size Arial: about 0.55 em per character)
+                start = high - (len(str(pattern["label"])) * 0.55 * label_size / 72 * 25.4 + 2.0) * deg_per_mm
                 tail = x >= start
                 level = float(y[tail].max()) if tail.any() else float(y[-1])
                 level = max([level] + [height + units(1.0) for px, height in placed if px >= start])
                 texts.append(ax.annotate(
                     str(pattern["label"]).replace("$", r"\$"), (high, level), xytext=(-3, 2),
-                    textcoords="offset points", ha="right", va="bottom", fontsize=FONT_SIZE - 1, zorder=5))
+                    textcoords="offset points", ha="right", va="bottom", fontsize=label_size, zorder=5))
 
         for index, phase in enumerate(phases[:n_strips]):
             strip_top = -units(GAP_MM + index * strip_mm)
@@ -462,19 +470,19 @@ def pattern_figure(
             if not legend_rows:
                 label_y = strip_top - units(0.3)
                 ax.annotate(phase["label"], (high, label_y), xytext=(-3 - (6 if symbols else 0), 0),
-                            textcoords="offset points", ha="right", va="top", fontsize=FONT_SIZE - 1, zorder=5)
+                            textcoords="offset points", ha="right", va="top", fontsize=label_size, zorder=5)
                 if symbols:
                     ax.plot([high - 5.5 / 72 * 25.4 * deg_per_mm], [label_y - units(1.25)], linestyle="none",
                             marker=markers[index], markersize=3.2, markeredgewidth=0, color=colors[index],
                             clip_on=False, zorder=5)
         legend = None
         if legend_rows:
-            handles = [Line2D([], [], linestyle="none", marker=markers[index], markersize=3.2, markeredgewidth=0,
+            handles = [Line2D([], [], linestyle="none", marker=markers[index], markersize=3.2 * font_scale, markeredgewidth=0,
                               color=colors[index]) if symbols else
-                       Line2D([], [], linestyle="none", marker="|", markersize=7, markeredgewidth=1.2,
+                       Line2D([], [], linestyle="none", marker="|", markersize=7 * font_scale, markeredgewidth=1.2 * font_scale,
                               color=colors[index]) for index in range(n_phases)]
             legend = ax.legend(handles, [phase["label"] for phase in phases], loc="upper right", frameon=False,
-                               fontsize=FONT_SIZE - 1, handlelength=0.8, handletextpad=0.5, borderaxespad=0.4,
+                               fontsize=label_size, handlelength=0.8, handletextpad=0.5, borderaxespad=0.4,
                                labelspacing=0.3)
 
         for start, end in _clean_ranges(excluded_ranges, low, high):
@@ -490,7 +498,7 @@ def pattern_figure(
                     continue
                 texts.append(ax.annotate(
                     text.replace("$", r"\$"), position, xytext=(0, 3), textcoords="offset points", ha="center",
-                    va="bottom", fontsize=FONT_SIZE - 1, color="black", annotation_clip=True,
+                    va="bottom", fontsize=label_size, color="black", annotation_clip=True,
                     bbox={"boxstyle": "square,pad=0.2", "fc": "white", "ec": "#c9cdc6", "lw": 0.4, "alpha": 0.85},
                     zorder=6,
                 ))
@@ -504,7 +512,7 @@ def pattern_figure(
         if hkl:
             top, written = _pattern_hkl(figure, ax, shown[-1], hkl, colors, (low, high), deg_per_mm, bottom, top,
                                         HKL_PATTERN_MAX if width_mm >= 120 else HKL_PATTERN_MAX // 2,
-                                        obstacles=list(texts), curves=points)
+                                        label_size=label_size, obstacles=list(texts), curves=points)
             texts.extend(written)
         if legend is not None:
             _clear_legend(figure, ax, legend, texts, points, bottom, top)
@@ -515,54 +523,74 @@ HKL_PATTERN_MAX = 14
 
 
 def _pattern_hkl(figure, ax, curve, candidates, colors, window, deg_per_mm, bottom, top, most,
-                 obstacles=(), curves=()):
-    """Miller indices over the top pattern's peaks, strongest first, at most ``most``: a label that
-    would cross another label, an ``obstacles`` text or a curve of ``curves`` (``(x, y)`` arrays) is
-    left out; the axis top is raised until every label fits inside the frame. Returns the new top
-    and the labels."""
+                 label_size: float = FONT_SIZE - 1, obstacles=(), curves=()):
+    """Miller indices over the top pattern's peaks, placed round-robin by phase (strongest clear line
+    per phase first) up to ``most`` so no phase in the legend is starved when its strongest line
+    collides with a neighbour's tall peak. Any label crossing another label, an ``obstacles`` text
+    or a curve of ``curves`` is left out; the axis top is raised until every kept label fits."""
     x, y = curve[0], curve[1]
     low, high = window
     same = 0.8 * deg_per_mm  # lines this close sit on one peak: its first (strongest) line only
+    per_phase_cap = max(most, 8)
+    counts: dict[int, int] = {}
     picked: list[tuple[float, float, str, int]] = []
     for position, text, phase in candidates:
-        if not low <= position <= high or any(abs(position - other) < same for other, _, _, _ in picked):
+        if not low <= position <= high or counts.get(phase, 0) >= per_phase_cap:
+            continue
+        if any(abs(position - other) < same for other, _, _, _ in picked):
             continue
         near = np.abs(x - position) <= 0.15
         height = float(y[near].max()) if near.any() else float(np.interp(position, x, y))
         picked.append((position, height, text, phase))
-        if len(picked) == 3 * most:
-            break
-    artists = [ax.annotate(text, (position, height), xytext=(0, 3), textcoords="offset points", rotation=90,
-                           ha="center", va="bottom", fontsize=FONT_SIZE - 1, zorder=5,
-                           color=colors[phase % len(colors)])
+        counts[phase] = counts.get(phase, 0) + 1
+    artists = [(ax.annotate(text, (position, height), xytext=(0, 3), textcoords="offset points", rotation=90,
+                            ha="center", va="bottom", fontsize=label_size, zorder=5,
+                            color=colors[phase % len(colors)]), phase)
                for position, height, text, phase in picked]
     renderer = figure.canvas.get_renderer()
 
-    def settle(top, labels):
+    def settle(top, items):
         for _ in range(3):  # the axes height settles with the layout: measure, raise the top, measure again
             figure.canvas.draw()
             inverse = ax.transData.inverted()
-            needed = max([top] + [inverse.transform((0, label.get_window_extent(renderer).y1))[1] for label in labels])
+            needed = max([top] + [inverse.transform((0, label.get_window_extent(renderer).y1))[1] for label, _ in items])
             if needed <= top * 1.0001:
                 break
             top = needed + (needed - bottom) * 0.01
             ax.set_ylim(bottom, top)
         return top
 
-    def prune(labels):
+    def prune(items):
         figure.canvas.draw()
         taken = [text.get_window_extent(renderer) for text in obstacles]
         points = [ax.transData.transform(np.column_stack([cx, cy])) for cx, cy in curves if len(cx)]
         points = np.vstack(points) if points else np.empty((0, 2))
-        kept = []
-        for label in labels:
-            box = label.get_window_extent(renderer).padded(1.0)
-            crossed = ((points[:, 0] > box.x0) & (points[:, 0] < box.x1)
-                       & (points[:, 1] > box.y0) & (points[:, 1] < box.y1)).any()
-            if len(kept) < most and not crossed and not any(box.overlaps(other) for other in taken):
-                kept.append(label)
-                taken.append(box)
-            else:
+        queues: dict[int, list] = {}
+        for label, phase in items:
+            queues.setdefault(phase, []).append(label)
+        order = sorted(queues)  # main phase first, cycling fairly across all phases
+        kept: list[tuple] = []
+        while len(kept) < most and any(queues.values()):
+            progressed = False
+            for phase in order:
+                if len(kept) >= most:
+                    break
+                queue = queues[phase]
+                while queue:
+                    label = queue.pop(0)
+                    box = label.get_window_extent(renderer).padded(1.0)
+                    crossed = ((points[:, 0] > box.x0) & (points[:, 0] < box.x1)
+                               & (points[:, 1] > box.y0) & (points[:, 1] < box.y1)).any()
+                    if not crossed and not any(box.overlaps(other) for other in taken):
+                        kept.append((label, phase))
+                        taken.append(box)
+                        progressed = True
+                        break
+                    label.remove()
+            if not progressed:
+                break
+        for queue in queues.values():
+            for label in queue:
                 label.remove()
         return kept
 
@@ -571,7 +599,8 @@ def _pattern_hkl(figure, ax, curve, candidates, colors, window, deg_per_mm, bott
     artists = prune(artists)
     ax.set_ylim(bottom, start)  # room for the labels kept only
     top = settle(start, artists)
-    return top, prune(artists)
+    artists = prune(artists)
+    return top, [label for label, _ in artists]
 
 
 def _clear_legend(figure, ax, legend, texts, points, bottom, top) -> None:
@@ -668,8 +697,10 @@ def fit_figure(
     from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 
     width_in = width_mm / 25.4
+    font_size = _font_size(width_mm)
+    label_size = font_size - 1.0
     colors = [PHASE_COLORS[i % len(PHASE_COLORS)] for i in range(max(len(names), 1))]
-    with _RENDER_LOCK, matplotlib.rc_context(_rc()):
+    with _RENDER_LOCK, matplotlib.rc_context(_rc(font_size)):
         figure = Figure(figsize=(width_in, width_in * HEIGHT_RATIO), layout="constrained")
         FigureCanvasAgg(figure)
         ax = figure.add_subplot()
@@ -730,14 +761,14 @@ def fit_figure(
             handles.append(Patch(facecolor="#d9d9d9", alpha=0.6, lw=0))
             legend_labels.append(EXCLUDED_LABEL)
         legend = ax.legend(
-            handles, legend_labels, loc="upper right", frameon=False, fontsize=FONT_SIZE - 1,
+            handles, legend_labels, loc="upper right", frameon=False, fontsize=label_size,
             handlelength=1.4, borderaxespad=0.5, labelspacing=0.3,
             ncols=2 if width_mm < 120 and len(handles) > 5 else 1,
         )
 
         if hkl_labels:
             _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calculated,
-                             (low, high), width_in, bottom, top_limit)
+                             (low, high), width_in, bottom, top_limit, label_size=label_size)
 
         for note in annotations or ():
             try:  # stored task data: a damaged entry is left out, never fails the figure
@@ -748,7 +779,7 @@ def fit_figure(
             ax.annotate(
                 text.replace("$", r"\$"), position,
                 xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                fontsize=FONT_SIZE - 1, color="black", annotation_clip=True,
+                fontsize=label_size, color="black", annotation_clip=True,
                 # as on the web plot: a light label box keeps the text readable over the curves
                 bbox={"boxstyle": "square,pad=0.2", "fc": "white", "ec": "#c9cdc6", "lw": 0.4, "alpha": 0.85}, zorder=6,
             )
@@ -757,12 +788,11 @@ def fit_figure(
 
 
 def _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calculated,
-                     window, width_in, bottom, top_limit) -> None:
+                     window, width_in, bottom, top_limit, label_size: float = FONT_SIZE - 1) -> None:
     """Miller indices above the strongest reflections. Each label stands on the highest curve
     under it, the axis top is raised until every label fits inside the frame, and
     a label that would cross the legend or a stronger label is left out (strongest first)."""
     low, high = window
-    label_size = FONT_SIZE - 1
     # A vertical label is about one line wide: keep label centres that far apart.
     min_gap = (high - low) * label_size * 1.3 / (width_in * 72 * 0.86)
     top = np.fmax(observed, calculated)

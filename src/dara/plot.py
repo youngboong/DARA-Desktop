@@ -253,7 +253,7 @@ def visualize(
             x=plot_data.x,
             y=plot_data.y_bkg,
             mode="lines",
-            line=dict(color="#8c8c8c", width=1, dash="dash"),
+            line=dict(color="#c99a2e", width=1.2, dash="dash"),
             name="Background",
             opacity=0.8,
         )

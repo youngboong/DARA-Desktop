@@ -58,6 +58,9 @@ assert.equal(radiationLabel({}), null);
   assert.equal(figure.data[1].line.color, FIGURE_COLORS[0]);
   assert.equal(figure.layout.yaxis.title.text, 'Intensity (a.u.)');
   assert.equal(figure.layout.xaxis.title.text, '2θ (°)');
+  // Default 170 mm double-column scales font up from 8 pt (85 mm) to 10 pt.
+  assert(Math.abs(figure.layout.font.size - 10 * 96 / 72) < 1e-9, '10 pt at 170 mm');
+  assert(Math.abs(figure.layout.legend.font.size - 9 * 96 / 72) < 1e-9, '9 pt legend at 170 mm');
 }
 console.log('figure export passed.');
 

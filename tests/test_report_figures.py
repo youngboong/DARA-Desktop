@@ -324,3 +324,43 @@ def test_hydroxide_groups_are_written_oh():
 
     assert hydroxide("La(HO)3") == "La(OH)3" and hydroxide("LiHO") == "LiOH" and hydroxide("ZnO") == "ZnO"
     assert tidy_formula("La(HO)3") == "La(OH)3"
+
+
+def test_font_size_scales_with_width_and_minor_phase_not_starved_at_85mm():
+    from dara.server.report.figures import _font_size, interleaved_hkl, pattern_figure
+
+    assert _font_size(85.0) == 8.0
+    assert _font_size(170.0) == 10.0
+
+    # Phase 0 has a giant peak at 27.4°; Phase 1's strongest line at 28.5° sits on its flank (collides at 85 mm),
+    # while Phase 1 has a clear peak at 58.3° and Phase 2 has many clear peaks. Phase 1 must still be labelled.
+    x = np.linspace(10, 100, 1800)
+    y = (
+        10.0
+        + 1000 * np.exp(-0.5 * ((x - 27.4) / 0.25) ** 2)
+        + 400 * np.exp(-0.5 * ((x - 33.2) / 0.25) ** 2)
+        + 300 * np.exp(-0.5 * ((x - 46.3) / 0.25) ** 2)
+        + 120 * np.exp(-0.5 * ((x - 28.5) / 0.25) ** 2)
+        + 150 * np.exp(-0.5 * ((x - 58.3) / 0.25) ** 2)
+        + 200 * np.exp(-0.5 * ((x - 20.3) / 0.25) ** 2)
+        + 150 * np.exp(-0.5 * ((x - 15.4) / 0.25) ** 2)
+        + 140 * np.exp(-0.5 * ((x - 31.0) / 0.25) ** 2)
+        + 130 * np.exp(-0.5 * ((x - 41.5) / 0.25) ** 2)
+        + 120 * np.exp(-0.5 * ((x - 62.3) / 0.25) ** 2)
+    )
+    strips = [
+        {"label": "Bi2O3", "two_theta": [27.4, 33.2, 46.3], "intensity": [100, 40, 30]},
+        {"label": "VBiO4", "two_theta": [28.5, 58.3], "intensity": [100, 60]},
+        {"label": "V2O5", "two_theta": [20.3, 15.4, 31.0, 41.5, 62.3], "intensity": [100, 75, 70, 65, 60]},
+    ]
+    hkl = interleaved_hkl([
+        [(27.4, "(120)"), (33.2, "(200)"), (46.3, "(041)")],
+        [(28.5, "(112)"), (58.3, "(312)")],
+        [(20.3, "(001)"), (15.4, "(200)"), (31.0, "(400)"), (41.5, "(002)"), (62.3, "(710)")],
+    ])
+    svg_85 = pattern_figure([{"x": x, "y": y, "label": None}], strips, fmt="svg", width_mm=85, hkl=hkl).decode("utf-8")
+    svg_170 = pattern_figure([{"x": x, "y": y, "label": None}], strips, fmt="svg", width_mm=170, hkl=hkl).decode("utf-8")
+    assert "(312)" in svg_85 or "(112)" in svg_85, "Phase 1 must not be starved to 0 labels at 85 mm"
+    assert "(120)" in svg_85 and "(001)" in svg_85
+    assert "font: 10px" in svg_170 or "font-size: 10px" in svg_170 or "10px" in svg_170
+    assert "font: 8px" in svg_85 or "font-size: 8px" in svg_85 or "8px" in svg_85

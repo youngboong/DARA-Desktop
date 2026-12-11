@@ -30,13 +30,14 @@ export function radiationLabel(meta) {
 }
 
 const font = (points, color = BLACK) => ({ family: FIGURE_FONT, size: points * PT, color });
+const baseFontPt = widthMm => Math.round((8 + 2 * Math.min(Math.max((widthMm - 85) / 85, 0), 1)) * 10) / 10;
 
-function frameAxis(axis, title) {
+function frameAxis(axis, title, pts = 8) {
   return {
     ...axis,
     showgrid: false, zeroline: false, showline: true, linecolor: BLACK, linewidth: 0.75, mirror: 'ticks',
-    ticks: 'inside', ticklen: 4, tickwidth: 0.75, tickcolor: BLACK, tickfont: font(8),
-    title: title === undefined ? axis?.title : { text: title, font: font(8), standoff: 4 },
+    ticks: 'inside', ticklen: 4, tickwidth: 0.75, tickcolor: BLACK, tickfont: font(pts),
+    title: title === undefined ? axis?.title : { text: title, font: font(pts), standoff: 4 },
   };
 }
 
@@ -77,6 +78,8 @@ export function publicationFigure(data, layout, { widthMm = FIGURE_WIDTHS.double
   });
   const width = Math.round(widthMm * PX_PER_MM);
   const height = Math.round(width * HEIGHT_RATIO);
+  const axisPt = baseFontPt(widthMm);
+  const labelPt = axisPt - 1;
   const counts = layout?.meta?.counts;
   const radiation = radiationLabel(layout?.meta);
   const twoTheta = radiation ? `2θ (°, ${radiation})` : '2θ (°)';
@@ -86,32 +89,32 @@ export function publicationFigure(data, layout, { widthMm = FIGURE_WIDTHS.double
   const shown = {
     ...rest,
     width, height, autosize: false,
-    font: font(8), paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
-    // Room left of the axis for the Bragg-row names (7 pt, about 0.55 em per character).
-    margin: { l: Math.max(58, ...rowNames.map(text => Math.ceil(16 + 0.55 * 7 * PT * text.length))), r: 10, t: layout?.xaxis3 ? 40 : 10, b: 40, pad: 0 },
+    font: font(axisPt), paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
+    // Room left of the axis for the Bragg-row names (labelPt, about 0.55 em per character).
+    margin: { l: Math.max(Math.round(58 * (axisPt / 8)), ...rowNames.map(text => Math.ceil(16 + 0.55 * labelPt * PT * text.length))), r: 10, t: layout?.xaxis3 ? Math.round(40 * (axisPt / 8)) : 10, b: Math.round(40 * (axisPt / 8)), pad: 0 },
     showlegend: true,
     legend: { x: 0.99, xanchor: 'right', y: 0.99, yanchor: 'top', xref: 'paper', yref: 'paper', orientation: 'v',
-      bgcolor: 'rgba(0,0,0,0)', borderwidth: 0, font: font(7), tracegroupgap: 0 },
-    xaxis: frameAxis(layout?.xaxis, lower === 'xaxis' ? twoTheta : ''),
-    yaxis: frameAxis(layout?.yaxis, counts === false ? 'Intensity (a.u.)' : 'Intensity (counts)'),
-    // Bragg-row names and hkl labels at 7 pt; the hkl labels in black, the row names in their phase colour.
-    annotations: (layout?.annotations || []).map(item => ({ ...item, font: font(7, item.textangle === -90 ? BLACK : item.font?.color || BLACK) })),
+      bgcolor: 'rgba(0,0,0,0)', borderwidth: 0, font: font(labelPt), tracegroupgap: 0 },
+    xaxis: frameAxis(layout?.xaxis, lower === 'xaxis' ? twoTheta : '', axisPt),
+    yaxis: frameAxis(layout?.yaxis, counts === false ? 'Intensity (a.u.)' : 'Intensity (counts)', axisPt),
+    // Bragg-row names and hkl labels at labelPt; the hkl labels in black, the row names in their phase colour.
+    annotations: (layout?.annotations || []).map(item => ({ ...item, font: font(labelPt, item.textangle === -90 ? BLACK : item.font?.color || BLACK) })),
     // Excluded ranges stay; peak and selection marks are screen-only.
     shapes: (layout?.shapes || []).filter(shape => shape.type === 'rect' && shape.fillcolor),
   };
-  if (layout?.xaxis2) shown.xaxis2 = frameAxis(layout.xaxis2, twoTheta);
+  if (layout?.xaxis2) shown.xaxis2 = frameAxis(layout.xaxis2, twoTheta, axisPt);
   if (layout?.yaxis2) {
     // The difference panel sits right under the pattern (the screen leaves room for the 2θ tick labels between).
     shown.yaxis = { ...shown.yaxis, domain: [0.27, 1] };
     shown.xaxis = { ...shown.xaxis, showticklabels: false };
-    shown.yaxis2 = { ...frameAxis(layout.yaxis2, 'Difference'), domain: [0, 0.22] };
+    shown.yaxis2 = { ...frameAxis(layout.yaxis2, 'Difference', axisPt), domain: [0, 0.22] };
   }
-  if (layout?.xaxis3) shown.xaxis3 = { ...frameAxis(layout.xaxis3, 'd (Å)'), mirror: false, ticks: 'inside' };
+  if (layout?.xaxis3) shown.xaxis3 = { ...frameAxis(layout.xaxis3, 'd (Å)', axisPt), mirror: false, ticks: 'inside' };
   // Bragg-row names take the phase colour of the exported rows.
   shown.annotations = shown.annotations.map(item => {
     if (item.xref !== 'paper') return item;
     const row = traces.find(trace => trace.meta === 'reflection' && String(trace.name || '').startsWith(item.text));
-    return row ? { ...item, font: font(7, row.marker.color) } : item;
+    return row ? { ...item, font: font(labelPt, row.marker.color) } : item;
   });
   return { data: traces, layout: shown, width, height };
 }
