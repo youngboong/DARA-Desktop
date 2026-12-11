@@ -49,6 +49,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.signal import peak_prominences
 
 from dara.search.prefilter import (
     PrefilterConfig,
@@ -71,6 +72,10 @@ CANONICAL_RANGES = ((1.0, 90.0), (1.0, 130.0), (1.0, 178.0))
 
 CONFIG = PrefilterConfig(scale_range=(0.98, 1.02), min_strong=2)
 TOP_GRID_POINTS = 6
+# the amount bound K reads the window maximum (+-window_hw_deg), so tens of grid points tie on it; the
+# lattice scale and shift reported (and the sticks drawn) are the tied point whose lines sit best on the
+# residual, among this many grid points (_aligned)
+TIED_GRID_POINTS = 48
 SCALE_PENALTY = 5.0
 STOP_GAIN = 0.03
 WEAK_GAIN = 0.08
@@ -88,6 +93,10 @@ NAMED_SLACK = STOP_GAIN
 VARIANT_AT_FRACTION = 0.035
 MAX_ROWS = 60
 MAX_STICKS = 60
+# an unexplained peak must stand out of its surroundings: its prominence (height above the higher of
+# the minima on either side) within +-PROMINENCE_FWHM FWHM. On 8 dataset patterns with one phase left
+# out, 3 FWHM kept every left-out phase's strongest peaks and dropped the bumps on explained tails.
+PROMINENCE_FWHM = 3.0
 
 
 # --------------------------------------------------------------------------- #
@@ -839,11 +848,34 @@ def _models(ctx: _Context, sticks, rel, points) -> np.ndarray:
     ).reshape(len(points), n)
 
 
+def _aligned(ctx: _Context, d, rel, inside, points) -> tuple:
+    """The point of ``points`` (``(K, scale, shift)``, all with the same K) whose strong lines sit best on
+    the residual: the largest sum over the lines of ``residual(K-alpha1) + 0.5 residual(K-alpha2)``, each
+    line relative to its window maximum (so every line counts alike and a K-alpha1 stick sits left of a
+    blended apex, as it should).
+
+    The scoring keeps the first grid points of a tie (the lowest lattice scales, with a compensating
+    shift); drawn there, the sticks tilt off the observed apexes (Bi2O3 at 500 C: 0.03-0.05 deg left
+    at 26 deg, 0.02-0.06 deg right at 55 deg). The score is not changed by this."""
+    if len(points) == 1:
+        return points[0]
+    strong = np.flatnonzero(inside & (rel >= CONFIG.strong_rel))
+    strong = strong[np.argsort(-rel[strong], kind="stable")][: CONFIG.max_strong]
+    _, scale, shift = (np.array(v)[:, None] for v in zip(*points))
+    pos1, _ = _positions(d[strong][None, :], scale, shift, ctx.lam1)
+    height = np.interp(pos1, ctx.x, ctx.residual)
+    if ctx.lam2:
+        pos2, _ = _positions(d[strong][None, :], scale, shift, ctx.lam2)
+        height = height + 0.5 * np.interp(pos2, ctx.x, ctx.residual)
+    top = np.interp(pos1, ctx.x, ctx.profile.window_max)
+    return points[int(np.argmax((height / np.maximum(top, 1e-12)).sum(axis=1)))]
+
+
 def _score(ctx: _Context, cand: Candidate) -> dict | None:
     two_theta, weight, d = cand.sticks
     bound = candidate_bound(
         ctx.profile, two_theta, weight, d, wavelength_a=ctx.lam1,
-        excluded_ranges=ctx.profile.excluded, config=CONFIG, top_k=TOP_GRID_POINTS,
+        excluded_ranges=ctx.profile.excluded, config=CONFIG, top_k=TIED_GRID_POINTS,
     )
     if bound["K"] is None or not bound.get("grid_top"):
         return None
@@ -854,6 +886,7 @@ def _score(ctx: _Context, cand: Candidate) -> dict | None:
     lo, hi = ctx.profile.lo, ctx.profile.hi
     inside = (two_theta > lo + CONFIG.edge_margin_deg) & (two_theta < hi - CONFIG.edge_margin_deg)
     rel = weight / weight[inside].max()
+    tied, points = points, points[:TOP_GRID_POINTS]
     amplitude = np.array([k for k, _, _ in points])
     models = _models(ctx, cand.sticks, rel, [(s, z) for _, s, z in points]) * amplitude[:, None]
     explained = np.minimum(models, ctx.residual[None, :]).sum(axis=1) / ctx.total
@@ -876,6 +909,8 @@ def _score(ctx: _Context, cand: Candidate) -> dict | None:
     visible = ok & (pos > lo + CONFIG.edge_margin_deg) & (pos < hi - CONFIG.edge_margin_deg) & ~_in_ranges(
         pos, ctx.profile.excluded, CONFIG.excluded_margin_deg) & (a * rel >= ctx.profile.floor)
     correlated = int(np.sum(visible & (np.interp(pos, ctx.x, ctx.net_window) >= 0.5 * a * rel)))
+    # reported and drawn at the tied grid point that puts the lines on the observed peaks
+    _, scale, shift = _aligned(ctx, d, rel, inside, [p for p in tied if p[0] == points[best][0]])
     return {
         "score": float(scores[best]), "explained": float(explained[best]), "amplitude": a,
         "scale": float(scale), "shift": float(shift), "matched": matched,
@@ -1208,8 +1243,11 @@ def residual_maxima(ctx: _Context, lines=()) -> list[list[float]]:
     (``peak_significance``: 8 sigma and 2 %). It is unexplained when no line of ``lines`` (the
     accepted phases' line positions) lies within max(0.1°, model FWHM), the peak list's assignment
     rule (``peak_list.observed_peak_rows``), and the residual at its apex is still above that floor.
-    ``height`` is the observed apex height. A misfit lobe on the flank of an explained peak is not a
-    peak of the pattern and is never reported."""
+    Like the peak search of a commercial search-match it must also stand out of its surroundings:
+    its prominence in the net pattern (height above the higher of the minima on either side within
+    ``PROMINENCE_FWHM`` FWHM) passes the same significance (8 sigma and 2 %), so a noise bump or a
+    shoulder on the tail of a strong peak is not a peak. ``height`` is the observed apex height. A
+    misfit lobe on the flank of an explained peak is not a peak of the pattern and is never reported."""
     from dara.export.peak_list import ASSIGN_TOLERANCE_DEG
     from dara.server.peak_significance import SIGNIFICANT_REL, SIGNIFICANT_SNR
 
@@ -1219,6 +1257,12 @@ def residual_maxima(ctx: _Context, lines=()) -> list[list[float]]:
     top = ctx.net_window if ctx.net_window is not None else profile.window_max
     rising = net > np.r_[-np.inf, net[:-1]]  # first sample of a flat top only
     index = np.flatnonzero((net >= top) & rising & (net > floor) & (ctx.residual > floor))
+    if index.size:
+        wlen = 2 * int(round(PROMINENCE_FWHM * ctx.fwhm / profile.step)) + 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # a zero prominence is an answer here, not a problem
+            prominence = peak_prominences(net, index, wlen=wlen)[0]
+        index = index[prominence >= max(SIGNIFICANT_SNR * profile.sigma, SIGNIFICANT_REL * profile.net_max)]
     lines = np.asarray(lines, dtype=float)
     if lines.size:
         tolerance = max(ASSIGN_TOLERANCE_DEG, ctx.fwhm)

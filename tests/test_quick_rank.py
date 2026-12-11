@@ -498,6 +498,51 @@ def test_combination_stops_when_no_significant_peak_is_left_unexplained():
     assert [c["formula"] for c in qr.rank(x, y, cands)["combination"]] == ["Aa", "Bb", "Cc"]
 
 
+def test_unexplained_peaks_must_stand_out_of_their_surroundings():
+    # Bi2O3 + Nb2O5 at 500 C with its suggested combination: 31.93 (a faint shoulder), 33.55 and 46.86 deg
+    # are noise bumps on the tails of explained peaks (prominence 0-5 sigma), not peaks
+    from dara.xrd import load_pattern
+
+    sticks = json.loads((DATA / "Bi2O3-Nb2O5_sticks.json").read_text())
+    cands = [qr.Candidate(source=s, formula=v["formula"], spacegroup=v["spacegroup"], path=Path("unused.cif"),
+                          sticks=tuple(np.asarray(v[k], float) for k in ("two_theta", "intensity", "d")))
+             for s, v in sticks.items()]
+    pattern = load_pattern(Path(__file__).parents[1] / "dataset/binary_reactions/Bi2O3-Nb2O5_500C_60min.xrdml")
+    left = qr.residual_step(pattern.angles, pattern.intensities, cands, list(sticks))
+    assert left["explained"] > 0.75
+    assert not [p for p in left["unexplained_peaks"] if any(abs(p[0] - t) < 0.1 for t in (31.93, 33.549, 46.86))]
+
+
+def _extra_peak(x, y, at, height, fwhm=0.1):
+    return y + np.random.default_rng(3).poisson(
+        height * np.exp(-((x - at) ** 2) / (2 * (fwhm / 2.3548) ** 2))).astype(float)
+
+
+def test_weak_real_peaks_are_still_unexplained_peaks():
+    cands = [_cand("cod:1", "Aa", A_D, A_I), _cand("cod:2", "Bb", B_D, B_I)]
+    x, y = _pattern([(A_D, A_I, 20000, 1.0), (B_D, B_I, 12000, 1.0)])
+    # a weak isolated peak (4 % of the strongest) and one on the flank of A's strongest line (21.66 deg),
+    # 0.3 deg away with a clear dip between them
+    strongest = float(_two_theta(A_D[0]))
+    y = _extra_peak(x, _extra_peak(x, y, 40.0, 800), strongest - 0.3, 1500)
+    left = qr.residual_step(x, y, cands, ["cod:1", "cod:2"])
+    found = [p[0] for p in left["unexplained_peaks"]]
+    assert any(abs(t - 40.0) < 0.05 for t in found), found
+    assert any(abs(t - (strongest - 0.3)) < 0.05 for t in found), found
+    assert len(found) == 2, found
+
+
+def test_sticks_are_drawn_where_the_lines_are():
+    # the amount bound ties over the +-0.08 deg window; drawn at the tie's lowest lattice scale (and a
+    # compensating shift) the sticks tilted up to 0.07 deg off the lines of a 0.2 deg wide pattern
+    cands = [_cand("cod:1", "Aa", A_D, A_I), _cand("cod:2", "Bb", B_D, B_I)]
+    for scale in (1.0, 0.996):
+        x, y = _pattern([(A_D, A_I, 20000, scale), (B_D, B_I, 12000, 1.0)], fwhm=0.2)
+        row = next(r for r in qr.rank(x, y, cands)["ranking"] if r["formula"] == "Aa")
+        drawn = np.array([t for t, _ in row["sticks"]])
+        assert np.abs(drawn - _two_theta(A_D, scale)).max() < 0.02, (scale, row["lattice_scale"], row["shift"])
+
+
 def test_ranking_reports_a_wavelength_mismatch_without_blocking(monkeypatch):
     import io
 
@@ -597,6 +642,34 @@ def test_reference_library_cifs_are_ranked_and_handed_on(tmp_path, monkeypatch):
     assert cif.filename.endswith(f"(lib_{item})")
 
 
+def test_bending_factor_is_a_gentle_curvature_independent_of_the_step():
+    # an amorphous halo (300 counts, 8 deg wide) under sharp peaks, measured at a fine and a coarse step
+    from dara.search.prefilter import background_settings, observed_profile
+
+    def run(step, bending):
+        x = np.arange(10.0, 90.0, step)
+        halo = 300.0 * np.exp(-0.5 * ((x - 25.0) / (8 / 2.3548)) ** 2)
+        lines = ((22, 3000), (26.5, 1500), (44, 2000), (63, 1200))
+        peaks = sum(h * np.exp(-0.5 * ((x - c) / 0.05) ** 2) for c, h in lines)
+        y = np.random.default_rng(0).poisson(200.0 + halo + peaks).astype(float)
+        profile = observed_profile(x, y, background=background_settings(
+            {"method": "sonneveld_visser", "granularity": 20, "bending_factor": bending}))
+        taken = np.clip(profile.background - 200.0, 0, None).sum() / halo.sum()  # share of the halo in the background
+        apex = [profile.net[np.argmin(np.abs(x - c))] / h for c, h in ((22, 3000), (26.5, 1500))]
+        return taken, min(apex)
+
+    for step in (0.01, 0.04):
+        taken = [run(step, b)[0] for b in (0, 0.5, 1, 5, 10)]
+        assert all(a < b for a, b in zip(taken, taken[1:])), (step, taken)  # more bending follows more of it
+        # one 0.5 step is small; 10 follows the halo
+        assert taken[1] - taken[0] < 0.25 and taken[-1] > 0.6, (step, taken)
+        assert run(step, 10)[1] > 0.85  # and still does not climb into the peaks on it
+    # roughly the same at both steps (sigma, the unit, is that of the 0.03 deg smoothed pattern)
+    assert abs(run(0.01, 5)[0] - run(0.04, 5)[0]) < 0.25
+    # stored settings of the earlier scale (0..50) are taken as the top of the new one
+    assert background_settings({"bending_factor": 50})["bending_factor"] == 10.0
+
+
 def test_sonneveld_visser_background_follows_a_curved_base_under_peaks():
     from dara.search.prefilter import background_settings, observed_profile, sonneveld_visser
 
@@ -604,17 +677,17 @@ def test_sonneveld_visser_background_follows_a_curved_base_under_peaks():
     base = 200.0 + 3000.0 * np.exp(-(x - 10.0) / 3.0) + 0.5 * (x - 10.0)  # low-angle rise
     peaks = sum(5000.0 * np.exp(-0.5 * ((x - c) / 0.06) ** 2) for c in (14.0, 31.7, 36.2, 47.5, 56.6, 62.9))
     y = base + peaks
-    curve = sonneveld_visser(y, 20, 1.0, 5.0)
+    curve = sonneveld_visser(y, 20, 1.0, 5.0, 0.02)
     under = np.zeros_like(x, bool)
     for c in (31.7, 36.2, 47.5, 56.6, 62.9):
         under |= np.abs(x - c) < 0.05
     assert np.max(np.abs(curve[under] - base[under])) < 0.05 * 5000  # does not ride up the peaks
     assert abs(curve[np.searchsorted(x, 11.0)] - base[np.searchsorted(x, 11.0)]) < 150  # follows the rise
-    assert np.all(sonneveld_visser(base, 20, 0.0, 1.0) <= base.max())
+    assert np.all(sonneveld_visser(base, 20, 0.0, 1.0, 0.02) <= base.max())
     settings = background_settings({"method": "auto"})
     assert settings == {"method": "sonneveld_visser", "granularity": 20, "bending_factor": 0.0, "anchors": None}
     for bad in ({"method": "magic"}, {"granularity": 1}, {"bending_factor": -1}, {"colour": 1},
-                {"anchors": [[20, 1]]}):
+                {"bending_factor": 51}, {"anchors": [[20, 1]]}):
         with pytest.raises(ValueError):
             background_settings(bad)
     flat = background_settings({"anchors": [[10.0, 100.0], [80.0, 100.0]]})

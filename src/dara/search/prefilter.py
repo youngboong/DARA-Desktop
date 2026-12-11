@@ -174,6 +174,14 @@ BACKGROUND_METHODS = ("rolling_minimum", "sonneveld_visser")
 DEFAULT_BACKGROUND_METHOD = "sonneveld_visser"
 DEFAULT_GRANULARITY = 20
 DEFAULT_BENDING_FACTOR = 0.0
+# bending factor b lets the background curve down by up to b * BENDING_CURVATURE noise sigmas per deg^2,
+# whatever the step and granularity. Measured 2026-12-11 (granularity 20; steps 0.005, 0.011, 0.044 deg):
+# b = 10 keeps 76-90 % of the net intensity of three real patterns and takes at most 10 % of the median
+# strong peak, and follows 73-85 % of a 300-count, 8 deg wide amorphous halo; each 0.5 changes the
+# result by a few %. Before, b counted sigma per base point, so the curve could rise b * sigma * n^2 / 8
+# over n base points: b = 1 already removed 56 % of the net intensity at 0.011 deg steps.
+BENDING_CURVATURE = 0.1
+MAX_BENDING_FACTOR = 10.0
 SV_MAX_ITERATIONS = 5000
 
 
@@ -182,7 +190,9 @@ def background_settings(raw=None) -> dict:
 
     ``method``: "auto" (the default method), "rolling_minimum" (running minimum over
     ``PrefilterConfig.bkg_window_deg``, then a running mean) or "sonneveld_visser".
-    ``granularity`` (2..200) and ``bending_factor`` (0..50) belong to Sonneveld & Visser.
+    ``granularity`` (base point spacing in data points, HighScore's convention; 2..200) and
+    ``bending_factor`` (0..10; up to 50 is accepted and taken as 10, the scale before
+    ``BENDING_CURVATURE``) belong to Sonneveld & Visser.
     ``anchors``: optional user base points ``[[2theta, y], ...]`` (2..40, increasing) whose PCHIP
     curve (``background_curve.curve``) replaces the automatic one. Raises ``ValueError``.
     """
@@ -206,11 +216,12 @@ def background_settings(raw=None) -> dict:
         from dara.background_curve import validate_anchors
 
         anchors = validate_anchors(anchors, lo=-math.inf, hi=math.inf)
-    return {"method": method, "granularity": int(round(granularity)), "bending_factor": float(bending),
+    return {"method": method, "granularity": int(round(granularity)),
+            "bending_factor": min(float(bending), MAX_BENDING_FACTOR),
             "anchors": anchors}
 
 
-def sonneveld_visser(y, granularity: int, bending_factor: float, sigma: float) -> np.ndarray:
+def sonneveld_visser(y, granularity: int, bending_factor: float, sigma: float, step: float) -> np.ndarray:
     """Background of ``y`` (equally spaced samples) by the method of Sonneveld & Visser.
 
     E. J. Sonneveld & J. W. Visser, J. Appl. Cryst. 8 (1975) 1-7. The paper's text was not
@@ -219,9 +230,11 @@ def sonneveld_visser(y, granularity: int, bending_factor: float, sigma: float) -
     crystalimpact.com/match/help/idh_rawdata-proc_backgr_subtr.htm): every ``granularity``-th
     point is a base point; repeatedly, a base point that lies above the mean of its two neighbours
     by more than the allowed bending is replaced by that mean, until none changes; a cubic spline
-    through the base points is the background. The allowed bending is ``bending_factor`` times
-    the pattern's noise ``sigma`` (DARA's unit for it: 0 gives the stiffest curve). The end points
-    start at the lowest value of their first/last interval.
+    through the base points is the background. The allowed bending is a curvature: the curve may
+    bend down by ``bending_factor * BENDING_CURVATURE`` times the pattern's noise ``sigma`` per deg^2
+    (``step``: degrees per sample), i.e. a base point may stand that much (times half the squared
+    base point spacing) above the mean of its neighbours (DARA's unit for it: 0 gives the stiffest
+    curve). The end points start at the lowest value of their first/last interval.
     """
     from scipy.interpolate import CubicSpline
 
@@ -234,7 +247,9 @@ def sonneveld_visser(y, granularity: int, bending_factor: float, sigma: float) -
         return np.full(n, float(np.min(y)))
     base[0] = float(np.min(y[: stride + 1]))
     base[-1] = float(np.min(y[max(0, n - 1 - stride):]))
-    allowance = float(bending_factor) * (float(sigma) if np.isfinite(sigma) else 0.0)
+    spacing = stride * float(step)
+    noise = float(sigma) if np.isfinite(sigma) else 0.0
+    allowance = 0.5 * float(bending_factor) * BENDING_CURVATURE * noise * spacing ** 2
     for _ in range(SV_MAX_ITERATIONS):
         mean = 0.5 * (base[:-2] + base[2:])
         high = base[1:-1] > mean + allowance
@@ -288,7 +303,7 @@ def observed_profile(
 
         background = curve(settings["anchors"], x)
     elif settings.get("method") == "sonneveld_visser":
-        background = sonneveld_visser(ys, settings["granularity"], settings["bending_factor"], sigma)
+        background = sonneveld_visser(ys, settings["granularity"], settings["bending_factor"], sigma, step)
     else:
         width = max(5, round(config.bkg_window_deg / step))
         background = uniform_filter1d(minimum_filter1d(ys, width, mode="nearest"), width, mode="nearest")
