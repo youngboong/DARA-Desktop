@@ -642,6 +642,34 @@ def test_reference_library_cifs_are_ranked_and_handed_on(tmp_path, monkeypatch):
     assert cif.filename.endswith(f"(lib_{item})")
 
 
+def test_bending_factor_is_a_gentle_curvature_independent_of_the_step():
+    # an amorphous halo (300 counts, 8 deg wide) under sharp peaks, measured at a fine and a coarse step
+    from dara.search.prefilter import background_settings, observed_profile
+
+    def run(step, bending):
+        x = np.arange(10.0, 90.0, step)
+        halo = 300.0 * np.exp(-0.5 * ((x - 25.0) / (8 / 2.3548)) ** 2)
+        lines = ((22, 3000), (26.5, 1500), (44, 2000), (63, 1200))
+        peaks = sum(h * np.exp(-0.5 * ((x - c) / 0.05) ** 2) for c, h in lines)
+        y = np.random.default_rng(0).poisson(200.0 + halo + peaks).astype(float)
+        profile = observed_profile(x, y, background=background_settings(
+            {"method": "sonneveld_visser", "granularity": 20, "bending_factor": bending}))
+        taken = np.clip(profile.background - 200.0, 0, None).sum() / halo.sum()  # share of the halo in the background
+        apex = [profile.net[np.argmin(np.abs(x - c))] / h for c, h in ((22, 3000), (26.5, 1500))]
+        return taken, min(apex)
+
+    for step in (0.01, 0.04):
+        taken = [run(step, b)[0] for b in (0, 0.5, 1, 5, 10)]
+        assert all(a < b for a, b in zip(taken, taken[1:])), (step, taken)  # more bending follows more of it
+        # one 0.5 step is small; 10 follows the halo
+        assert taken[1] - taken[0] < 0.25 and taken[-1] > 0.6, (step, taken)
+        assert run(step, 10)[1] > 0.85  # and still does not climb into the peaks on it
+    # roughly the same at both steps (sigma, the unit, is that of the 0.03 deg smoothed pattern)
+    assert abs(run(0.01, 5)[0] - run(0.04, 5)[0]) < 0.25
+    # stored settings of the earlier scale (0..50) are taken as the top of the new one
+    assert background_settings({"bending_factor": 50})["bending_factor"] == 10.0
+
+
 def test_sonneveld_visser_background_follows_a_curved_base_under_peaks():
     from dara.search.prefilter import background_settings, observed_profile, sonneveld_visser
 
@@ -649,17 +677,17 @@ def test_sonneveld_visser_background_follows_a_curved_base_under_peaks():
     base = 200.0 + 3000.0 * np.exp(-(x - 10.0) / 3.0) + 0.5 * (x - 10.0)  # low-angle rise
     peaks = sum(5000.0 * np.exp(-0.5 * ((x - c) / 0.06) ** 2) for c in (14.0, 31.7, 36.2, 47.5, 56.6, 62.9))
     y = base + peaks
-    curve = sonneveld_visser(y, 20, 1.0, 5.0)
+    curve = sonneveld_visser(y, 20, 1.0, 5.0, 0.02)
     under = np.zeros_like(x, bool)
     for c in (31.7, 36.2, 47.5, 56.6, 62.9):
         under |= np.abs(x - c) < 0.05
     assert np.max(np.abs(curve[under] - base[under])) < 0.05 * 5000  # does not ride up the peaks
     assert abs(curve[np.searchsorted(x, 11.0)] - base[np.searchsorted(x, 11.0)]) < 150  # follows the rise
-    assert np.all(sonneveld_visser(base, 20, 0.0, 1.0) <= base.max())
+    assert np.all(sonneveld_visser(base, 20, 0.0, 1.0, 0.02) <= base.max())
     settings = background_settings({"method": "auto"})
     assert settings == {"method": "sonneveld_visser", "granularity": 20, "bending_factor": 0.0, "anchors": None}
     for bad in ({"method": "magic"}, {"granularity": 1}, {"bending_factor": -1}, {"colour": 1},
-                {"anchors": [[20, 1]]}):
+                {"bending_factor": 51}, {"anchors": [[20, 1]]}):
         with pytest.raises(ValueError):
             background_settings(bad)
     flat = background_settings({"anchors": [[10.0, 100.0], [80.0, 100.0]]})

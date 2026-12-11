@@ -865,7 +865,8 @@ def _aligned(ctx: _Context, d, rel, inside, points) -> tuple:
     pos1, _ = _positions(d[strong][None, :], scale, shift, ctx.lam1)
     height = np.interp(pos1, ctx.x, ctx.residual)
     if ctx.lam2:
-        height = height + 0.5 * np.interp(_positions(d[strong][None, :], scale, shift, ctx.lam2)[0], ctx.x, ctx.residual)
+        pos2, _ = _positions(d[strong][None, :], scale, shift, ctx.lam2)
+        height = height + 0.5 * np.interp(pos2, ctx.x, ctx.residual)
     top = np.interp(pos1, ctx.x, ctx.profile.window_max)
     return points[int(np.argmax((height / np.maximum(top, 1e-12)).sum(axis=1)))]
 
