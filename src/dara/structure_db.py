@@ -489,8 +489,9 @@ class CODDatabase(StructureDatabase):
 
     #: Concurrent connections to the COD server. 4 gave 2.3 CIF/s through this path, 12 gave 6.0/s (2026-12, mirror),
     #: 16/s once the connections were kept alive (parsing is ~2 ms per CIF, not the limit);
-    #: 12 keeps most of the gain without hammering a free academic service. rsync stays the bulk path.
-    MAX_WORKERS = 12
+    #: 12 got this PC's connections refused by both COD servers for hours (2026-12-10), so 6.
+    #: rsync stays the bulk path.
+    MAX_WORKERS = 6
     #: Pause (seconds) a worker makes before each request.
     REQUEST_DELAY_S = 0.2
     #: Stop downloading after this many consecutive failed (non-404) downloads.
