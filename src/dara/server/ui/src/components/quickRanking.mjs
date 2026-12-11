@@ -312,10 +312,10 @@ export function curveAt(profile, at) {
 }
 
 /**
- * Markers above the unexplained peaks: a small open ring `pad` above the shown `profile` at each
- * peak's 2θ (the server reports the observed peak's apex, so the marker sits on that peak and never
- * on a neighbour's flank); the `selected` peak (its 2θ) is a filled ring in the interactive colour.
- * `meta: 'unexplained'` identifies them on click.
+ * Markers above the unexplained peaks: a small downward triangle `pad` above the shown `profile` at
+ * each peak's 2θ (the server reports the observed peak's apex, so the marker sits on that peak and
+ * never on a neighbour's flank); the `selected` peak (its 2θ) uses the interactive colour and a
+ * slightly larger triangle. `meta: 'unexplained'` identifies them on click.
  */
 export function unexplainedMarkers(peaks, profile = null, selected = null) {
   const x = (peaks || []).map(peak => peak[0]).filter(Number.isFinite);
@@ -326,9 +326,8 @@ export function unexplainedMarkers(peaks, profile = null, selected = null) {
   return {
     type: 'scatter', mode: 'markers', name: 'Unexplained peaks', meta: 'unexplained', x, y: x.map(top), cliponaxis: false,
     marker: {
-      symbol: x.map(at => (isSelected(at) ? 'circle' : 'circle-open')), size: x.map(at => (isSelected(at) ? 10 : 8)),
-      color: x.map(at => (isSelected(at) ? CHOSEN_COLOR : UNEXPLAINED_COLOR)),
-      line: { width: x.map(at => (isSelected(at) ? 1.5 : 1.75)), color: x.map(at => (isSelected(at) ? '#ffffff' : UNEXPLAINED_COLOR)) },
+      symbol: 'triangle-down', size: x.map(at => (isSelected(at) ? 10 : 9)),
+      color: x.map(at => (isSelected(at) ? CHOSEN_COLOR : UNEXPLAINED_COLOR)), line: { width: 0 },
     },
     hovertemplate: 'Unexplained peak %{x:.2f}° 2θ<br>Click for candidates<extra></extra>',
   };

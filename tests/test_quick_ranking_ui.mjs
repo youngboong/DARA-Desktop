@@ -182,7 +182,7 @@ test('residual helpers: status by unexplained peaks, next matches, residual prof
   // above the top of the shown data near each peak (5 % of the highest point), the selected one larger
   const shown = unexplainedMarkers([[19.3, 400], [31.5, 1300]], { two_theta: [19.2, 19.3, 25, 31.5], net: [300, 500, 1000, 1300] }, 31.5);
   assert.deepEqual(shown.y, [565, 1365]);
-  assert.deepEqual([shown.marker.size, shown.marker.color, shown.marker.symbol], [[8, 10], ['#874d00', '#3f6c8f'], ['circle-open', 'circle']]);
+  assert.deepEqual([shown.marker.size, shown.marker.color, shown.marker.symbol], [[9, 10], ['#874d00', '#3f6c8f'], 'triangle-down']);
   assert.deepEqual(zoomWindow(11, [10, 100]), [10, 14]);
   assert.deepEqual(zoomWindow(50, [10, 100], 1), [49, 51]);
 });
