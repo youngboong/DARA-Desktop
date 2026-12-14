@@ -149,3 +149,58 @@ export function viewChangeFromRelayout(event, { full = null } = {}) {
   if (y0 !== undefined && y1 !== undefined) change.yRange = [Number(y0), Number(y1)];
   return change;
 }
+
+const finiteNum = value => (value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+  ? Number(value) : NaN);
+
+/**
+ * Local maxima of `|diff|` (y_obs − y_calc) outside `excludedRanges`, greedily selected
+ * highest first with at least `minSepDeg` between any two peaks.
+ * Returns up to `limit` objects: `{ twoTheta, residual, absResidual }`.
+ */
+export function topResidualPeaks(x, diff, { excludedRanges = [], minSepDeg = 1.0, limit = 10 } = {}) {
+  const xs = toArray(x);
+  const ds = toArray(diff);
+  const maxCount = Math.max(0, Math.floor(Number(limit) || 0));
+  if (!xs || !ds || !maxCount) return [];
+  const n = Math.min(xs.length, ds.length);
+  if (!n) return [];
+  const excluded = (excludedRanges || [])
+    .map(pair => finiteRange(pair))
+    .filter(Boolean);
+  const isExcluded = value => excluded.some(([lo, hi]) => value >= lo && value <= hi);
+  const sep = Number.isFinite(Number(minSepDeg)) && Number(minSepDeg) > 0 ? Number(minSepDeg) : 0;
+
+  const candidates = [];
+  for (let i = 0; i < n; i += 1) {
+    const twoTheta = finiteNum(xs[i]);
+    const residual = finiteNum(ds[i]);
+    if (!Number.isFinite(twoTheta) || !Number.isFinite(residual) || isExcluded(twoTheta)) continue;
+    const absResidual = Math.abs(residual);
+    if (!(absResidual > 0)) continue;
+    const prevX = i > 0 ? finiteNum(xs[i - 1]) : NaN;
+    const prevD = i > 0 ? finiteNum(ds[i - 1]) : NaN;
+    const nextX = i + 1 < n ? finiteNum(xs[i + 1]) : NaN;
+    const nextD = i + 1 < n ? finiteNum(ds[i + 1]) : NaN;
+    const hasPrev = Number.isFinite(prevX) && Number.isFinite(prevD);
+    const hasNext = Number.isFinite(nextX) && Number.isFinite(nextD);
+    const prev = hasPrev ? Math.abs(prevD) : -Infinity;
+    const next = hasNext ? Math.abs(nextD) : -Infinity;
+    let isMax;
+    if (!hasPrev && !hasNext) isMax = true;
+    else if (!hasPrev) isMax = absResidual > next;
+    else if (!hasNext) isMax = absResidual > prev;
+    else isMax = absResidual >= prev && absResidual >= next && (absResidual > prev || absResidual > next);
+    if (isMax) candidates.push({ twoTheta, residual, absResidual });
+  }
+
+  candidates.sort((a, b) => (b.absResidual - a.absResidual) || (a.twoTheta - b.twoTheta));
+  const picked = [];
+  for (const cand of candidates) {
+    if (picked.length >= maxCount) break;
+    if (picked.every(other => Math.abs(cand.twoTheta - other.twoTheta) >= sep)) {
+      picked.push(cand);
+    }
+  }
+  return picked;
+}

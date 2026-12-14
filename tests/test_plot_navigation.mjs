@@ -133,3 +133,51 @@ const traces = comparisonTraces([{ task_id: 1, name: 'a', angles: [28.443], inte
 assert(Math.abs(traces[0].customdata[0][1] - 3.1355) < 1e-3);
 assert.deepEqual(traces[1].customdata, [5]); // no wavelength: unchanged behaviour
 console.log('d-spacing hover passed.');
+
+// Top residual peaks: ordering by |diff|, min separation, exclusion zones, non-finite & empty inputs.
+import { topResidualPeaks } from '../src/dara/server/ui/src/components/plotNavigation.mjs';
+{
+  // Empty / flat / zero-limit inputs return [].
+  assert.deepEqual(topResidualPeaks([], []), []);
+  assert.deepEqual(topResidualPeaks(null, null), []);
+  assert.deepEqual(topResidualPeaks([10, 20, 30], [0, 0, 0]), []);
+  assert.deepEqual(topResidualPeaks([10, 20, 30], [5, 5, 5]), []);
+  assert.deepEqual(topResidualPeaks([10, 20, 30], [0, 50, 0], { limit: 0 }), []);
+
+  // Ordering by |diff| descending across both positive and negative residuals.
+  const xs = [10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42];
+  const ds = [0, 80, 0, 0, -150, 0, 0, 120, 0, 0, -40, 0];
+  const peaks = topResidualPeaks(xs, ds);
+  assert.deepEqual(peaks, [
+    { twoTheta: 21, residual: -150, absResidual: 150 },
+    { twoTheta: 31, residual: 120, absResidual: 120 },
+    { twoTheta: 11, residual: 80, absResidual: 80 },
+    { twoTheta: 41, residual: -40, absResidual: 40 },
+  ]);
+
+  // Min separation greedily keeps the largest peak and suppresses nearby smaller ones.
+  const closeX = [20.0, 20.2, 20.4, 20.6, 20.8, 21.0, 21.5, 22.0, 22.5];
+  const closeD = [0, 60, 10, -200, 10, 90, 0, 75, 0];
+  const sep = topResidualPeaks(closeX, closeD, { minSepDeg: 1.0 });
+  assert.deepEqual(sep, [
+    { twoTheta: 20.6, residual: -200, absResidual: 200 },
+    { twoTheta: 22.0, residual: 75, absResidual: 75 },
+  ]);
+
+  // Exclusion zones skip points inside [lo, hi] (even if passed unsorted) without inventing edge shoulders.
+  const excl = topResidualPeaks(xs, ds, { excludedRanges: [[25, 18], [30.5, 31.5]] });
+  assert.deepEqual(excl.map(p => p.twoTheta), [11, 41]);
+
+  // Non-finite and null values are skipped without crashing or treating null as 0.
+  const dirtyX = [10, 11, 12, 13, 14, 15, 16];
+  const dirtyD = [null, NaN, -90, 0, Infinity, 55, 0];
+  const cleaned = topResidualPeaks(dirtyX, dirtyD, { minSepDeg: 1.0 });
+  assert.deepEqual(cleaned, [
+    { twoTheta: 12, residual: -90, absResidual: 90 },
+    { twoTheta: 15, residual: 55, absResidual: 55 },
+  ]);
+
+  // Limit caps returned peaks.
+  assert.equal(topResidualPeaks(xs, ds, { limit: 2 }).length, 2);
+  console.log('topResidualPeaks passed.');
+}

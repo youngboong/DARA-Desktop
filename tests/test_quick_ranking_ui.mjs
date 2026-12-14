@@ -404,3 +404,61 @@ test('Rachinger Kα2 stripping: lab anodes only, removes Kα2 doublet, preserves
   // Non-anode wavelength returns input unchanged
   assert.equal(stripKalpha2(x, doublet, '0.4128'), doublet);
 });
+
+test('shiftSticks: exact Bragg shift direction, identity at 0, and |sinθ| >= 1 bounds', async () => {
+  const { shiftSticks, overlayTraces } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const peaks = [30, 60, 175];
+  // Zero shift returns input unchanged
+  assert.equal(shiftSticks(peaks, 0), peaks);
+  // +1% lattice expansion -> lower 2θ
+  const expanded = shiftSticks(peaks, 0.01);
+  assert.ok(expanded[0] < 30 && expanded[1] < 60 && expanded[2] < 175, 'positive Δd/d shifts peaks to lower 2θ');
+  const expected30 = (360 / Math.PI) * Math.asin(Math.sin((30 * Math.PI) / 360) / 1.01);
+  assert.ok(Math.abs(expanded[0] - expected30) < 1e-9, 'matches exact Bragg formula');
+  // -5% lattice contraction -> higher 2θ; 175° exceeds sinθ' >= 1 -> null
+  const contracted = shiftSticks(peaks, -0.05);
+  assert.ok(contracted[0] > 30 && contracted[1] > 60, 'negative Δd/d shifts peaks to higher 2θ');
+  assert.equal(contracted[2], null, 'out-of-bounds |sinθ\'| >= 1 returns null');
+  // Invalid denominator <= 0 returns all nulls
+  assert.deepEqual(shiftSticks([30, 60], -1), [null, null]);
+  // overlayTraces applies options.shifts per source
+  const shiftedTraces = overlayTraces(response, ['cod:1513300'], {}, null, { shifts: { 'cod:1513300': 0.02 } });
+  const expected291 = (360 / Math.PI) * Math.asin(Math.sin((29.1 * Math.PI) / 360) / 1.02);
+  assert.ok(Math.abs(shiftedTraces[1].x[0] - expected291) < 1e-9, 'overlayTraces shifts stick x positions');
+});
+
+test('nearestPeakTwoTheta: highest interior local max within window, fallback to clickedX', async () => {
+  const { nearestPeakTwoTheta } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const x = [29.7, 29.8, 29.9, 30.0, 30.1, 30.2, 30.3, 30.4];
+  const y = [10, 40, 20, 80, 150, 60, 20, 500]; // local max at 29.8 (40) and 30.1 (150); 30.4 is boundary (ignored)
+  // Snaps to highest interior local maximum within ±0.25 of 30.0 -> 30.1
+  assert.equal(nearestPeakTwoTheta(x, y, 30.0, 0.25), 30.1);
+  // Boundary point 30.4 is not an interior maximum -> falls back to 30.35 or picks 30.1 if in window
+  assert.equal(nearestPeakTwoTheta(x, y, 30.35, 0.1), 30.35);
+  // Monotonic slope has no local maximum -> fallback
+  assert.equal(nearestPeakTwoTheta([10, 10.1, 10.2, 10.3], [1, 2, 3, 4], 10.15, 0.25), 10.15);
+  // Flat baseline has no local maximum -> fallback
+  assert.equal(nearestPeakTwoTheta([10, 10.1, 10.2, 10.3], [5, 5, 5, 5], 10.15, 0.25), 10.15);
+  // Empty input -> fallback
+  assert.equal(nearestPeakTwoTheta([], [], 25.0, 0.25), 25.0);
+});
+
+test('nextRowIndex: clamps +1/-1 navigation and handles missing/empty rows', async () => {
+  const { nextRowIndex } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const items = [{ source: 'cod:1' }, { source: 'cod:2' }, { source: 'cod:3' }];
+  assert.equal(nextRowIndex(items, 'cod:1', 1), 1);
+  assert.equal(nextRowIndex(items, 'cod:2', 1), 2);
+  assert.equal(nextRowIndex(items, 'cod:3', 1), 2, 'clamped at end');
+  assert.equal(nextRowIndex(items, 'cod:2', -1), 0);
+  assert.equal(nextRowIndex(items, 'cod:1', -1), 0, 'clamped at start');
+  assert.equal(nextRowIndex(items, null, 1), 0, 'from none going down starts at 0');
+  assert.equal(nextRowIndex(items, null, -1), 2, 'from none going up starts at last');
+  assert.equal(nextRowIndex([], 'cod:1', 1), -1, 'empty returns -1');
+});
+
+test('taskRankingBody forwards must_elements when provided', async () => {
+  const { taskRankingBody } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const body = taskRankingBody([['elements', '["Fe","O"]'], ['must_elements', '["Fe"]'], ['include_theoretical', 'false']]);
+  assert.deepEqual(body.must_elements, ['Fe']);
+});
+

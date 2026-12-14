@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
-import { Alert, AutoComplete, Button, Form, Input, InputNumber, message, Modal, Radio, Select, Space, Switch, Table, Tag, Typography, Upload } from 'antd';
-import { CloseOutlined, FileOutlined, MinusCircleOutlined, PlusOutlined, RightOutlined, UploadOutlined } from '@ant-design/icons';
+import { Alert, AutoComplete, Button, Form, Input, InputNumber, message, Modal, Popover, Radio, Select, Space, Switch, Table, Tag, Typography, Upload } from 'antd';
+import { CloseOutlined, FileOutlined, MinusCircleOutlined, PlusOutlined, RightOutlined, StarFilled, TableOutlined, UploadOutlined } from '@ant-design/icons';
 import { CalibrateProfile, DEFAULT_CONTROLS, InstrumentManager, RefinementControlsEditor } from '../components/PracticalControls';
 import { detailMessage, qualityAlertItems, wavelengthMismatch } from '../components/dataQuality.mjs';
 import { MpKeyStatus, ReferenceLibraryField, useReferenceLibrary } from '../components/ReferenceLibrary';
@@ -18,6 +18,7 @@ import {
 import { phaseSetIdFromSearch, phaseSetLabel, withoutPhaseSet } from '../components/knownPhases.mjs';
 // explicit .js: on case-insensitive disks webpack would resolve quickRanking.mjs / structureLibrary.mjs first
 import QuickRankingWorkspace, { QuickRankingSummary, useQuickRanking } from '../components/QuickRanking.js';
+import PeriodicTablePicker from '../components/PeriodicTablePicker.js';
 import StructureLibrary from '../components/StructureLibrary.js';
 import { setLeaveGuard } from '../components/leaveGuard.mjs';
 import { MiddleText } from '../components/ResultColumns';
@@ -106,6 +107,9 @@ const Container = styled.div`
   .dara-pattern-preview-axis .tick::before { content: ''; position: absolute; left: 50%; top: -5px; height: 4px; border-left: 1px solid var(--dara-border-strong); }
   .dara-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
   .dara-recent .ant-btn-link { height: auto; padding: 0 4px; }
+  .dara-must-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+  .dara-must-tags .ant-tag { margin: 0; line-height: 18px; font-size: var(--dara-font-12); }
+  .dara-must-label { color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
   .dara-qr-summary {
     display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
     margin: 0 0 16px; padding: 8px 12px;
@@ -155,6 +159,24 @@ function Card({ name, title, children }) {
     <h2 className="dara-card-title">{title}</h2>
     {children}
   </section>;
+}
+
+/** Controlled Elements text input paired with the inline Periodic table Popover button. */
+function ElementsField({ id, value, onChange, onBlur, picker }) {
+  return (
+    <div className="dara-inline">
+      <Input
+        id={id}
+        className="grow"
+        placeholder="In, La, Ti, O"
+        autoComplete="off"
+        value={value}
+        onChange={onChange}
+        onBlur={onBlur}
+      />
+      {picker}
+    </div>
+  );
 }
 
 const INSTRUMENT_NAMES = [
@@ -285,6 +307,11 @@ function Submission() {
   const leave = url => { leaving.current = true; window.location.href = url; };
   const [submittedTasks, setSubmittedTasks] = useState([]); // [{id, name}] of this page, newest first
   const [recentElements, setRecentElements] = useState([]);
+  const [mustElements, setMustElements] = useState([]); // required elements (must be present in candidate phases)
+  const mustElementsRef = useRef(mustElements);
+  mustElementsRef.current = mustElements;
+  const [periodicOpen, setPeriodicOpen] = useState(false);
+  const [sequentialSeries, setSequentialSeries] = useState(false);
   const [cloneSource, setCloneSource] = useState(null);
   const [phaseSet, setPhaseSet] = useState(null); // {id, phases: [{formula, spacegroup}] | null, error?}
   const [usingRemembered, setUsingRemembered] = useState(false);
@@ -314,6 +341,9 @@ function Submission() {
       setSynchrotron(false);
       setRefinementControls(DEFAULT_CONTROLS);
       setUsingRemembered(false);
+      mustElementsRef.current = [];
+      setMustElements([]);
+      setSequentialSeries(false);
       autoElements.current = null;
       autoFormulas.current = null;
       firstSeriesFile.current = null;
@@ -526,6 +556,9 @@ function Submission() {
         }
         setSynchrotron(isSync);
         setPreviousInstrument(settings.instrument_profile);
+        const clonedMust = Array.isArray(settings.must_elements) ? settings.must_elements : [];
+        mustElementsRef.current = clonedMust;
+        setMustElements(clonedMust);
         setCloneSource(data);
       })
       .catch(error => { if (active) setMsg(String(error.message || error)); })
@@ -589,6 +622,7 @@ function Submission() {
     batchRun.current += 1; // a running "Identify all" stops sending
     setSeriesMode(checked);
     setGrouped(checked);
+    if (!checked) setSequentialSeries(false);
     setBatch(null);
     firstSeriesFile.current = null;
     form.setFieldsValue({ pattern_file: keep || undefined, series_files: [] });
@@ -720,6 +754,8 @@ function Submission() {
     const body = new FormData();
     if (file) body.append('pattern_file', file);
     body.append('elements', chemistry ? JSON.stringify(chemistry.elements) : elementList(values.elements));
+    const required = chemistry ? (chemistry.mustElements || []) : mustElementsRef.current;
+    body.append('must_elements', JSON.stringify(required));
     body.append('precursor_formulas', chemistry ? JSON.stringify(chemistry.formulas || []) : commaList(values.precursor_formulas));
     body.append('wavelength', synchrotron ? Number((Number(values.wavelength_sync_a) / 10).toPrecision(10)) : (values.wavelength_lab || 'Cu'));
     if (values.two_theta_min != null) body.append('two_theta_min', values.two_theta_min);
@@ -1034,6 +1070,7 @@ function Submission() {
     if (values.sample?.trim()) formData.append('sample', values.sample.trim());
     formData.append('analysis_mode', values.analysis_mode);
     formData.append('elements', elementList(values.elements));
+    formData.append('must_elements', JSON.stringify(mustElementsRef.current));
     formData.append('precursor_formulas', commaList(values.precursor_formulas));
     if (phaseSet && !phaseSet.stored) formData.append('phase_set_task_id', phaseSet.id);
     if (cloneSource?.phase_set?.length && !phaseSet) formData.append('reuse_phase_set', 'false');
@@ -1058,6 +1095,7 @@ function Submission() {
       // Without the Series switch each file becomes its own task: no series is recorded.
       if (grouped) formData.append('series_name', (values.series_name || '').trim());
       else formData.append('grouped', 'false');
+      if (grouped && sequentialSeries && values.analysis_mode !== 'search_match') formData.append('sequential', 'true');
       if (perFileChemistry && SEARCH_MODES.includes(values.analysis_mode)) formData.append('per_file_chemistry', 'true');
       (values.series_files || []).forEach(file => formData.append('pattern_files', uploadFile(file)));
     } else {
@@ -1118,6 +1156,7 @@ function Submission() {
               () => setRecentElements(rememberElements(browserStorage(), checkElements(values.elements).symbols)),
               ...onPage([() => form.resetFields(),
               () => { if (seriesMode) { switchSeriesMode(false); setPerFileChemistry(false); } },
+              () => { mustElementsRef.current = []; setMustElements([]); setSequentialSeries(false); },
               () => { autoElements.current = null; autoFormulas.current = null; },
               () => setCloneSource(null),
               () => {
@@ -1230,6 +1269,15 @@ function Submission() {
     form.setFieldsValue({ wavelength_lab: recorded });
     quick.start();
   };
+  const updateChemistryFromQuick = ({ elements: nextElements = [], mustElements: nextMust = [] }) => {
+    const cleanedMust = nextMust.filter(el => nextElements.includes(el));
+    form.setFieldsValue({ elements: nextElements.join(', ') });
+    autoElements.current = null;
+    mustElementsRef.current = cleanedMust;
+    setMustElements(cleanedMust);
+    form.validateFields(['elements']).catch(() => {});
+    quick.start();
+  };
   const fileChemistry = patternInspection?.filename_chemistry;
   // Without either database only library and uploaded CIFs are candidates.
   const noDatabase = watchedUseCod === false && watchedUseMp === false;
@@ -1292,8 +1340,11 @@ function Submission() {
       {quick.shown ? <QuickRankingWorkspace quick={quick} onRefine={refineRanked} onIdentify={saveIdentification} alert={msgAlert}
         mismatch={wavelengthWarning} onUseRecorded={useRecorded}
         wavelength={synchrotron ? null : (watchedWavelengthLab || 'Cu')}
+        elements={elementCheck.symbols}
+        mustElements={mustElements}
+        onUpdateChemistry={updateChemistryFromQuick}
         context={[watchedPattern?.name || cloneSource?.filename || null,
-          ['Elements', elementSummary], [FORMULA_LABELS[analysisMode], formulaSummary],
+          ['Elements', elementSummary], ['Required', mustElements.join(', ')], [FORMULA_LABELS[analysisMode], formulaSummary],
           ['Radiation', wavelengthSummary], rangeSummary]} /> : null}
       <Container hidden={quick.shown}>
         <h1 className="dara-sr-only">New analysis</h1>
@@ -1353,9 +1404,25 @@ function Submission() {
               ) : null}
               {seriesMode ? (
                 <>
-                  {grouped ? <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Series name required.' }, { max: 120 }]}>
-                    <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
-                  </Form.Item> : null}
+                  {grouped ? (
+                    <div className="dara-field-row wide-cells">
+                      <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Series name required.' }, { max: 120 }]}>
+                        <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
+                      </Form.Item>
+                      {analysisMode !== 'search_match' ? (
+                        <Form.Item
+                          label="Sequential refinement"
+                          tooltip="Carry converged phases and lattice parameters from each pattern to the next"
+                        >
+                          <Switch
+                            checked={sequentialSeries}
+                            onChange={setSequentialSeries}
+                            aria-label="Sequential refinement"
+                          />
+                        </Form.Item>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <Form.Item label="XRD patterns" name="series_files" valuePropName="fileList" getValueFromEvent={event => uniqueFiles(event?.fileList)}
                     rules={[{ required: true, type: 'array', min: 2, message: 'At least 2 patterns required.' }]}
                     tooltip="XRDML metadata auto-fills instrument and radiation.">
@@ -1494,17 +1561,75 @@ function Submission() {
                     } }),
                   ]}
                   tooltip="Derived from formulas if left blank."
-                  extra={recentElements.length ? <span className="dara-recent">Recent:{recentElements.slice(0, 5).map(set => (
-                    <Button key={set.join()} type="link" size="small" onClick={() => {
-                      form.setFieldsValue({ elements: set.join(', ') });
-                      autoElements.current = null;
-                      form.validateFields(['elements']).catch(() => {});
-                    }}>{set.join(', ')}</Button>))}</span> : null}>
-                  <Input placeholder="In, La, Ti, O" autoComplete="off" onBlur={() => {
-                    const value = form.getFieldValue('elements') || '';
-                    const { text } = checkElements(value);
-                    if (value.trim() && text !== value) form.setFieldValue('elements', text);
-                  }} />
+                  extra={<>
+                    {mustElements.length ? (
+                      <div className="dara-must-tags">
+                        <span className="dara-must-label">Must:</span>
+                        {mustElements.map(el => (
+                          <Tag
+                            key={el}
+                            color="gold"
+                            closable
+                            onClose={event => {
+                              event.preventDefault();
+                              const next = mustElements.filter(item => item !== el);
+                              mustElementsRef.current = next;
+                              setMustElements(next);
+                            }}
+                          >
+                            <StarFilled style={{ fontSize: 9, marginRight: 3 }} />{el}
+                          </Tag>
+                        ))}
+                      </div>
+                    ) : null}
+                    {recentElements.length ? <span className="dara-recent">Recent:{recentElements.slice(0, 5).map(set => (
+                      <Button key={set.join()} type="link" size="small" onClick={() => {
+                        form.setFieldsValue({ elements: set.join(', ') });
+                        autoElements.current = null;
+                        const keptMust = mustElements.filter(el => set.includes(el));
+                        mustElementsRef.current = keptMust;
+                        setMustElements(keptMust);
+                        form.validateFields(['elements']).catch(() => {});
+                      }}>{set.join(', ')}</Button>))}</span> : null}
+                  </>}>
+                  <ElementsField
+                    onBlur={() => {
+                      const value = form.getFieldValue('elements') || '';
+                      const { text, symbols } = checkElements(value);
+                      if (value.trim() && text !== value) form.setFieldValue('elements', text);
+                      if (mustElements.length) {
+                        const kept = mustElements.filter(el => symbols.includes(el));
+                        if (kept.length !== mustElements.length) {
+                          mustElementsRef.current = kept;
+                          setMustElements(kept);
+                        }
+                      }
+                    }}
+                    picker={
+                      <Popover
+                        trigger="click"
+                        placement="bottomLeft"
+                        title="Periodic table"
+                        open={periodicOpen}
+                        onOpenChange={setPeriodicOpen}
+                        content={
+                          <PeriodicTablePicker
+                            allowed={elementCheck.symbols}
+                            required={mustElements}
+                            onChange={({ allowed, required }) => {
+                              form.setFieldsValue({ elements: allowed.join(', ') });
+                              autoElements.current = null;
+                              mustElementsRef.current = required;
+                              setMustElements(required);
+                              form.validateFields(['elements']).catch(() => {});
+                            }}
+                          />
+                        }
+                      >
+                        <Button icon={<TableOutlined />} aria-haspopup="dialog">Periodic table</Button>
+                      </Popover>
+                    }
+                  />
                 </Form.Item>
                 {phaseSet ? (
                   <Form.Item label="Phases to refine">
@@ -1678,7 +1803,8 @@ function Submission() {
                 <dt>Mode</dt><dd>{MODE_LABELS[analysisMode] || analysisMode}</dd>
                 <dt>Elements</dt><dd>{elementCheck.error ? <span className="invalid">{elementCheck.error}</span>
                   : perFileChemistry ? `From each file name${elementSummary ? `; otherwise ${elementSummary}` : ''}`
-                  : elementSummary || missing(formulaSummary || !SEARCH_MODES.includes(analysisMode) ? 'From the formulas' : 'Not entered')}</dd>
+                  : elementSummary ? `${elementSummary}${mustElements.length ? ` (must: ${mustElements.join(', ')})` : ''}`
+                  : missing(formulaSummary || !SEARCH_MODES.includes(analysisMode) ? 'From the formulas' : 'Not entered')}</dd>
                 {formulaSummary ? <><dt>{FORMULA_LABELS[analysisMode] || 'Formulas'}</dt><dd>{formulaSummary}</dd></> : null}
                 <dt>Instrument</dt><dd>{selectedInstrument ? instrumentLabel(selectedInstrument) : missing('Not selected')}</dd>
                 <dt>Radiation</dt><dd>{wavelengthSummary}</dd>

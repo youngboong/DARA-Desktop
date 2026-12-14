@@ -114,10 +114,72 @@ const stickXY = (sticks, base = () => 0) => {
 };
 
 /**
+ * Exact Bragg shift of stick positions (2θ in degrees) for fractional lattice shift `deltaFrac`
+ * (Δd/d, e.g. +0.01 = +1% expansion -> peaks shift to lower 2θ):
+ * sin(θ') = sin(θ) / (1 + deltaFrac). Returns `null` for entries where |sin(θ')| >= 1.
+ * When `deltaFrac === 0`, returns `twoTheta` unchanged.
+ */
+export function shiftSticks(twoTheta, deltaFrac) {
+  if (!Array.isArray(twoTheta)) return [];
+  if (!deltaFrac || !Number.isFinite(deltaFrac)) return twoTheta;
+  const denom = 1 + deltaFrac;
+  if (denom <= 0) return twoTheta.map(() => null);
+  return twoTheta.map(tt => {
+    if (!Number.isFinite(tt) || tt < 0 || tt > 180) return null;
+    const sinThetaPrime = Math.sin((tt * Math.PI) / 360) / denom;
+    if (!Number.isFinite(sinThetaPrime) || Math.abs(sinThetaPrime) >= 1) return null;
+    return (360 / Math.PI) * Math.asin(sinThetaPrime);
+  });
+}
+
+/**
+ * Finds the highest interior local maximum of `y` within `|x - clickedX| <= halfWindow`;
+ * falls back to `clickedX` if none exists.
+ */
+export function nearestPeakTwoTheta(x, y, clickedX, halfWindow = 0.25) {
+  if (!Array.isArray(x) || !Array.isArray(y) || x.length < 3 || y.length !== x.length || !Number.isFinite(clickedX)) {
+    return clickedX;
+  }
+  let bestX = null;
+  let bestY = -Infinity;
+  let bestDist = Infinity;
+  for (let i = 1; i < x.length - 1; i += 1) {
+    const xi = x[i];
+    if (!Number.isFinite(xi)) continue;
+    const dist = Math.abs(xi - clickedX);
+    if (dist > halfWindow) continue;
+    const prev = y[i - 1];
+    const curr = y[i];
+    const next = y[i + 1];
+    if (!Number.isFinite(prev) || !Number.isFinite(curr) || !Number.isFinite(next)) continue;
+    if (curr >= prev && curr >= next && (curr > prev || curr > next)) {
+      if (curr > bestY || (curr === bestY && dist < bestDist)) {
+        bestY = curr;
+        bestX = xi;
+        bestDist = dist;
+      }
+    }
+  }
+  return bestX !== null ? bestX : clickedX;
+}
+
+/**
+ * Next row index in `rows` moving by `direction` (+1 or -1) from `currentSource`,
+ * clamped to `0..rows.length - 1` (returns -1 when `rows` is empty).
+ */
+export function nextRowIndex(rows, currentSource, direction) {
+  if (!Array.isArray(rows) || !rows.length) return -1;
+  const idx = rows.findIndex(row => (row?.source ?? row?.key ?? row) === currentSource);
+  if (idx < 0) return direction < 0 ? rows.length - 1 : 0;
+  return Math.max(0, Math.min(rows.length - 1, idx + direction));
+}
+
+/**
  * Plotly traces: the net pattern, vertical sticks of each selected row in its colour, and the
  * focused row (the preview) drawn dotted in the colour it takes when added, bolder when it is selected.
  * `options.base` ({two_theta, net}, the background curve) lifts the sticks onto it and leaves the
  * pattern out (the measured pattern with its background is drawn by the caller).
+ * `options.shifts` ({[source]: deltaFrac}) applies a display-only Bragg shift to matching rows.
  */
 export function overlayTraces(response, selectedKeys, colors = assignColors({}, selectedKeys), focusedKey = null, options = {}) {
   const traces = [];
@@ -134,8 +196,14 @@ export function overlayTraces(response, selectedKeys, colors = assignColors({}, 
     const key = rowKey(row);
     const selected = chosen.has(key);
     if (!selected && key !== focusedKey) return;
+    const deltaFrac = options.shifts?.[key] || 0;
+    let rowSticks = row.sticks;
+    if (deltaFrac && rowSticks?.length) {
+      const shifted = shiftSticks(rowSticks.map(pair => pair[0]), deltaFrac);
+      rowSticks = rowSticks.map((pair, i) => [shifted[i], pair[1]]).filter(([tt]) => Number.isFinite(tt));
+    }
     traces.push({
-      type: 'scatter', mode: 'lines', name: `${row.formula} (${sourceInfo(row.source).label})`, ...stickXY(row.sticks, base),
+      type: 'scatter', mode: 'lines', name: `${row.formula} (${sourceInfo(row.source).label})`, ...stickXY(rowSticks, base),
       connectgaps: false, hoverinfo: 'name',
       line: selected
         ? { color: colors[key] || PHASE_COLORS[0], width: key === focusedKey ? 2.5 : 1.5 }
@@ -535,6 +603,7 @@ export function taskRankingBody(entries) {
     include_theoretical: form.include_theoretical === 'true',
     library_cif_ids: json(form.library_cif_ids, []),
     elements: json(form.elements, []),
+    must_elements: form.must_elements ? json(form.must_elements, undefined) : undefined,
     precursor_formulas: json(form.precursor_formulas, []),
     wavelength: form.wavelength === undefined ? undefined : String(form.wavelength),
     two_theta_min: number(form.two_theta_min),

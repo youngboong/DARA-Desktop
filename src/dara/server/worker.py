@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from traceback import format_exc
 
@@ -162,6 +163,137 @@ def run_job(uuid, stop_event=None):
                 store.update(record)
 
 
+def _flatten_seed_refs(items) -> list:
+    out = []
+    for item in items or []:
+        if isinstance(item, (list, tuple)):
+            out.extend(_flatten_seed_refs(item))
+        elif item is not None:
+            out.append(item)
+    return out
+
+
+def _sequential_seed_cifs(prev_uuid: str, worker_store, tmp_dir: str) -> list | None:
+    """Extract converged phase structures (with refined lattice parameters) from ``prev_uuid``
+    as temporary CIF files in ``tmp_dir``. Returns ``None`` if unavailable or unusable."""
+    import re
+
+    from dara.cif import Cif
+    from dara.export.refined_cif import phase_structure
+
+    prev_record = worker_store.query_one(criteria={"uuid": prev_uuid})
+    if not prev_record or prev_record.get("status") != "COMPLETED":
+        status = prev_record.get("status") if prev_record else "missing"
+        logger.info(
+            "Sequential handoff skipped: previous task %s has status %s; using original settings.",
+            prev_uuid, status,
+        )
+        return None
+
+    with get_result_store() as result_store:
+        stored = result_store.query_one({"uuid": prev_uuid})
+    if not stored or "output" not in stored:
+        logger.info(
+            "Sequential handoff skipped: no stored result for %s; using original settings.",
+            prev_uuid,
+        )
+        return None
+
+    document = MontyDecoder().process_decoded(stored["output"])
+    final_result = getattr(document, "final_result", None)
+    lst_data = getattr(final_result, "lst_data", None)
+    phases_results = getattr(lst_data, "phases_results", None) or {}
+    if not phases_results:
+        logger.info(
+            "Sequential handoff skipped: previous task %s has no converged phases; using original settings.",
+            prev_uuid,
+        )
+        return None
+
+    ref_by_name: dict[str, object] = {}
+    doc_results = getattr(document, "results", None) or []
+    candidate_refs = []
+    if doc_results:
+        first_entry = doc_results[0]
+        if isinstance(first_entry, (list, tuple)) and first_entry:
+            candidate_refs.extend(_flatten_seed_refs(first_entry[0]))
+    candidate_refs.extend(_flatten_seed_refs(getattr(document, "input_cifs", None)))
+    for cif in candidate_refs:
+        fname = getattr(cif, "filename", None) or ""
+        if fname:
+            ref_by_name.setdefault(fname, cif)
+            ref_by_name.setdefault(Path(str(fname)).stem, cif)
+
+    seed_dir = Path(tmp_dir) / "sequential_seed"
+    seed_dir.mkdir(parents=True, exist_ok=True)
+    seed_cifs: list[Cif] = []
+    for index, phase_name in enumerate(phases_results):
+        ref_cif = ref_by_name.get(phase_name)
+        try:
+            structure, _ = phase_structure(phase_name, final_result, reference_cif=ref_cif)
+            cif = Cif.from_structure(structure, filename=phase_name)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "Sequential handoff: could not extract refined structure for phase %s from %s",
+                phase_name, prev_uuid, exc_info=True,
+            )
+            if ref_cif is None:
+                continue
+            cif = ref_cif
+        safe_stem = re.sub(r"[^A-Za-z0-9._()-]+", "_", str(phase_name)).strip("_") or f"phase_{index}"
+        cif_path = seed_dir / f"{index:02d}_{safe_stem}.cif"
+        cif_path.write_text(str(cif), encoding="utf-8")
+        loaded = Cif.from_file(cif_path)
+        loaded.filename = phase_name
+        seed_cifs.append(loaded)
+
+    if not seed_cifs:
+        logger.info(
+            "Sequential handoff skipped: no extractable phase structures from %s; using original settings.",
+            prev_uuid,
+        )
+        return None
+    return seed_cifs
+
+
+def _apply_sequential_handoff(job_record: dict, job_obj, worker_store, tmp_dir: str) -> bool:
+    """When ``job_record`` belongs to a sequential series with a previous task, seed ``job_obj``
+    from the previous task's converged phase structures (falling back cleanly on any failure)."""
+    series_meta = ((job_record.get("job") or {}).get("metadata") or {}).get("series") or {}
+    if not series_meta.get("sequential"):
+        return False
+    prev_uuid = series_meta.get("prev_uuid")
+    if not prev_uuid:
+        return False
+    try:
+        from dara import known_phases
+
+        seed_cifs = _sequential_seed_cifs(prev_uuid, worker_store, tmp_dir)
+        if not seed_cifs:
+            return False
+        kwargs = getattr(job_obj, "function_kwargs", None)
+        if not isinstance(kwargs, dict):
+            return False
+        kwargs["analysis_mode"] = "known_mixture"
+        kwargs["fixed_phase_cifs"] = seed_cifs
+        kwargs["precursors"] = known_phases.formulas_of_cifs(seed_cifs)
+        kwargs["cif_dbs"] = []
+        search_kwargs = dict(kwargs.get("search_kwargs") or {})
+        search_kwargs["max_phases"] = max(1, len(seed_cifs))
+        kwargs["search_kwargs"] = search_kwargs
+        logger.info(
+            "Sequential handoff applied for %s: seeded %d converged phase(s) from %s.",
+            job_record.get("uuid"), len(seed_cifs), prev_uuid,
+        )
+        return True
+    except Exception:  # noqa: BLE001 - never crash a sequential task; fall back to original params
+        logger.warning(
+            "Sequential handoff failed for %s (prev %s); falling back to original settings.",
+            job_record.get("uuid"), prev_uuid, exc_info=True,
+        )
+        return False
+
+
 def execute_job(uuid):
     """Run a job remotely by its UUID."""
     from dara.task_progress import report_progress
@@ -176,8 +308,10 @@ def execute_job(uuid):
 
                 ray.init(address="local", runtime_env={"working_dir": None}, **ray_init_options())
             with TemporaryDirectory() as tmp_dir:
+                job_obj = MontyDecoder().process_decoded(job["job"])
+                _apply_sequential_handoff(job, job_obj, worker_store, tmp_dir)
                 result = run_locally(
-                    MontyDecoder().process_decoded(job["job"]),
+                    job_obj,
                     raise_immediately=True,
                     store=get_job_store(get_result_store()),
                     root_dir=tmp_dir,

@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Loadable from 'react-loadable';
 import styled from 'styled-components';
-import { Alert, Button, Checkbox, InputNumber, message, Popover, Progress, Radio, Slider, Spin, Switch, Table, Tag, Tooltip } from 'antd';
-import { ArrowLeftOutlined, CloseOutlined, DownOutlined, PlusOutlined, ReloadOutlined, RightOutlined, WarningOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { Alert, Button, Checkbox, Input, InputNumber, message, Popover, Progress, Radio, Slider, Spin, Switch, Table, Tag, Tooltip } from 'antd';
+import { ArrowLeftOutlined, CloseOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, WarningOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { navigate } from 'gatsby';
 import ChemicalFormula from './ChemicalFormula';
+import PeriodicTablePicker from './PeriodicTablePicker.js';
 import { progressPercent } from './structureLibrary.mjs';
 import {
   MAX_REFINE, SORTERS, assignColors, backgroundLabel, backgroundSettings as automaticBackground, backgroundSettings, backgroundTraces, combinationText, taskRankingBody, defaultSelection, nextMatches, overlayTraces, pollDelay, poolText,
@@ -12,6 +13,7 @@ import {
   mismatchView, poolSources, startingPoints, unexplainedMarkers, unexplainedStatus, weakNotSelected, windowRange, withPoints, withResidualProfile, zoomWindow,
   alternativeGroups, alternativeOf, alternativeRecords, unexplainedRows, peakTitle, peakCandidateRows, withPreviewRow, zoomAfterRelayout,
   withAddedRow, peakFocusShapes, curveAt, nextColor, GRANULARITY, BENDING, kalphaPair, stripKalpha2,
+  nearestPeakTwoTheta, nextRowIndex,
 } from './quickRanking.mjs';
 import { viewChangeFromRelayout } from './plotNavigation.mjs';
 import { addAnchor, anchorError, curveWarnings, pchip, removeAnchor } from './backgroundAnchors.mjs';
@@ -676,6 +678,38 @@ const Workspace = styled.section`
   .dara-qr-empty.is-stale { opacity: 0.6; }
   .dara-qr-plot-tools { display: inline-flex; align-items: center; gap: 8px; }
   .dara-qr-plot-tools label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .dara-qr-shift-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+    margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--dara-border);
+    font-size: var(--dara-font-12); color: var(--dara-text-secondary);
+  }
+  .dara-qr-shift-phase { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .dara-qr-shift-phase b { color: var(--dara-text); font-weight: 600; }
+  .dara-qr-shift-slider { flex: 1 1 160px; max-width: 240px; margin: 0 4px; }
+  .dara-qr-shift-val { min-width: 46px; color: var(--dara-text); font-weight: 500; }
+  .dara-qr-search-wrap { position: relative; flex: 0 1 260px; min-width: 180px; }
+  .dara-qr-search-drop {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0; min-width: 320px; max-width: min(440px, calc(100vw - 32px));
+    max-height: 280px; overflow: auto; z-index: 20;
+    background: var(--dara-surface); border: 1px solid var(--dara-border-strong); border-radius: var(--dara-radius);
+    box-shadow: 0 2px 8px rgba(28, 31, 29, 0.12); padding: 4px 6px;
+  }
+  .dara-qr-search-drop ul { margin: 0; padding: 0; list-style: none; }
+  .dara-qr-search-drop li.dara-qr-add-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) 48px 24px; align-items: center; gap: 0 8px;
+    padding: 4px; cursor: pointer; border-radius: var(--dara-radius); border-top: 1px solid var(--dara-border);
+  }
+  .dara-qr-search-drop li.dara-qr-add-row:first-child { border-top: 0; }
+  .dara-qr-search-drop li.dara-qr-add-row:hover { background: var(--dara-accent-bg); }
+  .dara-qr-search-drop li.dara-qr-add-row.is-blocked { cursor: default; }
+  .dara-qr-search-drop li.dara-qr-add-row.is-blocked:hover { background: none; }
+  .dara-qr-search-msg { margin: 0; padding: 6px 4px; font-size: var(--dara-font-12); color: var(--dara-text-secondary); }
+  .dara-qr-table .ant-table-tbody > tr.dara-row-active > td { background: var(--dara-accent-bg); }
+  .dara-qr-table .ant-table-tbody > tr.dara-row-active > td:first-child { box-shadow: inset 2px 0 0 var(--dara-accent); }
+  .dara-qr-elem-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--dara-border); }
+  .dara-qr-selected-shift { font-size: var(--dara-font-12); color: var(--dara-accent); margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .dara-qr-custom-peak { margin-top: 12px; }
+  .dara-qr-custom-peak .dara-qr-peak-panel { border-top: 1px solid var(--dara-border); border-radius: var(--dara-radius); }
   .dara-qr-body.single { grid-template-columns: minmax(0, 1fr); }
   @media (max-width: 1079px) {
     .dara-qr-body { grid-template-columns: minmax(0, 1fr); }
@@ -688,9 +722,14 @@ const Workspace = styled.section`
  * pattern with reference sticks of the selected and the focused candidate, the candidate table and
  * the selected phases. `onRefine` submits a Known-phase refinement of the selected structures.
  */
-export default function QuickRankingWorkspace({ quick, context, wavelength, onRefine, onIdentify, alert, mismatch: inspected, onUseRecorded }) {
+export default function QuickRankingWorkspace({
+  quick, context, wavelength, onRefine, onIdentify, alert, mismatch: inspected, onUseRecorded,
+  elements = [], mustElements = [], onUpdateChemistry = null,
+}) {
   const { state, selected, setSelected, focused, setFocused, colors, residual } = quick;
   const heading = useRef(null);
+  const tableContainerRef = useRef(null);
+  const searchBoxRef = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
   const [showResidual, setShowResidual] = useState(false);
   // A new ranking or an empty selection starts from the pattern view again.
@@ -706,16 +745,32 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   useEffect(() => () => clearTimeout(pendingClick.current), []);
   const [points, setPoints] = useState(null); // {anchors, selected} while the base points are edited
   const [pointsPreview, setPointsPreview] = useState(null); // {key, view} | {key, error}: the server's curve through them
-  const [peak, setPeak] = useState(null); // the unexplained peak whose candidates are shown ({x, d, height, key})
+  const [peak, setPeak] = useState(null); // the unexplained or clicked peak whose candidates are shown ({x, d, height, key})
   const [peakLookup, setPeakLookup] = useState(null); // {key, data} | {key, error} of `peak`
-  const [peakPreview, setPeakPreview] = useState(null); // a peak candidate row previewed on the plot
+  const [peakPreview, setPeakPreview] = useState(null); // a peak candidate or search row previewed on the plot
   const [lastAdd, setLastAdd] = useState(null); // {key, formula, peak, selection} of the phase added last from the side panel
+  const [activeSource, setActiveSource] = useState(null); // highlighted candidate row for ↑/↓ fast keyboard scan
+  const [tableSort, setTableSort] = useState({ field: 'rank', order: 'ascend' });
+  const [manualShifts, setManualShifts] = useState({}); // {[source]: deltaPct (-5..+5)} display-only Bragg shift
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState(null); // {loading, items, error}
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [elementsOpen, setElementsOpen] = useState(false);
+  const [draftChem, setDraftChem] = useState({ allowed: elements, required: mustElements });
 
   const data = state.status === 'done' ? state.data : null;
   const rows = rankingRows(data);
+  const SORT_BY_FIELD = { rank: SORTERS.rank, scoreText: SORTERS.score, peaksText: SORTERS.peaks, latticeText: SORTERS.lattice };
+  const orderedRows = React.useMemo(() => {
+    const cmp = tableSort?.order && SORT_BY_FIELD[tableSort.field];
+    if (!cmp) return rows;
+    const sign = tableSort.order === 'descend' ? -1 : 1;
+    return [...rows].sort((a, b) => sign * cmp(a, b));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, tableSort]);
   const rowByKey = Object.fromEntries(rows.map(row => [row.key, row]));
   const chosen = selected.map(key => rowByKey[key]).filter(Boolean);
-  const focusedRow = rowByKey[focused];
+  const focusedRow = rowByKey[activeSource ?? focused];
   const over = selected.length > MAX_REFINE;
   const suggestion = data ? suggestedKeys(data) : [];
   const usingSuggestion = suggestion.every(key => selected.includes(key));
@@ -725,6 +780,120 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   const altOf = alternativeOf(rows, selected);
   // The ranking's own check (the server compares the file's anode with the request) wins over the setup's.
   const mismatch = mismatchView(data?.wavelength_mismatch) || inspected;
+
+  // Reset per-job UI state when a new search-match finishes.
+  useEffect(() => {
+    setActiveSource(null);
+    setManualShifts({});
+    setSearchQuery('');
+    setSearchResults(null);
+    setSearchOpen(false);
+  }, [data?.job_id]);
+
+  // Direct phase search against the finished search-match job (formula / COD / MP).
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || !data?.job_id) {
+      setSearchResults(null);
+      setSearchOpen(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setSearchOpen(true);
+    setSearchResults(previous => ({ loading: true, items: previous?.items || [], error: null }));
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `${URL}/quick-ranking/${encodeURIComponent(data.job_id)}/search?q=${encodeURIComponent(q)}&limit=25`,
+          { signal: controller.signal },
+        );
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(response.status === 404 ? 'Search-match session expired; re-run.' : body.detail || `HTTP ${response.status}`);
+        }
+        const raw = body.results || body.candidates || body.matches || (Array.isArray(body) ? body : []);
+        setSearchResults({ loading: false, items: rankingRows({ ranking: raw }), error: null });
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          setSearchResults({ loading: false, items: [], error: String(error.message || error) });
+        }
+      }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [searchQuery, data?.job_id]);
+
+  // Dismiss direct phase search dropdown on outside click or Escape.
+  useEffect(() => {
+    if (!searchOpen) return undefined;
+    const onOutside = event => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target)) {
+        setSearchOpen(false);
+        setPeakPreview(null);
+      }
+    };
+    const onEsc = event => {
+      if (event.key === 'Escape') {
+        setSearchOpen(false);
+        setPeakPreview(null);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [searchOpen]);
+
+  // Fast keyboard candidate scan: ↑/↓ swaps preview sticks in 0ms; Space/Enter toggles selection.
+  useEffect(() => {
+    if (state.status !== 'done' || !orderedRows.length) return undefined;
+    const onKeyDown = event => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (backgroundOpen || elementsOpen) return;
+      const target = event.target;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      const isRow = Boolean(target?.classList?.contains?.('ant-table-row'));
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (!isRow && target?.closest?.('.ant-slider, .ant-popover, .ant-modal')) return;
+        event.preventDefault();
+        const dir = event.key === 'ArrowDown' ? 1 : -1;
+        const idx = nextRowIndex(orderedRows, activeSource ?? focused, dir);
+        if (idx < 0) return;
+        const nextRow = orderedRows[idx];
+        setPeakPreview(null);
+        setActiveSource(nextRow.source);
+        setFocused(nextRow.key);
+        const container = tableContainerRef.current;
+        if (container) {
+          const rowsEls = container.querySelectorAll('tbody tr.ant-table-row');
+          const el = Array.from(rowsEls).find(node => node.getAttribute('data-row-key') === nextRow.key);
+          el?.scrollIntoView({ block: 'nearest' });
+        }
+        return;
+      }
+      if ((event.key === ' ' || event.key === 'Enter') && (activeSource ?? focused)) {
+        if (!isRow && (tag === 'BUTTON' || tag === 'A' || target?.closest?.('button, a, .ant-slider, .ant-popover, .ant-modal'))) return;
+        if (target?.closest?.('.ant-table-selection-column')) return;
+        const key = activeSource ?? focused;
+        if (!rowByKey[key]) return;
+        event.preventDefault();
+        setSelected(toggleKey(selected, key));
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.status, orderedRows, activeSource, focused, selected, backgroundOpen, elementsOpen]);
+
+  const shiftFractions = React.useMemo(() => {
+    const out = {};
+    Object.entries(manualShifts).forEach(([src, pct]) => {
+      if (Number.isFinite(pct) && Math.abs(pct) > 1e-6) out[src] = pct / 100;
+    });
+    return out;
+  }, [manualShifts]);
 
   // HighScore's manual background ("Edit points" in the Background view): base points dragged on
   // the plot; the server draws the curve through them (debounced) on this ranking's pattern.
@@ -812,15 +981,9 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   };
 
   const onRowKey = (event, row) => {
-    const action = rowKeyAction(event.key);
-    if (!action || (action === 'toggle' && event.target !== event.currentTarget)) return; // Space on the checkbox ticks it
-    event.preventDefault();
-    if (action === 'toggle') { setSelected(toggleKey(selected, row.key)); return; }
-    const next = action === 'next' ? event.currentTarget.nextElementSibling : event.currentTarget.previousElementSibling;
-    if (!next?.classList.contains('ant-table-row')) return;
-    // The page scrolls only as far as the row needs.
-    next.focus({ preventScroll: true });
-    next.scrollIntoView({ block: 'nearest' });
+    // Handled globally by the workspace ↑/↓/Space/Enter scan listener to avoid double-triggering.
+    if (rowKeyAction(event.key) || event.key === 'Enter') return;
+    if (row && !activeSource) { setActiveSource(row.source); setFocused(row.key); }
   };
 
   const unranked = unrankedRows(data);
@@ -948,8 +1111,9 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   const markers = !pointTraces && left?.unexplained_peaks?.length ? unexplainedMarkers(left.unexplained_peaks, curve, peak?.x) : null;
   // The residual view shows what is left: the selected phases' sticks would cover it; the preview stays.
   // A peak candidate under the mouse previews its sticks (fitted to what is left) in place of the table's preview.
+  const activeKey = activeSource ?? focused;
   const sticks = data ? overlayTraces(withPreviewRow(shownData, peakPreview), showResidual && left && !withBackground ? [] : selected, colors,
-    peakPreview?.key ?? focused, { base: withBackground ? stickBase : null }) : [];
+    peakPreview?.key ?? activeKey, { base: withBackground ? stickBase : null, shifts: shiftFractions }) : [];
   // A shown automatic (or tuned) curve can be grabbed: a press on it starts manual points seeded from
   // that curve, so nothing jumps; the point editor then takes over (Accept and rank again, Back to automatic).
   const latentGrid = backgroundShown?.two_theta;
@@ -993,22 +1157,40 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   // pattern) would otherwise flatten it.
   const residualY = showResidual && left && !withBackground && bounds ? fitY(bounds) : null;
   const shownY = zoom.y === 'fit' ? (zoom.range ? fitY(zoom.range) : null) : zoom.y ?? residualY;
-  // A click on an unexplained-peak marker zooms there and lists its candidates. The hovered point can be
-  // the pattern's (closest in 2-D), so a click within 0.3° of a marker, by the 2θ under the mouse, counts as well.
+  // Click on an unexplained-peak marker zooms there and lists its candidates; clicking ANY 2θ point on
+  // Observed/Measured/Net/Residual or any stick snaps to the nearest local peak maximum and runs peak lookup.
   const onPlotClick = event => {
-    if (!markers) return;
-    const point = event?.points?.find(item => item.data?.meta === 'unexplained');
-    const near = unexplainedRows(left)
-      .filter(item => Number.isFinite(event?.cursorX) && Math.abs(item.x - event.cursorX) <= 0.3)
-      .sort((a, b) => Math.abs(a.x - event.cursorX) - Math.abs(b.x - event.cursorX))[0];
-    const item = point ? unexplainedRows(left).find(row => Math.abs(row.x - Number(point.x)) < 1e-6) : near;
-    if (!item) return;
-    // Applied after Plotly's double-click delay: the first click of a double-click (back to the whole
-    // pattern) must not zoom in, and redrawing the plot between its clicks would hide the double-click.
+    if (pointsEdit || !jobId) return;
+    if (markers) {
+      const point = event?.points?.find(item => item.data?.meta === 'unexplained');
+      const near = unexplainedRows(left)
+        .filter(item => Number.isFinite(event?.cursorX) && Math.abs(item.x - event.cursorX) <= 0.3)
+        .sort((a, b) => Math.abs(a.x - event.cursorX) - Math.abs(b.x - event.cursorX))[0];
+      const item = point ? unexplainedRows(left).find(row => Math.abs(row.x - Number(point.x)) < 1e-6) : near;
+      if (item) {
+        // Applied after Plotly's double-click delay: the first click of a double-click (back to the whole
+        // pattern) must not zoom in, and redrawing the plot between its clicks would hide the double-click.
+        clearTimeout(pendingClick.current);
+        pendingClick.current = setTimeout(() => {
+          choosePeak(item);
+          requestAnimationFrame(() => document.querySelector(`.dara-qr-peak-row[data-peak="${item.key}"]`)?.scrollIntoView({ block: 'nearest' }));
+        }, DOUBLE_CLICK_MS);
+        return;
+      }
+    }
+    const ptX = Number(event?.points?.[0]?.x);
+    const clickedX = Number.isFinite(event?.cursorX) ? event.cursorX : ptX;
+    if (!Number.isFinite(clickedX)) return;
+    const snappedX = nearestPeakTwoTheta(curve?.two_theta, curve?.net, clickedX, 0.25);
+    const lambda = kalphaPair(wavelength)?.[0]
+      ?? (Number.isFinite(Number(wavelength)) && Number(wavelength) > 0 ? Number(wavelength) : null);
+    const sinTheta = Math.sin((snappedX * Math.PI) / 360);
+    const d = lambda && sinTheta > 1e-6 ? lambda / (2 * sinTheta) : null;
+    const customPeak = { x: snappedX, d, height: curveAt(curve, snappedX), key: snappedX.toFixed(3), custom: true };
     clearTimeout(pendingClick.current);
     pendingClick.current = setTimeout(() => {
-      choosePeak(item);
-      requestAnimationFrame(() => document.querySelector(`.dara-qr-peak-row[data-peak="${item.key}"]`)?.scrollIntoView({ block: 'nearest' }));
+      setPeakPreview(null);
+      setPeak(customPeak);
     }, DOUBLE_CLICK_MS);
   };
   const onDoubleClick = () => {
@@ -1024,6 +1206,17 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   };
   const previewRow = peakPreview || focusedRow;
   const previewColor = previewRow && selected.includes(previewRow.key) ? colors[previewRow.key] : nextColor(colors);
+  const shiftTarget = previewRow || (chosen.length ? chosen[chosen.length - 1] : null);
+  const currentShiftPct = shiftTarget ? (manualShifts[shiftTarget.source] || 0) : 0;
+  const inspectedShapes = Number.isFinite(peak?.x) ? [
+    ...peakFocusShapes(peak.x),
+    {
+      type: 'line', xref: 'x', yref: 'paper',
+      x0: peak.x, x1: peak.x, y0: 0, y1: 1,
+      line: { color: '#3f6c8f', width: 1.5, dash: 'dash' },
+    },
+  ] : [];
+  const peakInResidualList = Boolean(chosen.length && unexplainedRows(left).some(item => item.key === peak?.key));
   let body;
   if (state.status === 'pending') {
     const percentDone = progressPercent(state.progress);
@@ -1047,14 +1240,14 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   } else {
     // The wavelength mismatch leads the workspace; its message is not repeated among the notes.
     const caveats = rankingNotes(data).filter(text => text !== data.wavelength_mismatch?.message);
-    body = <div className={`dara-qr-body${rows.length ? '' : ' single'}`}>
+    body = <div className={`dara-qr-body${rows.length || peak ? '' : ' single'}`}>
         <div>
           <section className="dara-qr-panel dara-qr-plot" aria-label="Measured pattern and reference sticks">
             <div className="dara-qr-plot-head">
               <span>{previewRow
                 ? <><i className="dara-qr-preview-mark" style={{ borderColor: previewColor }} aria-hidden="true" />{'Preview '}
                   <b><ChemicalFormula formula={previewRow.formula} /></b>{`, ${previewRow.sourceLabel}`}</>
-                : pointsEdit ? 'Drag points · click curve to add · Alt+click to delete' : null}</span>
+                : pointsEdit ? 'Drag points · click curve to add · Alt+click to delete' : 'Click any peak on pattern for candidates · ↑/↓ scan · Space/Enter select'}</span>
               <span className="dara-qr-plot-tools">
                 {zoom.range || Array.isArray(zoom.y) ? <Button size="small" icon={<ZoomOutOutlined />} onClick={wholePattern}>Whole pattern</Button> : null}
                 {pointsEdit ? <>
@@ -1105,14 +1298,128 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
                 margin: { l: 60, r: 12, t: 8, b: 44 }, font: { size: 12, color: '#4a504c' },
                 paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff',
                 hoverlabel: { bgcolor: '#ffffff', bordercolor: '#c9cdc6', font: { color: '#1c1f1d', size: 12 } },
-                shapes: peakFocusShapes(peak?.x),
+                shapes: inspectedShapes,
                 xaxis: { ...AXIS, title: { ...AXIS.title, text: '2θ (°)', standoff: 8 }, ...(zoom.range ? { range: [...zoom.range], autorange: false } : {}) },
                 yaxis: { ...AXIS, title: { ...AXIS.title, text: withBackground ? 'Intensity (counts)' : showResidual && left ? 'Residual (counts)' : 'Net intensity (counts)', standoff: 8 },
                   rangemode: 'tozero', ...(shownY ? { range: [...shownY], autorange: false } : {}) },
               }}
               config={PLOT_CONFIG} /> : null}
+            {shiftTarget && !pointsEdit ? (
+              <div className="dara-qr-shift-bar" aria-label="Manual lattice shift">
+                <span className="dara-qr-shift-phase">
+                  <i className="dara-qr-swatch" style={{ background: selected.includes(shiftTarget.key) ? colors[shiftTarget.key] : nextColor(colors) }} aria-hidden="true" />
+                  <span>Shift</span>
+                  <b><ChemicalFormula formula={shiftTarget.formula} /></b>
+                </span>
+                <Slider
+                  className="dara-qr-shift-slider"
+                  min={-5}
+                  max={5}
+                  step={0.1}
+                  value={currentShiftPct}
+                  tooltip={{ formatter: value => `${value > 0 ? '+' : ''}${Number(value).toFixed(1)} %` }}
+                  aria-label={`Manual lattice shift for ${shiftTarget.formula}`}
+                  onChange={value => setManualShifts(previous => ({ ...previous, [shiftTarget.source]: value }))}
+                />
+                <span className="dara-num dara-qr-shift-val">
+                  {`${currentShiftPct > 0.049 ? '+' : ''}${Math.abs(currentShiftPct) < 0.05 ? '0.0' : currentShiftPct.toFixed(1)} %`}
+                </span>
+                <Button
+                  size="small"
+                  type="text"
+                  disabled={Math.abs(currentShiftPct) < 1e-6}
+                  onClick={() => setManualShifts(previous => {
+                    const next = { ...previous };
+                    delete next[shiftTarget.source];
+                    return next;
+                  })}
+                >
+                  0%
+                </Button>
+              </div>
+            ) : null}
           </section>
           <div className="dara-qr-toolbar">
+            <div className="dara-qr-search-wrap" ref={searchBoxRef}>
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined />}
+                placeholder="Search phase (formula, COD, MP…)"
+                autoComplete="off"
+                value={searchQuery}
+                onFocus={() => { if (searchQuery.trim()) setSearchOpen(true); }}
+                onChange={event => setSearchQuery(event.target.value)}
+                aria-label="Search phase by formula, COD, or MP id"
+              />
+              {searchOpen && searchResults ? (
+                <div className="dara-qr-search-drop" role="region" aria-label="Phase search results" onMouseLeave={() => setPeakPreview(null)}>
+                  {searchResults.loading ? <p className="dara-qr-search-msg">Searching…</p>
+                    : searchResults.error ? <p className="dara-qr-search-msg" role="alert">{searchResults.error}</p>
+                    : !searchResults.items.length ? <p className="dara-qr-search-msg">No matching phases found.</p>
+                    : <ul>
+                        {searchResults.items.map(row => (
+                          <AddRow
+                            key={row.source}
+                            row={row}
+                            selected={selected}
+                            onPreview={setPeakPreview}
+                            onAdd={item => {
+                              quick.addPhase(item);
+                              setPeakPreview(null);
+                              setActiveSource(item.source);
+                              setFocused(item.source);
+                              setSearchOpen(false);
+                              setSearchQuery('');
+                            }}
+                          >
+                            <span className="dara-num">{row.scoreText}</span>
+                          </AddRow>
+                        ))}
+                      </ul>}
+                </div>
+              ) : null}
+            </div>
+            {onUpdateChemistry ? (
+              <Popover
+                trigger="click"
+                placement="bottomLeft"
+                title="Element filter"
+                open={elementsOpen}
+                onOpenChange={open => {
+                  if (open) setDraftChem({ allowed: elements, required: mustElements });
+                  setElementsOpen(open);
+                }}
+                content={
+                  <div>
+                    <PeriodicTablePicker
+                      allowed={draftChem.allowed}
+                      required={draftChem.required}
+                      onChange={setDraftChem}
+                      compact
+                    />
+                    <div className="dara-qr-elem-actions">
+                      <Button size="small" onClick={() => setElementsOpen(false)}>Cancel</Button>
+                      <Button
+                        size="small"
+                        type="primary"
+                        disabled={!draftChem.allowed.length}
+                        onClick={() => {
+                          setElementsOpen(false);
+                          onUpdateChemistry({ elements: draftChem.allowed, mustElements: draftChem.required });
+                        }}
+                      >
+                        Apply &amp; re-rank
+                      </Button>
+                    </div>
+                  </div>
+                }
+              >
+                <Button size="small" icon={<FilterOutlined />} aria-haspopup="dialog">
+                  {`Elements${elements.length ? ` (${elements.length}${mustElements.length ? `, ${mustElements.length} req` : ''})` : ''}`}
+                </Button>
+              </Popover>
+            ) : null}
             <label><Switch size="small" checked={quick.theoretical} onChange={quick.toggleTheoretical} />Theoretical structures</label>
             <Button size="small" icon={<ReloadOutlined />} onClick={() => quick.start(undefined, { keepSelection: true })}>Run again</Button>
             <Tooltip title={poolSources(data)}>
@@ -1120,13 +1427,24 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
           </div>
           {caveats.length ? <div className="dara-caution-list" role="note"><ul>
             {caveats.map(text => <li key={text}><WarningOutlined />{text}</li>)}</ul></div> : null}
-          {rows.length ? <div className="dara-qr-table">
+          {rows.length ? <div className="dara-qr-table" ref={tableContainerRef}>
             <Table size="small" columns={columns} dataSource={rows} pagination={false} tableLayout="auto"
+              onChange={(_, __, s) => {
+                const next = Array.isArray(s) ? s[0] : s;
+                setTableSort({ field: next?.field || next?.column?.dataIndex || 'rank', order: next?.order || null });
+              }}
               rowSelection={{ selectedRowKeys: selected, onChange: setSelected, columnWidth: 36 }}
-              rowClassName={row => (row.key === focused ? 'dara-row-shown' : '')}
+              rowClassName={row => (row.key === activeKey ? 'dara-row-shown dara-row-active' : '')}
               onRow={row => ({
-                tabIndex: 0, 'aria-current': row.key === focused || undefined,
-                onFocus: () => setFocused(row.key), onKeyDown: event => onRowKey(event, row),
+                tabIndex: 0, 'aria-current': row.key === activeKey || undefined,
+                onClick: event => {
+                  if (event.target.closest?.('a, input, .ant-checkbox-wrapper')) return;
+                  setPeakPreview(null);
+                  setActiveSource(row.source);
+                  setFocused(row.key);
+                },
+                onFocus: () => { setActiveSource(row.source); setFocused(row.key); },
+                onKeyDown: event => onRowKey(event, row),
               })} />
           </div> : null}
           {unranked.length ? <section className="dara-qr-unranked" aria-labelledby="dara-qr-unranked-title">
@@ -1142,19 +1460,27 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
               {' '}Adjust elements or databases{quick.theoretical ? '.' : ', or enable theoretical structures.'}</p>
           </div>}
         </div>
-        {rows.length ? <aside className="dara-qr-panel dara-qr-selected" aria-label="Selected phases">
+        {rows.length || peak ? <aside className="dara-qr-panel dara-qr-selected" aria-label="Selected phases">
           <h2>Selected phases <span>{`${selected.length} / ${MAX_REFINE}`}</span></h2>
           {chosen.length ? <ul>
             <li className="dara-qr-list-head"><span /><span>Phase</span><Tooltip title={HELP.explains}><span className="dara-num">Explains</span></Tooltip><span /></li>
-            {chosen.map(row => [<li key={row.key} className={lastAdd?.key === row.key && lastAdd.selection === selected.join('|') ? 'is-new' : undefined}>
+            {chosen.map(row => {
+              const rowShift = manualShifts[row.source] || 0;
+              return [<li
+                key={row.key}
+                className={lastAdd?.key === row.key && lastAdd.selection === selected.join('|') ? 'is-new' : undefined}
+                onClick={() => { setPeakPreview(null); setActiveSource(row.source); setFocused(row.key); }}
+                style={{ cursor: 'pointer' }}
+              >
             <i className="dara-qr-swatch" style={{ background: colors[row.key] }} aria-hidden="true" />
             <div className="dara-qr-phase">
-              <div><ChemicalFormula formula={row.formula} /> <span className="meta"><SpaceGroup row={row} /></span></div>
+              <div><ChemicalFormula formula={row.formula} /> <span className="meta"><SpaceGroup row={row} /></span>
+                {Math.abs(rowShift) >= 0.05 ? <span className="dara-qr-selected-shift">{`(${rowShift > 0 ? '+' : ''}${rowShift.toFixed(1)}%)`}</span> : null}</div>
               <div className="meta">{row.sourceLabel}</div>
             </div>
             <span className="dara-num" aria-label={`Explains ${row.scoreText}`}>{row.scoreText}</span>
             <Button type="text" size="small" icon={<CloseOutlined />} aria-label={`Remove ${row.formula}`}
-              onClick={() => setSelected(selected.filter(key => key !== row.key))} />
+              onClick={event => { event.stopPropagation(); setSelected(selected.filter(key => key !== row.key)); }} />
           </li>, groups[row.key] ? <li key={`${row.key}-alt`} className="dara-qr-alt">
             <span>{'Alternatives: '}</span>
             {groups[row.key].map((other, index) => <React.Fragment key={other.key}>{index ? ', ' : ''}
@@ -1165,7 +1491,8 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
               <Button size="small" loading={quick.refining} disabled={quick.identifying || selected.length + groups[row.key].length > MAX_REFINE}
                 onClick={() => quick.refine(onRefine, groups[row.key].map(other => other.key))}>Resolve via Rietveld</Button>
             </Tooltip></div>
-          </li> : null])}</ul>
+          </li> : null];
+            })}</ul>
             : <p className="dara-qr-empty">No phase selected</p>}
           {weakLeft.length ? <p className="dara-qr-weak">
             {'Weak, not selected: '}
@@ -1175,6 +1502,12 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
                 aria-label={`Add ${item.formula}`} onClick={() => setSelected([...selected, item.key])}><ChemicalFormula formula={item.formula} /></Button>
             </React.Fragment>)}
           </p> : null}
+          {peak && !peakInResidualList ? (
+            <div className="dara-qr-custom-peak">
+              <PeakCandidates peak={peak} lookup={lookup.state} rows={rows} selected={selected}
+                onAdd={row => lookup.add(row, peak.key)} onPreview={setPeakPreview} onClose={lookup.close} />
+            </div>
+          ) : null}
           {chosen.length ? <ResidualPanel residual={residual} rows={rows} selected={selected} onAdd={lookup.add} onPreview={setPeakPreview}
             peak={peak} onPeak={choosePeak} peakLookup={lookup} lastAdd={lastAdd} /> : null}
           {over ? <p className="dara-qr-limit">{`At most ${MAX_REFINE} phases: remove ${selected.length - MAX_REFINE}.`}</p> : null}

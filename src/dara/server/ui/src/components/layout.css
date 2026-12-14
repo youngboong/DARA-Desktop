@@ -954,3 +954,163 @@ code {
 .dara-figure-labels { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .dara-figure-labels label { display: flex; align-items: center; gap: 8px; }
 .dara-figure-labels .ant-input { width: 220px; }
+
+/* Fit workspace inline refinement parameter sidebar: right column on >=1200px, stacked below on narrower viewports. */
+.dara-ws-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dara-space-3);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.dara-ws-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dara-ws-params {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius);
+  background: var(--dara-surface-sunken);
+  font-size: var(--dara-font-12);
+}
+
+@media (min-width: 1200px) {
+  .dara-ws-body {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .dara-ws-params {
+    flex: 0 0 270px;
+    width: 270px;
+    max-width: 270px;
+    position: sticky;
+    top: 0;
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
+  }
+}
+
+.dara-ws-params-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dara-space-2);
+  margin-bottom: var(--dara-space-2);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--dara-border);
+}
+
+.dara-ws-params-title {
+  font-size: var(--dara-font-13);
+  font-weight: 600;
+  color: var(--dara-text);
+}
+
+.dara-ws-param-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+.dara-ws-param-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dara-space-1);
+  font-size: var(--dara-font-12);
+  font-weight: 500;
+  color: var(--dara-text-secondary);
+}
+
+.dara-ws-param-label .ant-btn-link {
+  height: auto;
+  padding: 0;
+  font-size: var(--dara-font-12);
+}
+
+.dara-ws-param-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dara-ws-param-row > .ant-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dara-ws-phase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.dara-ws-phase-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius);
+  background: var(--dara-surface);
+}
+
+.dara-ws-phase-item.is-removed {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.dara-ws-phase-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dara-text);
+}
+
+.dara-ws-phase-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.dara-ws-phase-controls .ant-checkbox-wrapper {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.dara-ws-param-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dara-border);
+}
+
+.dara-ws-delta-pill {
+  margin: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

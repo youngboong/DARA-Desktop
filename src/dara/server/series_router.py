@@ -108,6 +108,7 @@ async def submit_series(
     series_name: Annotated[str, Form()] = "",
     precursor_formulas: Annotated[str, Form()] = "[]",
     elements: Annotated[str, Form()] = "[]",
+    must_elements: Annotated[str, Form()] = "[]",
     analysis_mode: Annotated[str, Form()] = "",
     instrument_profile: Annotated[str, Form()] = "Aeris-fds-Pixcel1d-Medipix3",
     wavelength: Annotated[str, Form()] = "Cu",
@@ -130,6 +131,7 @@ async def submit_series(
     phase_set_task_id: Annotated[Optional[int], Form()] = None,
     per_file_chemistry: Annotated[bool, Form()] = False,
     grouped: Annotated[bool, Form()] = True,
+    sequential: Annotated[bool, Form()] = False,
 ):
     """Validate and build every job first, then queue them all in series order.
 
@@ -177,6 +179,7 @@ async def submit_series(
             "analysis_mode": analysis_mode,
             "precursor_formulas": precursor_formulas,
             "elements": elements,
+            "must_elements": must_elements,
             "instrument_profile": instrument_profile,
             "wavelength": wavelength,
             "temperature": temperature,
@@ -240,15 +243,21 @@ async def submit_series(
     parsed = parse_series_variables(filenames)
     order = series_order(filenames, parsed["variables"])
     series_id = uuid4().hex[:12]
-    for job, position, variable in zip(jobs, order, parsed["variables"]):
-        job.metadata["series"] = {
+    queued = sorted(range(len(jobs)), key=lambda index: order[index])
+    prev_uuid = None
+    for index in queued:
+        series_meta = {
             "id": series_id,
             "name": name,
-            "order": position,
+            "order": order[index],
             "size": len(jobs),
-            "variable": variable,
+            "variable": parsed["variables"][index],
+            "sequential": bool(sequential),
         }
-    queued = sorted(range(len(jobs)), key=lambda index: order[index])
+        if sequential and prev_uuid is not None:
+            series_meta["prev_uuid"] = prev_uuid
+        jobs[index].metadata["series"] = series_meta
+        prev_uuid = getattr(jobs[index], "uuid", None)
     task_ids = [_queue(jobs[index], user) for index in queued]
     return {
         "message": "submitted",
@@ -256,6 +265,7 @@ async def submit_series(
         "task_ids": task_ids,
         "variables": [parsed["variables"][index] for index in queued],
         "unit": parsed["unit"],
+        "sequential": bool(sequential),
     }
 
 
@@ -384,6 +394,7 @@ async def get_series(series_id: str):
         "name": first.get("name") or "",
         "unit": _unit_of([item["variable"] for item in entries]),
         "created_on": _stamp(min(times)) if times else None,
+        "sequential": bool(first.get("sequential", False)),
         "items": entries,
     }
 

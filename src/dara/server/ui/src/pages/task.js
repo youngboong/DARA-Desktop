@@ -1,13 +1,13 @@
 import React from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
-import { Alert, Badge, Button, Checkbox, Col, Descriptions, Divider, Dropdown, Grid, Input, List, message, Modal, Popover, Row, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, EllipsisOutlined, InfoCircleOutlined, LeftOutlined, LineChartOutlined, RightOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
+import { Alert, Badge, Button, Checkbox, Col, Descriptions, Divider, Dropdown, Grid, Input, InputNumber, List, message, Modal, Popover, Radio, Row, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
+import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, EllipsisOutlined, InfoCircleOutlined, LeftOutlined, LineChartOutlined, RightOutlined, SaveOutlined, SearchOutlined, SlidersOutlined } from '@ant-design/icons';
 import Loadable from 'react-loadable'
 import parse from 'html-react-parser';
 import { gofTone, peakCountTone, toneColor } from '../components/statusTone.mjs';
 import { buildRefinementView, countedUnexplained, exclusionViewRange, isTraceSelected, keepUnexplained, legendKey, withTreatedObserved } from '../components/refinementPlotState.mjs';
-import { viewChangeFromRelayout } from '../components/plotNavigation.mjs';
+import { topResidualPeaks, viewChangeFromRelayout } from '../components/plotNavigation.mjs';
 import { NAVIGATION_CONFIG, NAVIGATION_DRAGMODE } from '../components/usePlotView';
 import { formatParameterWithEsd, latticeParameterRows, latticeStateNote } from '../components/latticeParameters.mjs';
 import { crystalliteSizeCell, microstrainCell } from '../components/crystalliteSize.mjs';
@@ -40,7 +40,7 @@ import useTaskAnnotations from '../components/useTaskAnnotations';
 import { cleanAnnotationText, newAnnotationId, plotAnnotations, removeAnnotation, upsertAnnotation } from '../components/plotAnnotations.mjs';
 import InternalStandardCard from '../components/InternalStandardCard';
 import BackgroundEditor, { BackgroundCurvePanel } from '../components/BackgroundEditor';
-import { addAnchor, anchorError, anchorLabel, curveWarnings, fitSeries, pchip, removeAnchor, seedAnchors } from '../components/backgroundAnchors.mjs';
+import { addAnchor, anchorError, anchorLabel, curveWarnings, fitSeries, pchip, removeAnchor, seedAnchors, traceNumbers } from '../components/backgroundAnchors.mjs';
 import useKeyboardShortcuts, { FIT_MODAL_CLASS, HELP_MODAL_CLASS } from '../components/useKeyboardShortcuts';
 import { MOUSE_HELP, SHORTCUT_HELP, sampleStep } from '../components/keyboardShortcuts.mjs';
 import {
@@ -50,7 +50,7 @@ import { noFitHints, searchOptionsText } from '../components/resultsList.mjs';
 import { colorPhaseTraces, compositionSegments, fillIndex, fillKeys, tidyFormula, trayLine } from '../components/composition.mjs';
 import {
   BASELINE_LABEL, QUICK_CHECK_HINT, REFINE_ALL_FIRST, addedLabel, alternativeLink, alternativeOfVerdict, availableComparisonBase, baselineRequest, comparisonBase,
-  deltaBaseText, deltaStrip, deltaText, leBailPhases, displayedCandidateOf, fitFromSearch, phaseSymbolLookup, searchWithFit,
+  controlsLabel, deltaBaseText, deltaStrip, deltaText, leBailPhases, displayedCandidateOf, fitFromSearch, phaseSymbolLookup, searchWithFit,
   formulaOfPhase, isQuickCheck, canonicalSelection, knownDisplayFormula, needsBaseline, parseSelection, plotQuery, refineAllRequest, relabelPhaseTraces,
   rememberDisplayFormulas, removeManyRequest,
   referenceVariants, replacementOf, runText, selectOptionGroups, selectionLabel, spacegroupOfPhase, versionGone, versionPhaseOptions, versionReadyText,
@@ -246,6 +246,13 @@ const SCALE_OPTIONS = [
   { value: 'log', label: 'Log' },
 ];
 
+function formatSignedResidual(value) {
+  const abs = Math.abs(value);
+  const sign = value >= 0 ? '+' : '−';
+  const mag = abs >= 10 ? Math.round(abs).toLocaleString('en-US') : abs.toFixed(2);
+  return `${sign}${mag}`;
+}
+
 /** Inline text field of a plot label at (px, py) of the plot: Enter or leaving the field saves, Esc cancels. */
 function AnnotationEditor({ editor, onCommit, onCancel, onDelete }) {
   const [text, setText] = React.useState(editor.text);
@@ -288,6 +295,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   const [hklLabels, setHklLabels] = React.useState(false);
   const [dAxis, setDAxis] = React.useState(false);
   const [resetKey, setResetKey] = React.useState(0);
+  const [residualIndex, setResidualIndex] = React.useState(-1);
   const [selection, setSelection] = React.useState({});
   const [yRange, setYRange] = React.useState(null);
   const [xRange, setXRange] = React.useState(null);
@@ -320,12 +328,12 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     observer.observe(element);
     return () => observer.disconnect();
   }, [plot]);
-  const resetView = () => { setXRange(null); setYRange(null); setResetKey(value => value + 1); };
+  const resetView = () => { setXRange(null); setYRange(null); setResidualIndex(-1); setResetKey(value => value + 1); };
   // Keyboard shortcuts act through this handle; it always reads the latest state.
   const latest = React.useRef({});
   latest.current = { plot, xRange };
   React.useImperativeHandle(ref, () => ({
-    reset: () => { setXRange(null); setYRange(null); setResetKey(value => value + 1); },
+    reset: () => { setXRange(null); setYRange(null); setResidualIndex(-1); setResetKey(value => value + 1); },
     toggleFitY: () => { setFitY(value => !value); setYRange(null); },
     zoomTo: (lo, hi) => {
       const a = Number(lo);
@@ -364,6 +372,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     setError('');
     setSelection({});
     setYRange(null);
+    setResidualIndex(-1);
     // The 2θ zoom stays when another fit of the same pattern is shown (as in HighScore / Profex),
     // unless the new fit does not cover it (another analysis range).
     if (onGroups) onGroups([]);
@@ -443,6 +452,32 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [editing, grid, anchorKey, anchorEdit?.onChange]);
   const excludedKey = JSON.stringify(excludedRanges);
+  const residualPeaks = React.useMemo(() => {
+    if (identification || !plot?.data?.length) return [];
+    const diffTrace = plot.data.find(trace => trace?.meta === 'difference');
+    if (diffTrace) return topResidualPeaks(diffTrace.x, diffTrace.y, { excludedRanges });
+    const obs = plot.data.find(trace => !trace?.meta && trace?.name === 'Observed');
+    const calc = plot.data.find(trace => !trace?.meta && trace?.name === 'Calculated');
+    if (!obs || !calc) return [];
+    const xs = traceNumbers(obs.x);
+    const yObs = traceNumbers(obs.y);
+    const yCalc = traceNumbers(calc.y);
+    const n = Math.min(xs.length, yObs.length, yCalc.length);
+    if (!n) return [];
+    const diff = new Array(n);
+    for (let i = 0; i < n; i += 1) diff[i] = yObs[i] - yCalc[i];
+    return topResidualPeaks(xs, diff, { excludedRanges });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plot, identification, excludedKey]);
+  React.useEffect(() => { setResidualIndex(-1); }, [excludedKey]);
+  const jumpResidual = () => {
+    if (!residualPeaks.length) return;
+    const next = residualIndex >= 0 ? (residualIndex + 1) % residualPeaks.length : 0;
+    const peak = residualPeaks[next];
+    setResidualIndex(next);
+    setXRange([peak.twoTheta - 2, peak.twoTheta + 2]);
+    setYRange(null);
+  };
   const peaksKey = JSON.stringify(peaks);
   const labelsShown = (showAnnotations || annotating) && annotations.length > 0;
   const layout = React.useMemo(() => (view ? { ...view.layout, autosize: true,
@@ -557,6 +592,17 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   };
   const hasDiagnosticMarkers = Boolean(plot?.data?.some(trace => trace?.meta === 'diagnostic'
     && (Array.isArray(trace.x) ? trace.x.some(Number.isFinite) : Boolean(trace.x?.bdata))));
+  const activeResidual = residualPeaks.length
+    ? residualPeaks[residualIndex >= 0 && residualIndex < residualPeaks.length ? residualIndex : 0]
+    : null;
+  const residualButton = activeResidual ? <Tooltip
+    title={residualIndex >= 0
+      ? `2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)}) · click for next`
+      : `Jump to largest residual: 2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)})`}>
+    <Button size="small" icon={<AimOutlined />} onClick={jumpResidual}>
+      {residualIndex >= 0 ? `Residual ${residualIndex + 1}/${residualPeaks.length}` : 'Max residual'}
+    </Button>
+  </Tooltip> : null;
   return <>
     {/* The page preview keeps lightweight Scale + Reset zoom controls; the workspace adds full tools. */}
     {compact ? <div className="dara-toolbar dara-plot-toolbar">
@@ -568,6 +614,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
         </label>
       </div>
       <div className="dara-toolbar-group">
+        {residualButton}
         <Button size="small" onClick={resetView}>Reset zoom</Button>
       </div>
     </div> : <div className="dara-toolbar dara-plot-toolbar">
@@ -607,6 +654,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
         </label>
       </div> : null}
       <div className="dara-toolbar-group">
+        {residualButton}
         <Button size="small" onClick={resetView}>Reset zoom</Button>
         <Tooltip title={`Drag: zoom · Shift/right-drag: pan · Wheel: zoom 2θ · Double-click: reset · Click legend: toggle phase${onPeakClick ? ' · Click peak: search (Shift: multi)' : ''} · ?: shortcuts`}>
           <InfoCircleOutlined aria-label="Plot navigation help" style={{ color: 'var(--dara-text-hint)' }} />
@@ -1055,6 +1103,244 @@ async function copyText(text) {
   }
 }
 
+const clipSidebarLabel = text => (text.length > 120 ? `${text.slice(0, 119)}…` : text);
+
+function buildSidebarInitial(controls, baseDegree, manualBackground, leBail) {
+  const c = controls || {};
+  const hasDeg = baseDegree != null && Number.isFinite(Number(baseDegree));
+  const pct = Number(c.lattice_percent);
+  return {
+    lattice: ['inherit', 'fixed', 'refine'].includes(c.lattice) ? c.lattice : 'inherit',
+    lattice_percent: Number.isFinite(pct) && pct > 0 ? Math.min(10, Math.max(0.01, pct)) : 2,
+    orientation: ['inherit', 'isotropic', 'SPHAR2', 'SPHAR4'].includes(c.orientation) ? c.orientation : 'inherit',
+    peak_width: ['inherit', 'instrument_only', 'refine'].includes(c.peak_width) ? c.peak_width : 'inherit',
+    bgMode: manualBackground ? 'manual' : (hasDeg ? 'terms' : 'auto'),
+    bgDegree: hasDeg ? Math.min(20, Math.max(2, Math.round(Number(baseDegree)))) : 8,
+    leBail: leBail?.[0] || null,
+    removed: [],
+  };
+}
+
+function latticeSelectValue(lattice, latticePercent) {
+  if (lattice === 'fixed' || lattice === 'inherit') return lattice;
+  if (Math.abs(Number(latticePercent) - 0.5) < 1e-6) return 'tight';
+  if (Math.abs(Number(latticePercent) - 5) < 1e-6) return 'loose';
+  return 'refine';
+}
+
+/**
+ * Inline refinement parameter sidebar of the Fit workspace: lattice tolerance, preferred
+ * orientation, peak broadening, background, active phases (Le Bail / remove), Apply & refine,
+ * Reset, and latest Rwp delta pill. Wired to the same POST /api/task/{id}/quick-refine endpoint.
+ */
+function RefinementParamsSidebar({
+  resetKey, controls = null, baseDegree = null, manualBackground = null,
+  phases = [], leBail = [], phaseDetails = {}, phaseLabel, symbolOf,
+  busy = false, disabled = false, disabledReason = null, rwpDelta = null,
+  onEditPoints, onSubmit,
+}) {
+  const initial = React.useMemo(
+    () => buildSidebarInitial(controls, baseDegree, manualBackground, leBail),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resetKey],
+  );
+  const [draft, setDraft] = React.useState(initial);
+  React.useEffect(() => { setDraft(initial); }, [initial]);
+
+  const update = patch => setDraft(previous => ({ ...previous, ...patch }));
+  const locked = busy || disabled;
+
+  const removed = draft.removed.filter(phase => phases.includes(phase));
+  const kept = phases.filter(phase => !removed.includes(phase));
+  const activeCount = kept.length;
+
+  const controlsChanged = draft.lattice !== initial.lattice
+    || (draft.lattice === 'refine' && Number(draft.lattice_percent) !== Number(initial.lattice_percent))
+    || draft.orientation !== initial.orientation
+    || draft.peak_width !== initial.peak_width;
+  const bgChanged = draft.bgMode !== initial.bgMode
+    || (draft.bgMode === 'terms' && Number(draft.bgDegree) !== Number(initial.bgDegree));
+
+  const initLeBail = initial.leBail && kept.includes(initial.leBail) ? initial.leBail : null;
+  const nextLeBail = draft.leBail && kept.includes(draft.leBail) ? draft.leBail : null;
+  let leBailPayload = null;
+  if (nextLeBail !== initLeBail) {
+    leBailPayload = {};
+    if (initLeBail) leBailPayload[initLeBail] = false;
+    if (nextLeBail) leBailPayload[nextLeBail] = true;
+  }
+
+  const dirty = controlsChanged || bgChanged || removed.length > 0 || Boolean(leBailPayload);
+
+  const handleLatticePreset = value => {
+    if (value === 'inherit' || value === 'fixed') update({ lattice: value });
+    else if (value === 'tight') update({ lattice: 'refine', lattice_percent: 0.5 });
+    else if (value === 'loose') update({ lattice: 'refine', lattice_percent: 5 });
+    else update({ lattice: 'refine', lattice_percent: 2 });
+  };
+
+  const handleSubmit = () => {
+    if (!dirty || locked || activeCount < 1) return;
+    const clampedPct = Number.isFinite(Number(draft.lattice_percent)) && Number(draft.lattice_percent) > 0
+      ? Math.min(10, Math.max(0.01, Number(draft.lattice_percent))) : 2;
+    const controlsPayload = {
+      lattice: draft.lattice,
+      lattice_percent: clampedPct,
+      orientation: draft.orientation,
+      peak_width: draft.peak_width,
+    };
+    const degreeInt = Math.min(20, Math.max(2, Math.round(Number(draft.bgDegree) || 8)));
+    const bgPayload = draft.bgMode === 'terms' ? { degree: degreeInt } : { degree: null };
+    const bgLabel = draft.bgMode === 'terms' ? `Background: ${degreeInt} terms` : 'Background: automatic';
+
+    const changeKinds = [controlsChanged, bgChanged, removed.length > 0, Boolean(leBailPayload)].filter(Boolean).length;
+    if (changeKinds === 1 && removed.length > 0) {
+      onSubmit(removeManyRequest(removed, phases, symbolOf));
+      return;
+    }
+    if (changeKinds === 1 && leBailPayload) {
+      onSubmit({ origin: 'le_bail', le_bail: leBailPayload });
+      return;
+    }
+    if (changeKinds === 1 && bgChanged) {
+      onSubmit({ phases: [], background: bgPayload, origin: 'background', label: bgLabel });
+      return;
+    }
+    const parts = [];
+    if (controlsChanged) parts.push(controlsLabel(controlsPayload) || 'Refinement controls');
+    if (bgChanged) parts.push(bgLabel);
+    if (removed.length > 0) parts.push(removeManyRequest(removed, phases, symbolOf).label);
+    if (leBailPayload) {
+      const enabled = Object.entries(leBailPayload).find(([, on]) => on)?.[0];
+      parts.push(enabled ? `Le Bail: ${phaseLabel(enabled)}` : 'Rietveld (all phases)');
+    }
+    const request = { phases: [], remove: removed, origin: 'manual', label: clipSidebarLabel(parts.join('; ')) };
+    if (controlsChanged) request.controls = controlsPayload;
+    if (bgChanged) request.background = bgPayload;
+    if (leBailPayload) request.le_bail = leBailPayload;
+    onSubmit(request);
+  };
+
+  let deltaPill = null;
+  if (rwpDelta && Number.isFinite(rwpDelta.a) && Number.isFinite(rwpDelta.b) && Number.isFinite(rwpDelta.delta)) {
+    const mag = Math.abs(rwpDelta.delta).toFixed(2);
+    const isZero = Number(mag) === 0;
+    const sign = isZero ? '±' : rwpDelta.delta > 0 ? '+' : '−';
+    const color = isZero ? undefined : rwpDelta.delta < 0 ? 'green' : 'orange';
+    deltaPill = <Tag color={color} className="dara-ws-delta-pill">
+      {`Rwp ${rwpDelta.a.toFixed(2)}% → ${rwpDelta.b.toFixed(2)}% (${sign}${mag}%)`}
+    </Tag>;
+  }
+
+  return <aside className="dara-ws-params" aria-label="Refinement parameters">
+    <div className="dara-ws-params-head">
+      <span className="dara-ws-params-title">Refinement parameters</span>
+    </div>
+    {disabledReason ? <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>{disabledReason}</Text> : null}
+    <div className="dara-ws-param-group">
+      <span className="dara-ws-param-label">Lattice tolerance</span>
+      <div className="dara-ws-param-row">
+        <Select size="small" aria-label="Sidebar lattice tolerance" disabled={locked}
+          value={latticeSelectValue(draft.lattice, draft.lattice_percent)} onChange={handleLatticePreset}
+          options={[
+            { value: 'inherit', label: 'Default (saved)' },
+            { value: 'fixed', label: 'Fixed (0%)' },
+            { value: 'tight', label: 'Tight (±0.5%)' },
+            { value: 'refine', label: 'Refine (±2%)' },
+            { value: 'loose', label: 'Loose (±5%)' },
+          ]} />
+        {draft.lattice === 'refine' ? <InputNumber size="small" aria-label="Sidebar lattice bound percent"
+          disabled={locked} min={0.01} max={10} step={0.5} style={{ width: 82, flex: '0 0 82px' }}
+          value={draft.lattice_percent} addonAfter="%"
+          onChange={value => update({ lattice_percent: value ?? 2 })} /> : null}
+      </div>
+    </div>
+    <div className="dara-ws-param-group">
+      <span className="dara-ws-param-label">Preferred orientation</span>
+      <Select size="small" aria-label="Sidebar preferred orientation" disabled={locked} style={{ width: '100%' }}
+        value={draft.orientation} onChange={orientation => update({ orientation })}
+        options={[
+          { value: 'inherit', label: 'Keep default' },
+          { value: 'isotropic', label: 'Off (isotropic)' },
+          { value: 'SPHAR2', label: 'SPHAR2 (order 2)' },
+          { value: 'SPHAR4', label: 'SPHAR4 (order 4)' },
+        ]} />
+    </div>
+    <div className="dara-ws-param-group">
+      <span className="dara-ws-param-label">Peak broadening</span>
+      <Select size="small" aria-label="Sidebar peak broadening" disabled={locked} style={{ width: '100%' }}
+        value={draft.peak_width} onChange={peak_width => update({ peak_width })}
+        options={[
+          { value: 'inherit', label: 'Keep default' },
+          { value: 'refine', label: 'Refine (size + strain)' },
+          { value: 'instrument_only', label: 'Instrument only' },
+        ]} />
+    </div>
+    <div className="dara-ws-param-group">
+      <span className="dara-ws-param-label">
+        <span>Background</span>
+        <Button type="link" size="small" disabled={locked} onClick={onEditPoints}>Edit points…</Button>
+      </span>
+      <div className="dara-ws-param-row">
+        <Radio.Group size="small" optionType="button" disabled={locked} aria-label="Sidebar background mode"
+          value={draft.bgMode === 'manual' ? null : draft.bgMode}
+          onChange={event => update({ bgMode: event.target.value })}
+          options={[{ value: 'auto', label: 'Auto' }, { value: 'terms', label: 'Polynomial' }]} />
+        {draft.bgMode === 'terms' ? <InputNumber size="small" aria-label="Sidebar background polynomial degree"
+          disabled={locked} min={2} max={20} precision={0} style={{ width: 64, flex: '0 0 64px' }}
+          value={draft.bgDegree} onChange={value => update({ bgDegree: value ?? 8 })} /> : null}
+      </div>
+      {draft.bgMode === 'manual' ? <Text type="secondary" style={{ fontSize: 11 }}>
+        {`Manual curve (${manualBackground?.anchors?.length || ''} pts)`}
+      </Text> : null}
+    </div>
+    <div className="dara-ws-param-group" style={{ marginBottom: 0 }}>
+      <span className="dara-ws-param-label">{`Phases (${activeCount})`}</span>
+      <div className="dara-ws-phase-list">
+        {phases.map(phase => {
+          const isRemoved = removed.includes(phase);
+          const isLeBail = !isRemoved && draft.leBail === phase;
+          const otherLeBail = !isRemoved && draft.leBail !== null && draft.leBail !== phase;
+          const label = phaseLabel(phase);
+          const wt = phaseDetails?.[phase]?.weight_percent;
+          const tip = isRemoved ? `${label} (staged for removal)`
+            : `${label}${phaseDetails?.[phase]?.le_bail ? ' · Le Bail' : wt != null ? ` · ${Number(wt).toFixed(1)} wt%` : ''}`;
+          return <div key={phase} className={`dara-ws-phase-item${isRemoved ? ' is-removed' : ''}`}>
+            <Tooltip title={tip}>
+              <span className="dara-ws-phase-name"><ChemicalFormula formula={label} /></span>
+            </Tooltip>
+            <span className="dara-ws-phase-controls">
+              {isRemoved ? <Button size="small" type="link" style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                disabled={locked} onClick={() => update({ removed: removed.filter(item => item !== phase) })}>Undo</Button> : <>
+                <Tooltip title={otherLeBail ? 'BGMN allows one Le Bail phase at a time' : 'Fit intensities freely (no wt%)'}>
+                  <Checkbox checked={isLeBail} disabled={locked || otherLeBail}
+                    onChange={event => update({ leBail: event.target.checked ? phase : null })}>Le Bail</Checkbox>
+                </Tooltip>
+                <Tooltip title={activeCount <= 1 ? 'At least one phase is required' : 'Remove phase'}>
+                  <Button size="small" type="text" icon={<CloseOutlined />} style={{ width: 20, height: 20, padding: 0 }}
+                    aria-label={`Remove ${label}`} disabled={locked || activeCount <= 1}
+                    onClick={() => update({
+                      removed: [...removed, phase],
+                      leBail: draft.leBail === phase ? null : draft.leBail,
+                    })} />
+                </Tooltip>
+              </>}
+            </span>
+          </div>;
+        })}
+      </div>
+    </div>
+    <div className="dara-ws-param-actions">
+      <Button type="primary" size="small" loading={busy} disabled={locked || !dirty || activeCount < 1} onClick={handleSubmit}>
+        Apply &amp; refine
+      </Button>
+      <Button type="link" size="small" style={{ padding: '0 4px', height: 'auto' }}
+        disabled={locked || !dirty} onClick={() => setDraft(initial)}>Reset</Button>
+      {deltaPill}
+    </div>
+  </aside>;
+}
+
 function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // The open fit is mirrored in the address (`?id=9&fit=version:12`): a reload or a new tab
   // opens the same fit.
@@ -1424,6 +1710,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const selectOptions = selectOptionGroups(data.all_results, store.versions);
   const [backgroundOpen, setBackgroundOpen] = React.useState(false);
   const [controlsOpen, setControlsOpen] = React.useState(false); // Refine > Refinement controls…
+  const [paramsOpen, setParamsOpen] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1280 : true));
   // Background curve editor on the plot: {anchors, selected, series, lo, hi, excluded} or null.
   const [curveEdit, setCurveEdit] = React.useState(null);
   React.useEffect(() => setCurveEdit(null), [plot_id]);
@@ -1561,6 +1848,27 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const summaryFormat = formatFor(summary);
   const workspaceFormat = formatFor(displayedResult);
   const workspaceAdopted = adoptedSel !== null && formatSelection(currentSel) === formatSelection(adoptedSel);
+  const rwpRow = deltaRows.find(row => row.key === 'rwp');
+  const sidebarRwpDelta = React.useMemo(() => {
+    if (!versionNumber) return null;
+    if (rwpRow && rwpRow.a !== null && rwpRow.b !== null && rwpRow.delta !== null) {
+      return { a: rwpRow.a, b: rwpRow.b, delta: rwpRow.delta };
+    }
+    const verItem = store.versions.find(item => item.version === versionNumber);
+    const nextRwp = Number(verItem?.rwp);
+    const baseSel = availableComparisonBase(verItem?.origin?.base ?? 'best', store.versions, versionNumber);
+    const baseParsedLocal = parseSelection(baseSel);
+    const prevRwp = baseParsedLocal === 'best'
+      ? Number(data.final_result?.rwp)
+      : typeof baseParsedLocal === 'number'
+        ? Number(candidateSummary(baseParsedLocal)?.rwp)
+        : Number(store.versions.find(item => item.version === baseParsedLocal?.version)?.rwp);
+    if (!Number.isFinite(prevRwp) || !Number.isFinite(nextRwp)) return null;
+    return { a: prevRwp, b: nextRwp, delta: nextRwp - prevRwp };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versionNumber, rwpRow, store.versions, data.final_result, data.all_results]);
+  const showParams = paramsOpen && quickShown && Boolean(displayedResult) && !sideShown && !curveEdit;
+  const sidebarResetKey = `${currentSel}|${versionData ? 'v' : 'n'}|${displayedPhases.join(',')}|${displayedLeBail.join(',')}|${baseDegree ?? ''}|${manualBackground ? 'm' : ''}|${JSON.stringify(versionData?.controls || null)}`;
   // Cautions that name a removable phase: one click per phase, or one "Clean up model" run (semi-automatic).
   const remediesOf = fit => cautionRemedies(fit?.cautions, { weights: fit?.weight_percent || {}, confidence: fit?.confidence?.phases || {},
     phases: fit?.highlighted_phases || fit?.phases || [] });
@@ -1846,6 +2154,19 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                 <Button disabled={quick.busy || quickCheck}>Refine <DownOutlined /></Button>
               </Tooltip>
             </Dropdown>
+            <Tooltip title={showParams ? 'Hide refinement parameters panel' : 'Show inline refinement parameters panel'}>
+              <Button icon={<SlidersOutlined />} type={showParams ? 'primary' : 'default'} aria-pressed={showParams}
+                onClick={() => {
+                  if (sideShown || curveEdit) {
+                    setDrawerOpen(false);
+                    setStructureOpen(false);
+                    setCurveEdit(null);
+                    setParamsOpen(true);
+                  } else {
+                    setParamsOpen(open => !open);
+                  }
+                }}>Parameters</Button>
+            </Tooltip>
             <PhaseSelectionButton taskId={task_id} phases={displayedPhases} renderPhase={renderReference} busy={quick.busy}
               extraPhases={versionPhaseOptions(displayedPhases, store.versions)} symbolOf={symbolOf} hideButton openSignal={phaseSignal}
               onSubmit={request => runQuick(request)} />
@@ -1881,58 +2202,78 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             <DisplacementTag confidence={displayedResult.confidence} />
           </Space>}
         </> : null}
-        {/* One fixed-height row, so selecting a peak never moves the plot. */}
-        {peakClicksOn ? <div style={{ height: 32, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', whiteSpace: 'nowrap' }}>
-          {peaks.length ? <>
-            <Text type="secondary">Selected peaks:</Text>
-            {peaks.map(peak => <Tag key={peak} closable color="volcano" style={{ marginInlineEnd: 0 }}
-              onClose={event => { event.preventDefault(); onPeakClick(peak, true); }}>{`${peak.toFixed(2)}°`}</Tag>)}
-            <Button size="small" type={drawerShown ? 'default' : 'primary'} onClick={() => setDrawerOpen(true)}>Add phase for these peaks</Button>
-            <Button size="small" onClick={clearPeaks}>Clear</Button>
-          </> : <Text type="secondary">{plotAnnotating ? ANNOTATING_HINT : 'Click peak to search references (Shift+click: multi-select)'}</Text>}
-        </div> : null}
-        {/* While the background curve is edited its anchor table sits beside the plot, so a drag never moves the plot. */}
-        <div className={curveEdit ? 'dara-plot-with-side' : undefined}>
-          <div className="dara-plot-main">
-            <RefinementPlot ref={plotRef} task_id={task_id} plot_id={versionPending ? undefined : plot_id} title={data.task_label}
-              unexplained={countedUnexplained(displayedResult?.peak_diagnostics)}
-              excludedRanges={[...excludedRanges, ...(versionData?.background?.excluded_ranges || [])]}
-              peaks={peaks} previewSticks={preview?.sticks || null} onGroups={setPhaseGroups} phaseColor={phaseColor} phaseLegend={phaseLegend}
-              onPeakClick={peakClicksOn && !curveEdit ? onPeakClick : undefined} anchorEdit={editAnchors} display={display} onDisplayChange={setDisplay}
-              onAnnotatingChange={peakClicksOn ? setPlotAnnotating : null} />
+        <div className={showParams ? 'dara-ws-body' : undefined}>
+          <div className="dara-ws-main">
+            {/* One fixed-height row, so selecting a peak never moves the plot. */}
+            {peakClicksOn ? <div style={{ height: 32, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', whiteSpace: 'nowrap' }}>
+              {peaks.length ? <>
+                <Text type="secondary">Selected peaks:</Text>
+                {peaks.map(peak => <Tag key={peak} closable color="volcano" style={{ marginInlineEnd: 0 }}
+                  onClose={event => { event.preventDefault(); onPeakClick(peak, true); }}>{`${peak.toFixed(2)}°`}</Tag>)}
+                <Button size="small" type={drawerShown ? 'default' : 'primary'} onClick={() => setDrawerOpen(true)}>Add phase for these peaks</Button>
+                <Button size="small" onClick={clearPeaks}>Clear</Button>
+              </> : <Text type="secondary">{plotAnnotating ? ANNOTATING_HINT : 'Click peak to search references (Shift+click: multi-select)'}</Text>}
+            </div> : null}
+            {/* While the background curve is edited its anchor table sits beside the plot, so a drag never moves the plot. */}
+            <div className={curveEdit ? 'dara-plot-with-side' : undefined}>
+              <div className="dara-plot-main">
+                <RefinementPlot ref={plotRef} task_id={task_id} plot_id={versionPending ? undefined : plot_id} title={data.task_label}
+                  unexplained={countedUnexplained(displayedResult?.peak_diagnostics)}
+                  excludedRanges={[...excludedRanges, ...(versionData?.background?.excluded_ranges || [])]}
+                  peaks={peaks} previewSticks={preview?.sticks || null} onGroups={setPhaseGroups} phaseColor={phaseColor} phaseLegend={phaseLegend}
+                  onPeakClick={peakClicksOn && !curveEdit ? onPeakClick : undefined} anchorEdit={editAnchors} display={display} onDisplayChange={setDisplay}
+                  onAnnotatingChange={peakClicksOn ? setPlotAnnotating : null} />
+              </div>
+              {curveEdit ? <BackgroundCurvePanel side anchors={curveEdit.anchors} selected={curveEdit.selected}
+                onChange={editAnchors.onChange} onSelect={editAnchors.onSelect} onRemove={editAnchors.onRemove}
+                warnings={curveWarningList} error={curveError} busy={quick.busy}
+                canReset={Boolean(manualBackground) || baseDegree !== null} onSubmit={submitCurve} onReset={resetCurve}
+                onCancel={() => setCurveEdit(null)} /> : null}
+            </div>
+            {displayedResult ? <>
+              <Tabs activeKey={fitTab === 'structure' && !structurePhases(displayedResult.phase_details).length ? 'phases' : fitTab} onChange={setFitTab}
+                items={[
+                  { key: 'phases', label: 'Phases', children: <>
+                    <div className="dara-section-head">
+                      <span />
+                      <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
+                        <Button size="small" icon={<CopyOutlined />} onClick={copyPhaseTable(displayedResult)}>Copy phase table</Button>
+                      </Tooltip>
+                    </div>
+                    <PhaseRefinementTable phases={displayedPhases}
+                      metadata={displayedResult.phase_metadata} details={displayedResult.phase_details} confidence={displayedResult.confidence}
+                      rowActions={quickShown && !quickCheck ? rowActions : null} weightsRelative={Boolean(displayedResult.weights_relative)} format={workspaceFormat} />
+                    {currentSel === 'best' ? <KnownPhaseNotes data={data} /> : null}
+                    <FitCautions cautions={displayedResult.cautions} style={{ margin: '12px 0' }}
+                      fit={fitContext(displayedResult)} remedies={remediesOf(displayedResult)} onRemove={removeFrom(currentSel, displayedPhases)}
+                      removeBlocked={removeBlocked} labelOf={labelIn(displayedPhases)} />
+                    {advanced ? <RirSemiQuant taskId={task_id} sel={currentSel} phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)} /> : null}
+                  </> },
+                  { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel={currentSel} active={fitTab === 'peaks' && !versionPending}
+                    phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)}
+                    onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)} /> },
+                  ...(structurePhases(displayedResult.phase_details).length ? [{ key: 'structure', label: 'Structure',
+                    children: <StructureResults details={displayedResult.phase_details} renderPhase={renderReference} /> }] : []),
+                ]} />
+            </> : null}
           </div>
-          {curveEdit ? <BackgroundCurvePanel side anchors={curveEdit.anchors} selected={curveEdit.selected}
-            onChange={editAnchors.onChange} onSelect={editAnchors.onSelect} onRemove={editAnchors.onRemove}
-            warnings={curveWarningList} error={curveError} busy={quick.busy}
-            canReset={Boolean(manualBackground) || baseDegree !== null} onSubmit={submitCurve} onReset={resetCurve}
-            onCancel={() => setCurveEdit(null)} /> : null}
+          {showParams ? <RefinementParamsSidebar
+            resetKey={sidebarResetKey}
+            controls={versionData?.controls || null}
+            baseDegree={baseDegree}
+            manualBackground={manualBackground}
+            phases={displayedPhases}
+            leBail={displayedLeBail}
+            phaseDetails={displayedResult?.phase_details || {}}
+            phaseLabel={labelIn(displayedPhases)}
+            symbolOf={databaseSymbolOf}
+            busy={quick.busy}
+            disabled={quickCheck}
+            disabledReason={quickCheck ? REFINE_ALL_FIRST : null}
+            rwpDelta={sidebarRwpDelta}
+            onEditPoints={startCurveEdit}
+            onSubmit={request => runQuick(request)} /> : null}
         </div>
-        {displayedResult ? <>
-          <Tabs activeKey={fitTab === 'structure' && !structurePhases(displayedResult.phase_details).length ? 'phases' : fitTab} onChange={setFitTab}
-            items={[
-              { key: 'phases', label: 'Phases', children: <>
-                <div className="dara-section-head">
-                  <span />
-                  <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
-                    <Button size="small" icon={<CopyOutlined />} onClick={copyPhaseTable(displayedResult)}>Copy phase table</Button>
-                  </Tooltip>
-                </div>
-                <PhaseRefinementTable phases={displayedPhases}
-                  metadata={displayedResult.phase_metadata} details={displayedResult.phase_details} confidence={displayedResult.confidence}
-                  rowActions={quickShown && !quickCheck ? rowActions : null} weightsRelative={Boolean(displayedResult.weights_relative)} format={workspaceFormat} />
-                {currentSel === 'best' ? <KnownPhaseNotes data={data} /> : null}
-                <FitCautions cautions={displayedResult.cautions} style={{ margin: '12px 0' }}
-                  fit={fitContext(displayedResult)} remedies={remediesOf(displayedResult)} onRemove={removeFrom(currentSel, displayedPhases)}
-                  removeBlocked={removeBlocked} labelOf={labelIn(displayedPhases)} />
-                {advanced ? <RirSemiQuant taskId={task_id} sel={currentSel} phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)} /> : null}
-              </> },
-              { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel={currentSel} active={fitTab === 'peaks' && !versionPending}
-                phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)}
-                onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)} /> },
-              ...(structurePhases(displayedResult.phase_details).length ? [{ key: 'structure', label: 'Structure',
-                children: <StructureResults details={displayedResult.phase_details} renderPhase={renderReference} /> }] : []),
-            ]} />
-        </> : null}
       </Modal>
       <LeBailDialog open={Boolean(leBailOpen) && !quickCheck} initial={leBailOpen?.initial} phases={advanced ? displayedPhases : displayedLeBail} leBail={displayedLeBail}
         renderPhase={renderReference} busy={quick.busy} onCancel={() => setLeBailOpen(null)}

@@ -300,6 +300,7 @@ function SeriesDetail({ id, onName }) {
       <h1><a href="/series/" style={{ fontWeight: 400 }}>Series</a>{' › '}{data.name}</h1>
       <Space wrap size={4}>
         <Tag>{`${total} tasks`}</Tag>
+        {data.sequential ? <Tag color="blue">Sequential</Tag> : null}
         {data.unit ? <Tag>{`Variable: ${data.unit}`}</Tag> : <Tag>Ordered by filename</Tag>}
         {data.created_on ? <Tag>{`Submitted ${formatDate(data.created_on)}`}</Tag> : null}
       </Space>

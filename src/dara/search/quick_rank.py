@@ -43,6 +43,7 @@ import threading
 import time
 import warnings
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -450,6 +451,34 @@ def cached_candidates(records, wavelength, two_theta_range) -> list[Candidate] |
     return out
 
 
+def _normalize_elements(elements: Sequence[str] | None) -> list[str]:
+    """Normalize element symbols (strip, canonical casing for valid elements), sorted & unique."""
+    if not elements:
+        return []
+    from pymatgen.core import Element
+
+    out: set[str] = set()
+    for raw in elements:
+        token = str(raw).strip()
+        if not token:
+            continue
+        if Element.is_valid_symbol(token):
+            out.add(token)
+        elif token.islower() and Element.is_valid_symbol(token.capitalize()):
+            out.add(token.capitalize())
+        else:
+            out.add(token)
+    return sorted(out)
+
+
+def _has_must_elements(formula: str, must_set: set[str]) -> bool:
+    """True when ``formula`` contains every element in ``must_set``."""
+    if not must_set:
+        return True
+    fracs = _fractions(_reduced(formula))
+    return bool(fracs and must_set <= set(fracs))
+
+
 def build_pool(
     elements,
     precursors,
@@ -466,6 +495,7 @@ def build_pool(
     should_stop=None,
     progress=None,
     extra=(),
+    must_elements: Sequence[str] | None = None,
 ) -> Pool:
     """Candidates of the normal phase search with sticks (cache first, then simulation).
 
@@ -475,6 +505,8 @@ def build_pool(
     ``should_stop()`` ends the pool early (between downloads and between simulations).
     ``extra`` are the user's own structures (``lib:<id>`` reference-library CIFs), ranked with
     the database candidates whatever their elements.
+    ``must_elements``: when non-empty, keep only candidates whose composition contains every
+    listed element (auto-merged into allowed ``elements`` if omitted).
     """
     from dara import known_phases
     from dara.structure_db import cod_cache_dir, cod_candidate_rows, mp_cache_dir
@@ -482,17 +514,21 @@ def build_pool(
     report = progress or (lambda phase, done, total: None)
     report("listing", 0, 0)
     pool = Pool()
+    must_set = set(_normalize_elements(must_elements))
+    merged_elements = sorted({*_normalize_elements(elements), *must_set}) if must_set else list(elements or [])
     entries: list[Candidate] = []
     cod_rows: list[tuple] = []
     mp_rows: list[dict] = []
     if use_cod:
-        cod_rows = cod_candidate_rows(list(elements), list(precursors or []), e_hull_cutoff)
+        cod_rows = cod_candidate_rows(list(merged_elements), list(precursors or []), e_hull_cutoff)
+        if must_set:
+            cod_rows = [row for row in cod_rows if _has_must_elements(row[0], must_set)]
     if use_mp:
         if not known_phases.mp_configured():
             pool.caveats.append("Materials Project is not configured (no MP_API_KEY): COD only.")
         else:
             try:
-                listed = mp_pool_rows(elements, e_hull_cutoff, mp_limit, list(precursors or []))
+                listed = mp_pool_rows(merged_elements, e_hull_cutoff, mp_limit, list(precursors or []))
             except Exception as exc:  # noqa: BLE001
                 from dara.structure_db import _is_connection_error
 
@@ -502,6 +538,8 @@ def build_pool(
                     else "The Materials Project query failed: COD only."
                 )
                 listed = []
+            if must_set:
+                listed = [r for r in listed if _has_must_elements(r["formula"], must_set)]
             mp_rows = [r for r in listed if include_theoretical or not r.get("theoretical")]
             hidden = len(listed) - len(mp_rows)
             if hidden:
@@ -1045,6 +1083,7 @@ def rank(
     max_rows: int = MAX_ROWS,
     background=None,
     named=(),
+    must_elements: Sequence[str] | None = None,
 ) -> dict:
     """Rank candidates and combine the best ones; see the module docstring.
 
@@ -1053,7 +1092,8 @@ def rank(
     curve that was removed (:func:`background_view`). ``background``: settings for
     ``prefilter.background_settings`` (``None``: the default method). ``named``: formulas the user
     entered (precursors); a doped entry of the same structure gives way to one of them
-    (:func:`_named_instead`).
+    (:func:`_named_instead`). ``must_elements``: when non-empty, keep only candidates whose
+    formula contains every listed element.
     """
     settings = background_settings(background)
     ctx, caveat = _context(angles, intensities, wavelength=wavelength, wmin=wmin, wmax=wmax,
@@ -1062,7 +1102,9 @@ def rank(
         return {"ranking": [], "combination": [], "fwhm": None, "profile": None,
                 "background": {"settings": settings}, "caveats": [caveat]}
     profile, x, lam1, fwhm = ctx.profile, ctx.x, ctx.lam1, ctx.fwhm
-    usable = [c for c in candidates if c.sticks is not None]
+    must_set = set(_normalize_elements(must_elements))
+    usable = [c for c in candidates if c.sticks is not None
+              and (not must_set or c.kind == "lib" or _has_must_elements(c.formula, must_set))]
 
     def score_all(excluded_keys, flags=True):
         return _score_rows(ctx, usable, excluded_keys, flags)
@@ -1445,6 +1487,7 @@ def quick_ranking(
     should_stop=None,
     extra_candidates=(),
     background=None,
+    must_elements: Sequence[str] | None = None,
 ) -> dict:
     """Pool (missing CIFs downloaded) + ranking in the response shape of ``/api/quick-ranking``.
 
@@ -1471,6 +1514,7 @@ def quick_ranking(
         elements, precursors, lam1, two_theta_range, e_hull_cutoff=e_hull_cutoff,
         use_cod=use_cod, use_mp=use_mp, mp_limit=mp_limit, include_theoretical=include_theoretical,
         fetch=True, should_stop=should_stop, progress=progress, extra=list(extra_candidates),
+        must_elements=must_elements,
     )
     if stopped():
         raise Cancelled()
@@ -1482,6 +1526,7 @@ def quick_ranking(
         result = rank(
             angles, intensities, candidates, wavelength=wavelength, wmin=wmin, wmax=wmax,
             excluded_ranges=excluded_ranges, background=background, named=precursors,
+            must_elements=must_elements,
         )
         # a suggested structure with an impossible density makes the refinement of the whole
         # selection fail: drop it and rank again
@@ -1640,3 +1685,288 @@ def reference_cifs(ids) -> list:
         cif.filename = f"{structure.composition.reduced_formula}_{number}_({tag})"
         cifs.append(cif)
     return cifs
+
+
+# --------------------------------------------------------------------------- #
+# direct phase lookup & single-candidate loader (outside the search-match pool)
+# --------------------------------------------------------------------------- #
+_COD_ID_INDEX_CACHE: tuple[int | None, dict[str, tuple[str, int | None, float | None]]] = (None, {})
+
+
+def _cod_entry_by_id(code: str) -> tuple[str, int | None, float | None] | None:
+    """``(formula, spacegroup, e_above_hull)`` for one COD id from the local catalog."""
+    global _COD_ID_INDEX_CACHE
+    from dara.structure_db import shared_cod_database
+
+    try:
+        info = shared_cod_database().preparsed_info
+    except Exception:  # noqa: BLE001
+        return None
+    cache_id, table = _COD_ID_INDEX_CACHE
+    if cache_id != id(info):
+        table = {}
+        for rows in info.values():
+            for formula, cid, sg, e_hull in rows:
+                sid = str(cid)
+                if sid not in table:
+                    table[sid] = (formula, int(sg) if sg is not None else None, e_hull)
+        _COD_ID_INDEX_CACHE = (id(info), table)
+    return table.get(str(code))
+
+
+def _cif_formula_and_sg(path: Path) -> tuple[str, int | None]:
+    from dara.cif import Cif
+
+    structure = Cif.from_file(path).to_structure()
+    formula = structure.composition.reduced_formula
+    try:
+        sg = int(structure.get_space_group_info(symprec=0.1)[1])
+    except Exception:  # noqa: BLE001
+        sg = None
+    return formula, sg
+
+
+def _sg_symbol(number: int | None) -> str | None:
+    if number is None:
+        return None
+    try:
+        from dara.plot import spacegroup_symbol
+
+        return spacegroup_symbol(int(number))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def load_candidate(
+    source: str, lam1: float, stick_range: tuple[float, float]
+) -> Candidate | None:
+    """Load one locally cached structure (``cod:<id>``, ``mp:<id>``, ``lib:<id>``) as a
+    scored-ready :class:`Candidate`, or ``None`` if unavailable/unreadable."""
+    from dara.structure_db import mp_cache_rows
+
+    ref = str(source or "").strip()
+    try:
+        path = reference_path(ref)
+    except KeyError:
+        return None
+    sticks = _usable_sticks(simulate_sticks(ref, path, float(lam1), stick_range))
+    if sticks is None:
+        return None
+
+    kind, ident = ref.split(":", 1)
+    formula: str | None = None
+    sg: int | None = None
+    e_hull: float | None = None
+    theoretical = False
+
+    if kind == "mp":
+        row = mp_cache_rows().get(ident)
+        if row:
+            formula = row.get("formula")
+            sg = int(row["spacegroup"]) if row.get("spacegroup") is not None else None
+            e_hull = row.get("e_above_hull")
+            theoretical = bool(row.get("theoretical"))
+    elif kind == "cod":
+        entry = _cod_entry_by_id(ident)
+        if entry is not None:
+            formula, sg, e_hull = entry
+        theoretical = _cod_theoretical(path)
+
+    if not formula:
+        try:
+            formula, parsed_sg = _cif_formula_and_sg(path)
+            if sg is None:
+                sg = parsed_sg
+        except Exception:  # noqa: BLE001
+            formula = ident
+
+    return Candidate(
+        source=ref,
+        formula=_reduced(formula),
+        spacegroup=sg,
+        path=path,
+        e_above_hull=e_hull,
+        theoretical=theoretical,
+        sticks=sticks,
+    )
+
+
+def _cached_cif_stems(folder: Path) -> set[str]:
+    try:
+        if not folder.is_dir():
+            return set()
+        return {name[:-4] for name in os.listdir(folder) if name.endswith(".cif")}
+    except OSError:
+        return set()
+
+
+def _parse_query_reduced_formula(query: str) -> str | None:
+    """Lower-cased reduced formula of ``query`` when it parses as a valid chemical formula."""
+    import re
+
+    if not re.search(r"[A-Za-z]", query) or ":" in query or "-" in query:
+        return None
+    from pymatgen.core import Composition, Element
+
+    try:
+        comp = Composition(query)
+        if not comp.elements or not all(Element.is_valid_symbol(e.symbol) for e in comp.elements):
+            return None
+        return comp.reduced_formula.lower()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def direct_search(
+    query: str,
+    *,
+    wavelength="Cu",
+    two_theta_range=(5.0, 120.0),
+    limit: int = 25,
+) -> list[dict]:
+    """Search locally cached COD and Materials Project structures by ID or formula.
+
+    Priority tiers:
+    1. Exact source ID (``cod:9012546``, ``9012546``, ``mp:mp-23262``, ``mp-23262``).
+    2. Exact reduced/chemical formula match (case-insensitive).
+    3. Substring formula match (case-insensitive).
+
+    Only locally cached CIFs are included (zero network I/O).
+    """
+    import re
+
+    from dara.structure_db import cod_cache_dir, mp_cache_dir, mp_cache_rows, shared_cod_database
+
+    q = str(query or "").strip()
+    if not q or limit <= 0:
+        return []
+    q_lower = q.lower()
+
+    cod_match = re.fullmatch(r"(?:cod:)?(\d{5,9})", q_lower)
+    mp_match = re.fullmatch(r"(?:mp:)?((?:mp|mvc)-\d+)", q_lower)
+    cod_exact = cod_match.group(1) if cod_match else None
+    mp_exact = mp_match.group(1) if mp_match else None
+    reduced_q = None if (cod_exact or mp_exact) else _parse_query_reduced_formula(q)
+
+    cod_folder, mp_folder = cod_cache_dir(), mp_cache_dir()
+    cached_cod = _cached_cif_stems(cod_folder)
+    cached_mp = _cached_cif_stems(mp_folder)
+
+    # (tier, kind_rank, e_hull_sort, source, formula, sg, e_hull, theoretical, path)
+    matches: list[tuple] = []
+    seen_sources: set[str] = set()
+
+    def _classify_formula(formula_str: str) -> int | None:
+        fl = formula_str.lower()
+        if fl == q_lower or (reduced_q is not None and fl == reduced_q):
+            return 1
+        if q_lower in fl or (reduced_q is not None and reduced_q in fl):
+            return 2
+        return None
+
+    # 1) Local COD catalog
+    if cached_cod:
+        try:
+            cod_info = shared_cod_database().preparsed_info
+        except Exception:  # noqa: BLE001
+            cod_info = {}
+        for rows in cod_info.values():
+            for formula, code, sg, e_hull in rows:
+                cid = str(code)
+                if cid not in cached_cod:
+                    continue
+                source = f"cod:{cid}"
+                if source in seen_sources:
+                    continue
+                if cod_exact is not None and cid == cod_exact:
+                    tier = 0
+                else:
+                    tier = _classify_formula(str(formula))
+                if tier is None:
+                    continue
+                seen_sources.add(source)
+                sg_int = int(sg) if sg is not None else None
+                eh_sort = float(e_hull) if e_hull is not None else float("inf")
+                matches.append((tier, 0, eh_sort, source, _reduced(formula), sg_int, e_hull, False,
+                                cod_folder / f"{cid}.cif"))
+        if cod_exact and cod_exact in cached_cod and f"cod:{cod_exact}" not in seen_sources:
+            path = cod_folder / f"{cod_exact}.cif"
+            try:
+                formula, sg_int = _cif_formula_and_sg(path)
+            except Exception:  # noqa: BLE001
+                formula, sg_int = cod_exact, None
+            seen_sources.add(f"cod:{cod_exact}")
+            matches.append((0, 0, float("inf"), f"cod:{cod_exact}", _reduced(formula), sg_int, None, False, path))
+
+    # 2) Local MP cache
+    if cached_mp:
+        mp_rows = mp_cache_rows()
+        for mid, row in mp_rows.items():
+            mid_str = str(mid)
+            if mid_str not in cached_mp:
+                continue
+            source = f"mp:{mid_str}"
+            if source in seen_sources:
+                continue
+            formula = str(row.get("formula") or "")
+            if mp_exact is not None and mid_str.lower() == mp_exact:
+                tier = 0
+            else:
+                tier = _classify_formula(formula)
+            if tier is None:
+                continue
+            seen_sources.add(source)
+            sg_val = row.get("spacegroup")
+            sg_int = int(sg_val) if sg_val is not None else None
+            e_hull = row.get("e_above_hull")
+            eh_sort = float(e_hull) if e_hull is not None else float("inf")
+            matches.append((tier, 1, eh_sort, source, _reduced(formula), sg_int, e_hull,
+                            bool(row.get("theoretical")), mp_folder / f"{mid_str}.cif"))
+        if mp_exact:
+            matched_stem = next((stem for stem in cached_mp if stem.lower() == mp_exact), None)
+            if matched_stem and f"mp:{matched_stem}" not in seen_sources:
+                path = mp_folder / f"{matched_stem}.cif"
+                try:
+                    formula, sg_int = _cif_formula_and_sg(path)
+                except Exception:  # noqa: BLE001
+                    formula, sg_int = matched_stem, None
+                seen_sources.add(f"mp:{matched_stem}")
+                matches.append((0, 1, float("inf"), f"mp:{matched_stem}", _reduced(formula), sg_int, None, False, path))
+
+    matches.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    lam1, _ = wavelength_lines(wavelength)
+    lo, hi = float(two_theta_range[0]), float(two_theta_range[1])
+
+    results: list[dict] = []
+    for _, _, _, source, formula, sg_int, e_hull, theoretical, path in matches:
+        if len(results) >= limit:
+            break
+        raw = simulate_sticks(source, path, lam1, (lo, hi))
+        usable = _usable_sticks(raw)
+        if usable is None:
+            continue
+        tt, inten, _ = usable
+        keep = (tt >= lo) & (tt <= hi)
+        if not keep.any():
+            tt_out, rel_out = np.zeros(0), np.zeros(0)
+        else:
+            tt_k, inten_k = tt[keep], inten[keep]
+            max_i = float(inten_k.max())
+            rel_k = inten_k / max_i if max_i > 0 else np.zeros_like(inten_k)
+            strong = np.flatnonzero(rel_k >= 0.01)
+            strong = strong[np.argsort(-rel_k[strong], kind="stable")][:MAX_STICKS]
+            strong = strong[np.argsort(tt_k[strong], kind="stable")]
+            tt_out, rel_out = tt_k[strong], rel_k[strong]
+        results.append({
+            "source": source,
+            "formula": formula,
+            "spacegroup": sg_int,
+            "spacegroup_symbol": _sg_symbol(sg_int),
+            "e_above_hull": e_hull,
+            "theoretical": theoretical,
+            "sticks": {
+                "two_theta": [round(float(v), 3) for v in tt_out],
+                "intensity": [round(float(v), 4) for v in rel_out],
+            },
+        })
+    return results

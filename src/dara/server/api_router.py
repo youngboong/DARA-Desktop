@@ -1126,6 +1126,7 @@ def _rerun_settings(record: dict, kwargs: dict, pattern) -> dict:
         "user": record.get("user", ""),
         "analysis_mode": mode,
         "elements": kwargs.get("elements") or context.get("elements") or [],
+        "must_elements": saved.get("must_elements") or [],
         "precursor_formulas": (
             saved.get("precursor_input") or kwargs.get("precursors") or context.get("precursors") or []
         ),
@@ -1270,6 +1271,7 @@ def build_submission_job(
     analysis_mode: str = "",
     precursor_formulas: list[str] | str = "[]",
     elements: list[str] | str = "[]",
+    must_elements: list[str] | str = "[]",
     instrument_profile: str = "Aeris-fds-Pixcel1d-Medipix3",
     wavelength: str | float = "Cu",
     temperature: int = -1,
@@ -1314,6 +1316,9 @@ def build_submission_job(
         )
         elements = (
             list(elements) if isinstance(elements, (list, tuple)) else _parse_string_list(elements)
+        )
+        must_elements_list = (
+            list(must_elements) if isinstance(must_elements, (list, tuple)) else _parse_string_list(must_elements)
         )
         library_ids = (
             [str(item) for item in library_cif_ids]
@@ -1384,6 +1389,9 @@ def build_submission_job(
         if analysis_mode == "known_mixture":  # the 12-phase limit counts distinct formulas
             precursor_formulas = known_phases.distinct_formulas(precursor_formulas)
         elements = element_symbols(elements)
+        must_elements_list = element_symbols(must_elements_list) if must_elements_list else []
+        if must_elements_list:
+            elements = sorted({*elements, *must_elements_list})
 
         if not elements and precursor_formulas:
             elements = formula_elements(precursor_formulas)
@@ -1551,6 +1559,8 @@ def build_submission_job(
             "screening_timeout_s": screening_timeout_s,
             "max_analysis_minutes": max_analysis_minutes,
         }
+        if must_elements_list:
+            job.metadata["submission_settings"]["must_elements"] = must_elements_list
         if phase_set_cifs and phase_set_from is not None:
             job.metadata["submission_settings"]["phase_set_from"] = phase_set_from
         if standard is not None:
@@ -1580,6 +1590,7 @@ async def submit(
     source_task_id: Annotated[int | None, Form()] = None,
     precursor_formulas: Annotated[str, Form()] = "[]",
     elements: Annotated[str, Form()] = "[]",
+    must_elements: Annotated[str, Form()] = "[]",
     analysis_mode: Annotated[str, Form()] = "",
     instrument_profile: Annotated[str, Form()] = "Aeris-fds-Pixcel1d-Medipix3",
     wavelength: Annotated[str, Form()] = "Cu",
@@ -1672,6 +1683,7 @@ async def submit(
             analysis_mode=analysis_mode,
             precursor_formulas=precursor_formulas,
             elements=elements,
+            must_elements=must_elements,
             instrument_profile=instrument_profile,
             wavelength=wavelength,
             temperature=temperature,

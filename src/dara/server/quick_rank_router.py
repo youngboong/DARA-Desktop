@@ -26,7 +26,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from dara.utils import get_logger
@@ -226,9 +226,11 @@ def done_job_for(pattern, sources) -> dict | None:
     with _JOBS_LOCK:
         jobs = list(_JOBS.values())[::-1]
     for job in jobs:
-        if (job["status"] == "done" and job.get("candidates") and not job["cancel"].is_set()
+        known_sources = {row["source"] for row in (job.get("result") or {}).get("ranking") or []}
+        known_sources |= set((job.get("extra_candidates") or {}).keys())
+        if (job["status"] == "done" and job.get("candidates") is not None and not job["cancel"].is_set()
                 and job["params"]["angles"] == angles and job["params"]["intensities"] == intensities
-                and wanted <= {row["source"] for row in (job.get("result") or {}).get("ranking") or []}):
+                and wanted <= known_sources):
             return job
     return None
 
@@ -273,12 +275,13 @@ def background_param(raw) -> dict:
 
 
 def _common_params(pattern, *, elements, precursors, wavelength, range_params, e_hull, use_cod, use_mp,
-                   max_mp, include_theoretical, library_ids=(), background=None) -> dict:
+                   max_mp, include_theoretical, library_ids=(), background=None, must_elements=()) -> dict:
     return {
         "angles": [float(v) for v in pattern.angles],
         "intensities": [float(v) for v in pattern.intensities],
         "elements": elements,
         "precursors": precursors,
+        "must_elements": list(must_elements or []),
         "wavelength": wavelength,
         "wmin": range_params.get("wmin"),
         "wmax": range_params.get("wmax"),
@@ -291,6 +294,26 @@ def _common_params(pattern, *, elements, precursors, wavelength, range_params, e
         "library_ids": list(library_ids),
         "background": background or background_param(None),
     }
+
+
+def _must_elements(raw) -> list[str]:
+    """Validated sorted list of mandatory element symbols."""
+    from dara.server.api_router import _parse_string_list, element_symbols
+
+    if not raw:
+        return []
+    tokens = list(raw) if isinstance(raw, (list, tuple)) else _parse_string_list(raw)
+    return element_symbols(tokens) if tokens else []
+
+
+def _merge_elements_raw(elements_raw, must_list: list[str]) -> str:
+    """Merge ``must_list`` into ``elements_raw`` (JSON string) so allowed elements include them."""
+    if not must_list:
+        return elements_raw
+    from dara.server.api_router import _parse_string_list
+
+    existing = _parse_string_list(elements_raw) if isinstance(elements_raw, str) else list(elements_raw or [])
+    return json.dumps(list(dict.fromkeys([*existing, *must_list])))
 
 
 def _elements_and_precursors(elements_raw, precursors_raw) -> tuple[list[str], list[str]]:
@@ -380,10 +403,12 @@ async def quick_ranking_upload(
     max_mp_structures: Annotated[int, Form()] = 100,
     library_cif_ids: Annotated[str, Form()] = "[]",
     background: Annotated[str, Form()] = "",
+    must_elements: Annotated[str, Form()] = "[]",
 ):
     """Search-match of an uploaded pattern. ``background``: JSON ``{method: "auto" |
     "sonneveld_visser" | "rolling_minimum", granularity, bending_factor, anchors: [[2theta, y]]}``."""
-    element_list, precursors = _elements_and_precursors(elements, precursor_formulas)
+    must_list = _must_elements(must_elements)
+    element_list, precursors = _elements_and_precursors(_merge_elements_raw(elements, must_list), precursor_formulas)
     library_ids = _library_ids(library_cif_ids)
     settings = background_param(background)
     if not 0 <= mp_e_hull_cutoff <= 1 or not 1 <= max_mp_structures <= 1000:
@@ -393,7 +418,7 @@ async def quick_ranking_upload(
         pattern, elements=element_list, precursors=precursors, wavelength=wavelength,
         range_params=range_params, e_hull=mp_e_hull_cutoff, use_cod=use_cod, use_mp=use_mp,
         max_mp=max_mp_structures, include_theoretical=include_theoretical, library_ids=library_ids,
-        background=settings,
+        background=settings, must_elements=must_list,
     )
     key = [hashlib.sha1(content).hexdigest(), {k: v for k, v in params.items() if k not in ("angles", "intensities")}]
     return await _start_and_wait(params, key, _mismatch(pattern, name, wavelength))
@@ -408,6 +433,7 @@ class TaskQuickRankingRequest(BaseModel):
     background: Optional[dict] = None
     elements: Optional[list[str]] = None
     precursor_formulas: Optional[list[str]] = None
+    must_elements: Optional[list[str]] = None
     wavelength: Optional[str] = None
     two_theta_min: Optional[float] = None
     two_theta_max: Optional[float] = None
@@ -430,8 +456,15 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
     record, kwargs, pattern = _saved_task_input(task_id)  # store access: event-loop thread
     search = kwargs.get("search_kwargs") or {}
     refine = search.get("refinement_params") or {}
+    saved = ((record.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
+    must_list = _must_elements(
+        request.must_elements if request.must_elements is not None else saved.get("must_elements")
+    )
     elements, precursors = _elements_and_precursors(
-        json.dumps(request.elements if request.elements is not None else list(kwargs.get("elements") or [])),
+        _merge_elements_raw(
+            json.dumps(request.elements if request.elements is not None else list(kwargs.get("elements") or [])),
+            must_list,
+        ),
         json.dumps(request.precursor_formulas if request.precursor_formulas is not None
                    else list(kwargs.get("precursors") or [])),
     )
@@ -449,7 +482,6 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
     classes = {db.get("@class") for db in kwargs.get("cif_dbs") or [] if isinstance(db, dict)}
     mp_db = next((db for db in kwargs.get("cif_dbs") or []
                   if isinstance(db, dict) and db.get("@class") == "MaterialsProjectDatabase"), {})
-    saved = ((record.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
     ranked = stored_search_match(kwargs, saved)  # an identification task's own search-match settings
     library_ids = request.library_cif_ids or [  # its accepted library structures that still exist
         ref[4:] for ref in saved.get("reference_ids") or [] if str(ref).startswith("lib:") and _exists(ref)]
@@ -473,6 +505,7 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
         library_ids=_library_ids(library_ids),
         # an identification task's own background, unless the request sets one
         background=background_param(request.background if request.background is not None else search.get("background")),
+        must_elements=must_list,
     )
     key = [f"task:{task_id}:{record.get('uuid')}", {k: v for k, v in params.items() if k not in ("angles", "intensities")}]
     uuid = record.get("uuid")
@@ -499,6 +532,182 @@ async def quick_ranking_status(job_id: str):
     return _job_view(job_id, job)
 
 
+def _job_candidates(job: dict) -> list:
+    """Pool candidates plus any directly-searched candidates cached on ``job``."""
+    base = list(job.get("candidates") or [])
+    extras = job.get("extra_candidates") or {}
+    if not extras:
+        return base
+    seen = {c.source for c in base}
+    return base + [c for source, c in extras.items() if source not in seen]
+
+
+def _ensure_selected_candidates(job: dict, selected: list[str]) -> list:
+    """Auto-load any unknown ``selected`` source from local caches onto ``job['extra_candidates']``."""
+    from dara.search.quick_rank import load_candidate, stick_range, wavelength_lines
+
+    cands = _job_candidates(job)
+    known = {c.source for c in cands}
+    missing = [source for source in selected if source not in known]
+    if not missing:
+        return cands
+    params = job["params"]
+    lam1, _ = wavelength_lines(params["wavelength"])
+    s_range = stick_range(params["angles"], params["wmin"], params["wmax"])
+    added = False
+    for source in missing:
+        cand = load_candidate(source, lam1, s_range)
+        if cand is not None:
+            job.setdefault("extra_candidates", {})[source] = cand
+            added = True
+    if added:
+        job.pop("scored", None)
+    return _job_candidates(job)
+
+
+def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
+    """Run ``direct_search`` off the event loop and score non-pool matches against ``job``'s pattern."""
+    from dara.search.quick_rank import (
+        _context,
+        _score,
+        _sticks_for_display,
+        direct_search,
+        load_candidate,
+        stick_range,
+        wavelength_lines,
+    )
+
+    params = job["params"]
+    lam1, _ = wavelength_lines(params["wavelength"])
+    s_range = stick_range(params["angles"], params["wmin"], params["wmax"])
+    angles = params["angles"]
+    lo = float(params["wmin"]) if params.get("wmin") is not None else float(min(angles))
+    hi = float(params["wmax"]) if params.get("wmax") is not None else float(max(angles))
+
+    hits = direct_search(q, wavelength=params["wavelength"], two_theta_range=(lo, hi), limit=limit)
+    if not hits:
+        return []
+
+    ranking_by_source = {row["source"]: row for row in (job.get("result") or {}).get("ranking") or []}
+    cands_by_source = {c.source: c for c in _job_candidates(job)}
+    ctx = None
+    ctx_ready = False
+    added_extra = False
+    enriched: list[dict] = []
+
+    for item in hits:
+        source = item["source"]
+        if source in ranking_by_source:
+            row = ranking_by_source[source]
+            enriched.append({
+                "source": source,
+                "source_kind": row.get("source_kind", source.split(":", 1)[0]),
+                "formula": item["formula"],
+                "spacegroup": item["spacegroup"],
+                "spacegroup_symbol": item["spacegroup_symbol"],
+                "score": row.get("score", 0.0),
+                "explained": row.get("explained", 0.0),
+                "matched": row.get("matched", 0),
+                "expected": row.get("expected", 0),
+                "lattice_scale": row.get("lattice_scale", 1.0),
+                "shift": row.get("shift", 0.0),
+                "amplitude": row.get("amplitude", 0.0),
+                "e_above_hull": item.get("e_above_hull"),
+                "theoretical": bool(item.get("theoretical")),
+                "flags": list(row.get("flags") or []),
+                "sticks": row.get("sticks") or [],
+                "in_pool": True,
+            })
+            continue
+
+        if not ctx_ready:
+            ctx, _ = _context(
+                params["angles"], params["intensities"],
+                wavelength=params["wavelength"], wmin=params.get("wmin"), wmax=params.get("wmax"),
+                excluded_ranges=params.get("excluded_ranges"), background=params.get("background"),
+            )
+            ctx_ready = True
+
+        cand = cands_by_source.get(source)
+        if cand is None:
+            cand = load_candidate(source, lam1, s_range)
+            if cand is not None:
+                job.setdefault("extra_candidates", {})[source] = cand
+                cands_by_source[source] = cand
+                added_extra = True
+
+        score_res = _score(ctx, cand) if (ctx is not None and cand is not None) else None
+        raw_sticks = item.get("sticks") or {"two_theta": [], "intensity": []}
+        fallback_height = max(1.0, 0.25 * float(ctx.profile.net_max)) if ctx is not None else 100.0
+        if score_res is not None and ctx is not None and cand is not None:
+            sticks = _sticks_for_display(cand, score_res, ctx.lam1, ctx.profile.lo, ctx.profile.hi)
+            if not sticks and raw_sticks.get("two_theta"):
+                sticks = [[t, round(float(v) * fallback_height, 2)]
+                          for t, v in zip(raw_sticks["two_theta"], raw_sticks["intensity"])]
+            enriched.append({
+                "source": source,
+                "source_kind": cand.kind,
+                "formula": item["formula"],
+                "spacegroup": item["spacegroup"],
+                "spacegroup_symbol": item["spacegroup_symbol"],
+                "score": round(float(score_res["score"]), 4),
+                "explained": round(float(score_res["explained"]), 4),
+                "matched": int(score_res["matched"]),
+                "expected": int(score_res["expected"]),
+                "lattice_scale": round(float(score_res["scale"]), 4),
+                "shift": round(float(score_res["shift"]), 3),
+                "amplitude": round(float(score_res["amplitude"]), 3),
+                "e_above_hull": item.get("e_above_hull"),
+                "theoretical": bool(item.get("theoretical")),
+                "flags": ["theoretical"] if item.get("theoretical") else [],
+                "sticks": sticks,
+                "in_pool": False,
+            })
+        else:
+            sticks = [[t, round(float(v) * fallback_height, 2)]
+                      for t, v in zip(raw_sticks.get("two_theta") or [], raw_sticks.get("intensity") or [])]
+            enriched.append({
+                "source": source,
+                "source_kind": source.split(":", 1)[0],
+                "formula": item["formula"],
+                "spacegroup": item["spacegroup"],
+                "spacegroup_symbol": item["spacegroup_symbol"],
+                "score": 0.0,
+                "explained": 0.0,
+                "matched": 0,
+                "expected": 0,
+                "lattice_scale": 1.0,
+                "shift": 0.0,
+                "amplitude": 0.0,
+                "e_above_hull": item.get("e_above_hull"),
+                "theoretical": bool(item.get("theoretical")),
+                "flags": ["theoretical"] if item.get("theoretical") else [],
+                "sticks": sticks,
+                "in_pool": False,
+            })
+
+    if added_extra:
+        job.pop("scored", None)
+    return enriched
+
+
+@router.get("/quick-ranking/{job_id}/search")
+async def quick_ranking_direct_search(
+    job_id: str,
+    q: str = "",
+    limit: int = Query(25, ge=1, le=100),
+):
+    """Search locally cached COD/MP structures by formula or ID and score against the job's pattern."""
+    with _JOBS_LOCK:
+        job = _touch(job_id)
+    if job is None or job["cancel"].is_set():
+        raise HTTPException(status_code=404, detail="Unknown or expired search-match; start it again.")
+    if job["status"] != "done":
+        raise HTTPException(status_code=409, detail="The search-match has not finished.")
+    results = await asyncio.to_thread(_search_and_score, job, q, limit)
+    return {"job_id": job_id, "query": q, "results": results}
+
+
 class ResidualRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     selected: list[str] = Field(default_factory=list, max_length=12)
@@ -509,23 +718,28 @@ async def quick_ranking_residual(job_id: str, request: ResidualRequest):
     """Accept ``selected`` (source ids, in order) and look at what is left: the share of the net
     intensity they explain together, the residual net pattern, its unexplained peaks and the
     ranking against the residual (``next``), as one more step of the greedy combination. Reuses
-    the finished job's pool; nothing is downloaded or simulated."""
+    the finished job's pool and auto-loads any directly-searched local structure."""
     from dara.search.quick_rank import residual_step
 
     with _JOBS_LOCK:
         job = _touch(job_id)
     if job is None or job["cancel"].is_set():
         raise HTTPException(status_code=404, detail="Unknown or expired search-match; start it again.")
-    if job["status"] != "done" or not job.get("candidates"):
+    if job["status"] != "done" or job.get("candidates") is None:
         raise HTTPException(status_code=409, detail="The search-match has not finished.")
     params = job["params"]
     selected = list(dict.fromkeys(source.strip() for source in request.selected))
-    try:
-        result = await asyncio.to_thread(
-            residual_step, params["angles"], params["intensities"], job["candidates"], selected,
+
+    def _run_residual():
+        cands = _ensure_selected_candidates(job, selected)
+        return residual_step(
+            params["angles"], params["intensities"], cands, selected,
             wavelength=params["wavelength"], wmin=params["wmin"], wmax=params["wmax"],
             excluded_ranges=params["excluded_ranges"], background=params.get("background"),
         )
+
+    try:
+        result = await asyncio.to_thread(_run_residual)
     except KeyError as exc:
         raise HTTPException(status_code=400, detail=f"{exc.args[0]} is not a ranked structure of this search-match.")
     scored = result.pop("_scored", None)
@@ -543,28 +757,33 @@ class PeakCandidatesRequest(BaseModel):
 
 @router.post("/quick-ranking/{job_id}/peak-candidates")
 async def quick_ranking_peak_candidates(job_id: str, request: PeakCandidatesRequest):
-    """Candidates of the finished job's pool with a strong line at one unexplained peak
+    """Candidates of the finished job's pool with a strong line at any clicked 2θ
     (``quick_rank.peak_candidates``), after the ``selected`` phases (source ids, in order); the
-    selected phases and their alternatives are left out. Nothing is downloaded or simulated."""
+    selected phases and their alternatives are left out."""
     from dara.search.quick_rank import peak_candidates
 
     with _JOBS_LOCK:
         job = _touch(job_id)
     if job is None or job["cancel"].is_set():
         raise HTTPException(status_code=404, detail="Unknown or expired search-match; start it again.")
-    if job["status"] != "done" or not job.get("candidates"):
+    if job["status"] != "done" or job.get("candidates") is None:
         raise HTTPException(status_code=409, detail="The search-match has not finished.")
     params = job["params"]
     selected = list(dict.fromkeys(source.strip() for source in request.selected))
     ranking = (job.get("result") or {}).get("ranking") or []
     alternatives = [alt for row in ranking if row.get("source") in selected for alt in row.get("alternatives") or []]
-    try:
-        result = await asyncio.to_thread(
-            peak_candidates, params["angles"], params["intensities"], job["candidates"], selected,
+
+    def _run_peak_candidates():
+        cands = _ensure_selected_candidates(job, selected)
+        return peak_candidates(
+            params["angles"], params["intensities"], cands, selected,
             request.two_theta, wavelength=params["wavelength"], wmin=params["wmin"], wmax=params["wmax"],
             excluded_ranges=params["excluded_ranges"], background=params.get("background"), exclude=alternatives,
             scored=job.get("scored"),
         )
+
+    try:
+        result = await asyncio.to_thread(_run_peak_candidates)
     except KeyError as exc:
         raise HTTPException(status_code=400, detail=f"{exc.args[0]} is not a ranked structure of this search-match.")
     _add_symbols(result["candidates"])
