@@ -128,6 +128,36 @@ def _sum_sl_jacobian(params, x):
     return np.array(columns).T
 
 
+def _merge_near_duplicates(components, *, tol: float = 0.25, min_weight: float = 1e-4):
+    """Merge near-identical squared-Lorentzian components (weight, pos, width).
+
+    BGMN's MAKEGEQ.EXE can hang (singular Jacobian) when two components in one .ger block
+    converge onto virtually the same position and width. Merging them preserves the profile
+    while eliminating degeneracy.
+    """
+    merged: list[list[float]] = []
+    # Process strongest first so small components fold cleanly into dominant ones.
+    for w, p, b in sorted(components, key=lambda row: -float(row[0])):
+        w, p, b = float(w), float(p), float(b)
+        if not (math.isfinite(w) and math.isfinite(p) and math.isfinite(b)) or w < min_weight or b <= 0:
+            continue
+        folded = False
+        for item in merged:
+            scale = min(b, item[2])
+            if abs(p - item[1]) < tol * scale and abs(b - item[2]) < tol * scale:
+                total = item[0] + w
+                item[1] = (item[0] * item[1] + w * p) / total
+                item[2] = (item[0] * item[2] + w * b) / total
+                item[0] = total
+                folded = True
+                break
+        if not folded:
+            merged.append([w, p, b])
+    if not merged:
+        return np.asarray(components, dtype=float)
+    return np.asarray(merged, dtype=float)
+
+
 def fit_squared_lorentzians(x, y, n):
     """(n x 3 array of weight, position, width; L1 error) for a unit-area profile y(x), x in theta radians."""
     from scipy.optimize import least_squares, nnls
@@ -157,7 +187,10 @@ def fit_squared_lorentzians(x, y, n):
     except (ValueError, FloatingPointError):
         pass
     best = best.reshape(-1, 3)
-    return np.column_stack([np.exp(best[:, 0]), best[:, 1], np.exp(best[:, 2])]), error(best.ravel())
+    raw = np.column_stack([np.exp(best[:, 0]), best[:, 1], np.exp(best[:, 2])])
+    merged = _merge_near_duplicates(raw)
+    merged_params = np.column_stack([np.log(merged[:, 0]), merged[:, 1], np.log(merged[:, 2])]).ravel()
+    return merged, error(merged_params)
 
 
 def relative_intensity(env, two_theta, samples=4001):

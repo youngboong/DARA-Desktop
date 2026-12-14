@@ -69,6 +69,26 @@ def test_relative_intensity_follows_geomet_for_an_automatic_slit():
     assert max(ratios) / min(ratios) < 1.15  # GSUM spans 0.07-2.2 here; only a constant factor may remain
 
 
+def test_merge_near_duplicates_folds_degenerate_lorentzians():
+    from dara import fpa_instrument
+
+    # Two nearly identical components (observed to trigger MAKEGEQ singular-Jacobian hangs)
+    # fold into one with summed weight and weighted-average position/width.
+    raw = np.array([
+        [0.07034, 0.0003571, 0.00016630],
+        [0.06823, 0.0003579, 0.00016288],
+        [0.50000, -0.0001000, 0.00012000],
+        [0.00001, 0.0010000, 0.00020000],  # negligible weight dropped
+    ])
+    merged = fpa_instrument._merge_near_duplicates(raw)
+    assert len(merged) == 2
+    assert pytest.approx(merged[:, 0].sum(), abs=1e-5) == 0.07034 + 0.06823 + 0.50000
+    # Distinct component stays intact
+    assert np.any(np.isclose(merged[:, 0], 0.5, atol=1e-6))
+    # Merged pair carries summed weight
+    assert np.any(np.isclose(merged[:, 0], 0.07034 + 0.06823, atol=1e-6))
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(os.environ.get("DARA_RUN_SLOW") != "1", reason="real MAKEGEQ run (DARA_RUN_SLOW=1)")
 def test_compile_device_file_uses_fpa_and_makegeq():

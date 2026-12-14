@@ -103,8 +103,9 @@ def compile_device_file(device_text, timeout=1800, absorption_cm=None):
             (Path(tmp) / ger_name).write_text(fpa_instrument.ger_text(device_text, absorption_cm), encoding="latin-1")
             programs = ("MAKEGEQ.EXE",)
         for program in programs:
+            prog_timeout = min(timeout, 120) if program == "MAKEGEQ.EXE" else timeout
             done = subprocess.run([str(folder / program), "instrument.sav"], cwd=tmp, capture_output=True,
-                                  text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+                                  text=True, errors="replace", timeout=prog_timeout, stdin=subprocess.DEVNULL)
             if done.returncode != 0:
                 raise RuntimeError(f"{program} failed: {(done.stdout + done.stderr).strip()[-400:]}")
         geq, ger = Path(tmp) / "instrument.geq", Path(tmp) / "instrument.ger"
