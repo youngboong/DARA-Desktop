@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -117,6 +118,64 @@ def _exit_message(directory, returncode) -> str:
     return text
 
 
+MAX_AUTO_RETRIES = 2
+
+
+def _apply_remedy_to_record(record: dict, changes: dict) -> None:
+    """Apply ``remedy_changes`` output to a task record's settings and kwargs in place."""
+    if not isinstance(changes, dict) or not changes:
+        return
+    job = record.setdefault("job", {})
+    metadata = job.setdefault("metadata", {})
+    settings = metadata.setdefault("submission_settings", {})
+    kwargs = job.get("function_kwargs")
+    for key, value in changes.items():
+        settings[key] = value
+        if isinstance(kwargs, dict):
+            if key == "candidate_prefilter":
+                kwargs["candidate_prefilter"] = bool(value)
+            elif key == "screening_timeout_s" and value is not None:
+                kwargs["screening_timeout_s"] = float(value)
+            elif key == "max_analysis_minutes" and value is not None:
+                kwargs["max_runtime_s"] = float(value) * 60.0
+
+
+def _maybe_schedule_auto_retry(uuid: str, directory: Path | None = None, stop_event=None) -> bool:
+    """Reset a transiently FIZZLED job back to READY (up to ``MAX_AUTO_RETRIES`` times)."""
+    from dara.server.failure_summary import TEMPORARY_CODES, remedy_changes, summarize_failure
+
+    if _should_stop(stop_event):
+        return False
+    if directory is not None and (directory / "cancel.requested").exists():
+        return False
+    with get_worker_store() as store:
+        record = store.query_one({"uuid": uuid})
+        if not record or record.get("status") != "FIZZLED":
+            return False
+        failure = summarize_failure(record.get("error"))
+        if not failure or failure.get("code") not in TEMPORARY_CODES:
+            return False
+        retries = int(record.get("auto_retries") or 0)
+        if retries >= MAX_AUTO_RETRIES:
+            return False
+        new_retries = retries + 1
+        record["auto_retries"] = new_retries
+        if new_retries >= 2:
+            settings = ((record.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
+            changes = remedy_changes(failure["code"], settings)
+            if changes:
+                _apply_remedy_to_record(record, changes)
+        record["status"] = "READY"
+        record["error"] = None
+        record["end_time"] = None
+        store.update(record)
+    logger.warning(
+        "Auto-retrying job %s (attempt %d/%d) after transient failure (%s).",
+        uuid, new_retries, MAX_AUTO_RETRIES, failure["code"],
+    )
+    return True
+
+
 def run_job(uuid, stop_event=None):
     from dara.server.task_control_router import task_directory
 
@@ -131,6 +190,7 @@ def run_job(uuid, stop_event=None):
     env = os.environ.copy()
     env["DARA_TASK_PROGRESS_DIR"] = str(directory)
     process = None
+    cancelled = False
     # Output of the job process goes to the task directory, so a crash without a Python
     # traceback (native crash, killed process) still leaves its reason behind.
     log = open(directory / JOB_LOG_NAME, "ab")  # noqa: SIM115 - closed in finally
@@ -141,6 +201,7 @@ def run_job(uuid, stop_event=None):
             with get_worker_store() as store:
                 record = store.query_one({"uuid": uuid})
             if record["status"] in {"CANCELLING", "CANCELLED"} or (directory / "cancel.requested").exists() or _should_stop(stop_event):
+                cancelled = True
                 _terminate_tree(process)
                 with get_worker_store() as store:
                     record = store.query_one({"uuid": uuid})
@@ -161,6 +222,8 @@ def run_job(uuid, stop_event=None):
                 record.update(status="FIZZLED", end_time=datetime.now(timezone.utc),
                               error=_exit_message(directory, process.poll() if process is not None else None))
                 store.update(record)
+        if not cancelled:
+            _maybe_schedule_auto_retry(uuid, directory, stop_event)
 
 
 def _flatten_seed_refs(items) -> list:
@@ -294,8 +357,85 @@ def _apply_sequential_handoff(job_record: dict, job_obj, worker_store, tmp_dir: 
         return False
 
 
+def _extract_output_document(uuid: str, result):
+    """Load the completed output document from ``result_store`` (falling back to ``run_locally``'s return)."""
+    try:
+        with get_result_store() as result_store:
+            stored = result_store.query_one({"uuid": uuid})
+        if stored and "output" in stored:
+            return MontyDecoder().process_decoded(stored["output"])
+    except Exception:
+        logger.debug("Could not read result_store output for %s", uuid, exc_info=True)
+    if isinstance(result, dict):
+        responses = result.get(uuid)
+        if isinstance(responses, dict) and responses:
+            first = next(iter(responses.values()))
+            return getattr(first, "output", first)
+    return None
+
+
+def _sequential_fit_metrics(document) -> tuple[float | None, int]:
+    """Return ``(rwp, n_unexplained_sig)`` for a completed sequential handoff document."""
+    final_result = getattr(document, "final_result", None) if document is not None else None
+    if final_result is None:
+        return None, 0
+    rwp = getattr(getattr(final_result, "lst_data", None), "rwp", None)
+    n_sig = 0
+    try:
+        from dara.server.api_router import _classified_peak_diagnostics
+
+        diag = _classified_peak_diagnostics(document, final_result, hint_mode="off")
+        by_class = (diag or {}).get("counts_by_class") or {}
+        n_sig = int(by_class.get("significant") or 0)
+    except Exception:
+        logger.debug("Could not classify missing peaks for sequential fallback check", exc_info=True)
+    return rwp, n_sig
+
+
+def _has_not_adoptable_caution(cautions) -> bool:
+    for item in cautions or []:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").lower()
+        msg = str(item.get("message") or "").lower()
+        if code in {"not_adoptable", "lattice_undetermined"} or "not adoptable" in msg:
+            return True
+    return False
+
+
+def _maybe_auto_adopt(job: dict, document) -> bool:
+    """Auto-adopt ``best`` on ``job`` when ``auto_adopt_high`` is set and verdict is adoptable High."""
+    settings = ((job.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
+    if not settings.get("auto_adopt_high") or document is None:
+        return False
+    try:
+        from dara.server.api_router import summarize_document
+
+        doc_summary = summarize_document(job, document, persist_summary=False)
+        final_res = (doc_summary or {}).get("final_result")
+        if not isinstance(final_res, dict):
+            return False
+        verdict = ((final_res.get("confidence") or {}).get("overall") or {}).get("level")
+        if verdict != "high" or _has_not_adoptable_caution(final_res.get("cautions")):
+            return False
+        now_iso = datetime.now(timezone.utc).isoformat()
+        job["review"] = {
+            "selection": "best",
+            "adopted": "best",
+            "auto_adopted": True,
+            "adopted_at": now_iso,
+            "updated_at": now_iso,
+            "notes": "Auto-adopted (high confidence)",
+        }
+        return True
+    except Exception:
+        logger.warning("Auto-adopt check failed for job %s", job.get("uuid"), exc_info=True)
+        return False
+
+
 def execute_job(uuid):
     """Run a job remotely by its UUID."""
+    from dara.server.automation_summary import should_fallback_sequential
     from dara.task_progress import report_progress
 
     report_progress("Starting isolated refinement worker")
@@ -307,16 +447,83 @@ def execute_job(uuid):
                 from dara.settings import ray_init_options
 
                 ray.init(address="local", runtime_env={"working_dir": None}, **ray_init_options())
+            fallback_used = False
+            fallback_reasons: list[str] = []
             with TemporaryDirectory() as tmp_dir:
                 job_obj = MontyDecoder().process_decoded(job["job"])
-                _apply_sequential_handoff(job, job_obj, worker_store, tmp_dir)
-                result = run_locally(
-                    job_obj,
-                    raise_immediately=True,
-                    store=get_job_store(get_result_store()),
-                    root_dir=tmp_dir,
+                original_kwargs = deepcopy(getattr(job_obj, "function_kwargs", None))
+                original_mode = (
+                    original_kwargs.get("analysis_mode")
+                    if isinstance(original_kwargs, dict)
+                    else None
                 )
+                series_meta = ((job.get("job") or {}).get("metadata") or {}).get("series") or {}
+                handed_off = _apply_sequential_handoff(job, job_obj, worker_store, tmp_dir)
+                can_fallback = bool(
+                    handed_off
+                    and series_meta.get("sequential_fallback", True)
+                    and original_mode in {"elemental", "reaction"}
+                )
+                seeded_error = None
+                result = None
+                try:
+                    result = run_locally(
+                        job_obj,
+                        raise_immediately=True,
+                        store=get_job_store(get_result_store()),
+                        root_dir=tmp_dir,
+                    )
+                except Exception as exc:
+                    if not can_fallback:
+                        raise
+                    seeded_error = exc
+                    logger.info(
+                        "Sequential seeded run for %s failed (%s); evaluating fallback.",
+                        uuid, exc,
+                    )
+
+                if can_fallback:
+                    if seeded_error is not None:
+                        rwp, n_unexplained_sig = None, 0
+                    else:
+                        seeded_doc = _extract_output_document(uuid, result)
+                        rwp, n_unexplained_sig = _sequential_fit_metrics(seeded_doc)
+                    prev_uuid = series_meta.get("prev_uuid")
+                    prev_rwp = None
+                    if prev_uuid:
+                        prev_record = worker_store.query_one(criteria={"uuid": prev_uuid})
+                        if prev_record:
+                            prev_summary = prev_record.get("summary") or {}
+                            prev_rwp = (
+                                prev_summary.get("final_rwp")
+                                if prev_summary.get("final_rwp") is not None
+                                else prev_summary.get("best_rwp")
+                            )
+                    trigger, reasons = should_fallback_sequential(rwp, prev_rwp, n_unexplained_sig)
+                    if trigger:
+                        logger.info(
+                            "Sequential fallback triggered for %s (reasons=%s); restoring %s search.",
+                            uuid, reasons, original_mode,
+                        )
+                        job_obj.function_kwargs = deepcopy(original_kwargs)
+                        fallback_dir = Path(tmp_dir) / "fallback"
+                        fallback_dir.mkdir(parents=True, exist_ok=True)
+                        result = run_locally(
+                            job_obj,
+                            raise_immediately=True,
+                            store=get_job_store(get_result_store()),
+                            root_dir=str(fallback_dir),
+                        )
+                        fallback_used = True
+                        fallback_reasons = list(reasons)
+                    elif seeded_error is not None:
+                        raise seeded_error
+
             job = worker_store.query_one(criteria={"uuid": uuid})
+            if fallback_used:
+                job.setdefault("job", {}).setdefault("metadata", {}).setdefault("series", {})
+                job["job"]["metadata"]["series"]["fallback_from_sequential"] = True
+                job["job"]["metadata"]["series"]["fallback_reasons"] = fallback_reasons
             job["status"] = "COMPLETED"
             job["end_time"] = datetime.now(tz=timezone.utc)
             job["result"] = result
@@ -328,6 +535,8 @@ def execute_job(uuid):
                 )
             except Exception:
                 logger.exception("Could not build the result summary for job %s", uuid)
+            if ((job.get("job") or {}).get("metadata") or {}).get("submission_settings", {}).get("auto_adopt_high"):
+                _maybe_auto_adopt(job, _extract_output_document(uuid, result))
             worker_store.update(job)
             return result
         except Exception:
@@ -347,13 +556,21 @@ def execute_job(uuid):
 
 def add_task_record(record: dict) -> int:
     """Store a new task record under the next task id; returns the id."""
+    settings = ((record.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
+    extra: dict = {}
+    ext_id = record.get("external_id") or settings.get("external_id")
+    if isinstance(ext_id, str) and ext_id.strip():
+        extra["external_id"] = ext_id.strip()[:120]
+    idem = record.get("idempotency_key") or settings.get("idempotency_key")
+    if isinstance(idem, str) and idem.strip():
+        extra["idempotency_key"] = idem.strip()[:160]
     with get_worker_store() as worker_store:
         newest = next(
             iter(worker_store.query(properties=["index"], sort={"index": -1}, limit=1)),
             None,
         )
         next_index = (newest["index"] if newest else 0) + 1
-        worker_store.update({**record, "index": next_index})
+        worker_store.update({**record, **extra, "index": next_index})
     return next_index  # task IDs remain unique even after older tasks are deleted
 
 

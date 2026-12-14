@@ -132,6 +132,11 @@ async def submit_series(
     per_file_chemistry: Annotated[bool, Form()] = False,
     grouped: Annotated[bool, Form()] = True,
     sequential: Annotated[bool, Form()] = False,
+    external_id: Annotated[str, Form()] = "",
+    target_phase: Annotated[str, Form()] = "",
+    target_purity_pct: Annotated[Optional[float], Form()] = None,
+    auto_adopt_high: Annotated[bool, Form()] = False,
+    sequential_fallback: Annotated[bool, Form()] = True,
 ):
     """Validate and build every job first, then queue them all in series order.
 
@@ -196,6 +201,10 @@ async def submit_series(
             "candidate_prefilter": candidate_prefilter,
             "screening_timeout_s": screening_timeout_s,
             "max_analysis_minutes": max_analysis_minutes,
+            "external_id": external_id,
+            "target_phase": target_phase,
+            "target_purity_pct": target_purity_pct,
+            "auto_adopt_high": auto_adopt_high,
         }
         if phase_set is not None:  # every file of the series gets the same exact structures
             fields["phase_set_cifs"] = phase_set
@@ -253,6 +262,7 @@ async def submit_series(
             "size": len(jobs),
             "variable": parsed["variables"][index],
             "sequential": bool(sequential),
+            "sequential_fallback": bool(sequential_fallback),
         }
         if sequential and prev_uuid is not None:
             series_meta["prev_uuid"] = prev_uuid

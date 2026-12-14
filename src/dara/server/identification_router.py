@@ -96,6 +96,12 @@ async def create_identification(
     library_cif_ids: Annotated[str, Form()] = "[]",
     series: Annotated[str, Form()] = "",
     alternatives: Annotated[str, Form()] = "[]",
+    external_id: Annotated[str, Form()] = "",
+    idempotency_key: Annotated[str, Form()] = "",
+    target_phase: Annotated[str, Form()] = "",
+    target_purity_pct: Annotated[Optional[float], Form()] = None,
+    auto_adopt_high: Annotated[bool, Form()] = False,
+    escalate_to_rietveld: Annotated[bool, Form()] = False,
 ):
     """Store the accepted search-match phases (``reference_ids``: JSON list of cached ``cod:<id>`` /
     ``mp:<id>``, 1-12, order kept) as an identification task; returns ``{wf_id, status}``.
@@ -106,9 +112,30 @@ async def create_identification(
     ``background`` (JSON, as ``/api/quick-ranking``) is stored in ``search_kwargs.background``.
     ``automatic``: no ``reference_ids``; the phases are the search-match suggestion (module doc)."""
     from dara.search.quick_rank import reference_path
-    from dara.server.api_router import _available_instrument_profiles, _parse_string_list
+    from dara.server.api_router import (
+        _available_instrument_profiles,
+        _parse_string_list,
+        clean_automation_fields,
+        find_task_by_idempotency_key,
+    )
     from dara.server.quick_rank_router import _elements_and_precursors, background_param, read_upload
     from dara.server.worker import add_task_record
+
+    existing = find_task_by_idempotency_key(idempotency_key)
+    if existing is not None:
+        return {
+            "message": "submitted",
+            "wf_id": existing["index"],
+            "status": existing.get("status", "READY"),
+            "deduplicated": True,
+        }
+    auto_fields = clean_automation_fields(
+        external_id=external_id,
+        idempotency_key=idempotency_key,
+        target_phase=target_phase,
+        target_purity_pct=target_purity_pct,
+        auto_adopt_high=auto_adopt_high,
+    )
 
     element_list, precursors = _elements_and_precursors(elements, precursor_formulas)
     search_match = {key: value for key, value in {
@@ -161,6 +188,10 @@ async def create_identification(
         settings["alternatives"] = alternates
     if sample.strip():
         settings["sample"] = sample.strip()[:120]
+    if auto_fields:
+        settings.update(auto_fields)
+    if escalate_to_rietveld:
+        settings["escalate_to_rietveld"] = True
     metadata = {"submission_settings": settings}
     if batch:
         metadata["series"] = batch
@@ -174,6 +205,10 @@ async def create_identification(
             "analysis_mode": MODE, "search_kwargs": search_kwargs, "cif_dbs": [], "search_match": search_match,
         }},
     }
+    if "external_id" in auto_fields:
+        record["external_id"] = auto_fields["external_id"]
+    if "idempotency_key" in auto_fields:
+        record["idempotency_key"] = auto_fields["idempotency_key"]
     index = add_task_record(record)
     if automatic:
         params = _common_params(
@@ -377,6 +412,42 @@ async def _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors
         )
         with get_result_store() as store:
             store.update({"uuid": uuid, "index": 1, "output": document.as_dict()})
+        quick_refine._DOCUMENTS.get(uuid, None, ready=document)
+        with get_worker_store() as store:
+            job = store.query_one({"index": index})
+        settings = ((job.get("job") or {}).get("metadata") or {}).get("submission_settings") or {} if job else {}
+        if job is not None and settings.get("escalate_to_rietveld"):
+            # Decide and enqueue escalation BEFORE marking COMPLETED so polling clients
+            # (e.g. DaraClient.wait(follow_escalation=True)) never observe a race where
+            # status is COMPLETED while escalated_to_task_id is still None.
+            try:
+                from dara.server.automation_summary import match_target_phase, should_escalate_identification
+
+                alternates = settings.get("alternatives") or []
+                check_phases = [
+                    {
+                        **{k: v for k, v in phase.items() if k != "reflections"},
+                        "alternatives": [item for item in alternates if item.get("of") == phase.get("source")],
+                    }
+                    for phase in document.phases
+                ]
+                check_payload = {
+                    "phases": check_phases,
+                    "explained": document.explained,
+                    "unexplained_peaks": [[p[0], p[1]] for p in (document.unexplained_peaks or [])],
+                }
+                target_info, _ = match_target_phase(
+                    settings.get("target_phase"),
+                    check_phases,
+                    settings.get("target_purity_pct"),
+                )
+                escalate, reasons = should_escalate_identification(check_payload, target_info)
+                if escalate:
+                    _enqueue_refine_for_identification(
+                        index, [], escalation_reasons=reasons, allow_running=True,
+                    )
+            except Exception:  # noqa: BLE001 - never break a completed identification task
+                logger.warning("Automatic escalation of identification task %s failed", index, exc_info=True)
         end = datetime.now(timezone.utc)
         status = _update_record(index, uuid, {"status": "COMPLETED", "end_time": end, "summary": identification_summary(
             document, (end - started).total_seconds())})
@@ -387,7 +458,6 @@ async def _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors
         return
     if status != "COMPLETED":
         return
-    quick_refine._DOCUMENTS.get(uuid, None, ready=document)
     with get_worker_store() as store:
         job = store.query_one({"index": index})
     if job is not None:
@@ -503,12 +573,14 @@ class RefineRequest(BaseModel):
     extra_reference_ids: list[str] = Field(default_factory=list, max_length=MAX_PHASES)
 
 
-@router.post("/task/{task_id}/refine")
-async def refine_identification(task_id: int, request: RefineRequest | None = None):
-    """Refine an identification task's phases with Rietveld: a Known-phase refinement of its
-    ``reference_ids`` (and the requested stored alternatives) with the same pattern and settings,
-    submitted as a new task (the path of the search-match's "Refine selected"). The tasks are
-    linked by ``refined_as`` / ``identified_from``."""
+def _enqueue_refine_for_identification(
+    task_id: int,
+    extra_reference_ids: list[str] | None = None,
+    *,
+    escalation_reasons: list[str] | None = None,
+    allow_running: bool = False,
+) -> dict:
+    """Internal helper shared by ``POST /api/task/{id}/refine`` and automatic escalation."""
     from dara.server.api_router import _saved_task_input, build_submission_job
     from dara.server.utils import not_completed_detail
     from dara.server.worker import add_job_to_queue
@@ -516,10 +588,10 @@ async def refine_identification(task_id: int, request: RefineRequest | None = No
     record, kwargs, pattern = _saved_task_input(task_id)
     if not is_identification(record):
         raise HTTPException(status_code=409, detail="Only an identification result is refined this way.")
-    if record.get("status") != "COMPLETED":
+    if record.get("status") != "COMPLETED" and not (allow_running and record.get("status") == "RUNNING"):
         raise HTTPException(status_code=409, detail=not_completed_detail(record.get("status")))
     settings = record["job"]["metadata"]["submission_settings"]
-    extra = list(dict.fromkeys((request or RefineRequest()).extra_reference_ids))
+    extra = list(dict.fromkeys(extra_reference_ids or []))
     stored = {item["source"] for item in settings.get("alternatives") or []}
     if any(ref not in stored for ref in extra) or len(settings["reference_ids"]) + len(extra) > MAX_PHASES:
         raise HTTPException(status_code=400, detail=f"Only stored alternatives can be added, {MAX_PHASES} phases at most.")
@@ -531,6 +603,10 @@ async def refine_identification(task_id: int, request: RefineRequest | None = No
         instrument_profile=search["instrument_profile"], wavelength=search["wavelength"],
         two_theta_min=rng.get("wmin"), two_theta_max=rng.get("wmax"),
         excluded_ranges=json.dumps(rng.get("excluded_ranges") or []), sample=settings.get("sample") or "",
+        external_id=settings.get("external_id"),
+        target_phase=settings.get("target_phase"),
+        target_purity_pct=settings.get("target_purity_pct"),
+        auto_adopt_high=bool(settings.get("auto_adopt_high", False)),
     )
     job.metadata["submission_settings"]["identified_from"] = task_id
     new_id = add_job_to_queue(job, record.get("user", ""))
@@ -538,8 +614,20 @@ async def refine_identification(task_id: int, request: RefineRequest | None = No
         current = store.query_one({"index": task_id})
         if current is not None and current.get("uuid") == record["uuid"]:
             current["refined_as"] = [*(current.get("refined_as") or []), new_id]
+            if escalation_reasons is not None:
+                current["escalated_to_task_id"] = new_id
+                current["escalation_reasons"] = list(escalation_reasons)
             store.update(current)
     return {"message": "submitted", "wf_id": new_id, "identified_from": task_id}
+
+
+@router.post("/task/{task_id}/refine")
+async def refine_identification(task_id: int, request: RefineRequest | None = None):
+    """Refine an identification task's phases with Rietveld: a Known-phase refinement of its
+    ``reference_ids`` (and the requested stored alternatives) with the same pattern and settings,
+    submitted as a new task (the path of the search-match's "Refine selected"). The tasks are
+    linked by ``refined_as`` / ``identified_from``."""
+    return _enqueue_refine_for_identification(task_id, (request or RefineRequest()).extra_reference_ids)
 
 
 async def _phase_names(task_id: int) -> tuple[str, list[str] | None]:

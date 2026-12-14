@@ -1264,6 +1264,47 @@ def parse_internal_standard(value) -> dict | None:
     }
 
 
+def find_task_by_idempotency_key(key: str | None) -> dict | None:
+    """Return an existing task record matching ``idempotency_key``, or ``None``."""
+    cleaned = (key or "").strip()[:160]
+    if not cleaned:
+        return None
+    with get_worker_store() as store:
+        return store.query_one({"idempotency_key": cleaned})
+
+
+def clean_automation_fields(
+    *,
+    external_id: str | None = None,
+    idempotency_key: str | None = None,
+    target_phase: str | None = None,
+    target_purity_pct: float | None = None,
+    auto_adopt_high: bool = False,
+) -> dict:
+    """Validate and clean optional SDL automation submission fields."""
+    out: dict[str, Any] = {}
+    ext = (external_id or "").strip()[:120]
+    if ext:
+        out["external_id"] = ext
+    idem = (idempotency_key or "").strip()[:160]
+    if idem:
+        out["idempotency_key"] = idem
+    target = (target_phase or "").strip()[:120]
+    if target:
+        out["target_phase"] = target
+    if target_purity_pct is not None:
+        try:
+            purity = float(target_purity_pct)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="target_purity_pct must be between 0 and 100")
+        if not (purity == purity and 0.0 <= purity <= 100.0):
+            raise HTTPException(status_code=400, detail="target_purity_pct must be between 0 and 100")
+        out["target_purity_pct"] = purity
+    if auto_adopt_high:
+        out["auto_adopt_high"] = True
+    return out
+
+
 def build_submission_job(
     pattern,                                   # dara.xrd.XRDData (already loaded)
     name: str,
@@ -1297,6 +1338,11 @@ def build_submission_job(
     sample: str = "",                           # sample name shown in Results (optional)
     phase_set_cifs: list | None = None,         # exact structures of an earlier result (known-phase mode)
     phase_set_from: int | None = None,          # task the structures came from (recorded only)
+    external_id: str | None = None,             # external SDL/LIMS sample identifier (optional)
+    idempotency_key: str | None = None,         # submission deduplication key (optional)
+    target_phase: str | None = None,            # target formula for automated pass/fail summary
+    target_purity_pct: float | None = None,     # target wt% purity threshold (0-100)
+    auto_adopt_high: bool = False,              # automatically adopt High-confidence fits
 ):
     """Validate submission fields and return an unqueued jobflow Job.
 
@@ -1570,6 +1616,15 @@ def build_submission_job(
         if precursor_amounts:
             job.metadata["submission_settings"]["precursor_input"] = precursor_input
             job.metadata["submission_settings"]["precursor_amounts"] = precursor_amounts
+        auto_fields = clean_automation_fields(
+            external_id=external_id,
+            idempotency_key=idempotency_key,
+            target_phase=target_phase,
+            target_purity_pct=target_purity_pct,
+            auto_adopt_high=auto_adopt_high,
+        )
+        if auto_fields:
+            job.metadata["submission_settings"].update(auto_fields)
         if instrument_profile.startswith("user-"):
             from dara.instrument_profiles import registered_profiles, registered_profile_path
 
@@ -1617,8 +1672,21 @@ async def submit(
     sample: Annotated[str, Form()] = "",
     phase_set_task_id: Annotated[int | None, Form()] = None,
     reuse_phase_set: Annotated[bool, Form()] = True,
+    external_id: Annotated[str, Form()] = "",
+    idempotency_key: Annotated[str, Form()] = "",
+    target_phase: Annotated[str, Form()] = "",
+    target_purity_pct: Annotated[Optional[float], Form()] = None,
+    auto_adopt_high: Annotated[bool, Form()] = False,
 ):
     try:
+        existing = find_task_by_idempotency_key(idempotency_key)
+        if existing is not None:
+            return {
+                "message": "submitted",
+                "wf_id": existing["index"],
+                "status": existing.get("status", "READY"),
+                "deduplicated": True,
+            }
         original_kwargs = {}
         if source_task_id is not None:
             source_record, original_kwargs, pattern = _saved_task_input(source_task_id)
@@ -1707,6 +1775,11 @@ async def submit(
             max_analysis_minutes=max_analysis_minutes,
             internal_standard=internal_standard,
             sample=sample,
+            external_id=external_id,
+            idempotency_key=idempotency_key,
+            target_phase=target_phase,
+            target_purity_pct=target_purity_pct,
+            auto_adopt_high=auto_adopt_high,
         )
         job_index = add_job_to_queue(job, user=user)
         return {
@@ -2328,6 +2401,67 @@ async def _result(task_id: int):
         payload["display_formulas"] = task_display_formulas(d, job.get("uuid"))
         payload["internal_standard"] = internal_standard_block(job, payload.get("final_result"))
     return payload
+
+
+@router.get("/task/{task_id}/summary.json")
+async def task_machine_summary(task_id: int):
+    """Flat, machine-readable summary JSON for automated SDL decision loops."""
+    from dara.server import quick_refine
+    from dara.server.automation_summary import build_machine_summary
+    from dara.server.identification_router import identification_payload, is_identification
+
+    with get_worker_store() as worker_store:
+        job = worker_store.query_one({"index": task_id})
+    if job is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    if job.get("status") != "COMPLETED":
+        return build_machine_summary(job)
+
+    doc = quick_refine._DOCUMENTS.peek(job["uuid"])
+    if doc is None:
+        with get_result_store() as result_store:
+            stored = result_store.query_one({"uuid": job["uuid"]})
+        if stored is None:
+            raise HTTPException(status_code=404, detail="Task result not found")
+        doc = await asyncio.to_thread(MontyDecoder().process_decoded, stored["output"])
+        doc = quick_refine._DOCUMENTS.get(job["uuid"], None, doc)
+
+    if is_identification(job) or getattr(doc, "analysis_mode", None) == "identification":
+        ident_data = await identification_payload(job, doc)
+        return build_machine_summary(job, document=doc, identification_data=ident_data)
+
+    riet_summary = summarize_document(job, doc, persist_summary=False)
+    return build_machine_summary(job, document=doc, rietveld_summary=riet_summary)
+
+
+_EXTERNAL_LOOKUP_FIELDS = [
+    "index", "uuid", "status", "submitted_time", "start_time", "end_time", "summary",
+    "review", "error", "external_id", "idempotency_key", "escalated_to_task_id",
+    "escalation_reasons", "auto_retries", "job.name", "job.metadata",
+]
+
+
+@router.get("/tasks/by-external-id/{external_id}")
+async def tasks_by_external_id(external_id: str):
+    """Look up tasks tagged with ``external_id`` and return lightweight machine summaries."""
+    from dara.server.automation_summary import build_machine_summary
+
+    cleaned = (external_id or "").strip()
+    if not cleaned:
+        return {"external_id": cleaned, "tasks": []}
+    with get_worker_store() as worker_store:
+        records = list(
+            worker_store.query(
+                criteria={"external_id": cleaned},
+                properties=_EXTERNAL_LOOKUP_FIELDS,
+            )
+        )
+    records.sort(key=lambda rec: rec.get("index") or 0)
+    return {
+        "external_id": cleaned,
+        "tasks": [build_machine_summary(rec) for rec in records],
+    }
 
 
 # ---------------------------------------------------------------------------
