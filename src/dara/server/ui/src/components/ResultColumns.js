@@ -83,27 +83,27 @@ export function PhasesCell({ entry, limit = 3 }) {
  */
 export function resultColumns({ hrefOf, sourceHref, sorter = () => ({}) }) {
   return {
-    id: { title: 'ID', dataIndex: 'fw_id', key: 'fw_id', width: 60, className: 'dara-num' },
+    id: { title: 'ID', dataIndex: 'fw_id', key: 'fw_id', width: 52, className: 'dara-num' },
     name: {
-      title: 'Name', key: 'name', width: '27%', ...sorter('name'),
+      title: 'Name', key: 'name', width: '22%', ...sorter('name'),
       render: (_, entry) => <NameCell entry={entry} href={hrefOf(entry)} sourceHref={sourceHref} />,
     },
-    verdict: { title: 'Verdict', key: 'verdict', width: 118, ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
+    verdict: { title: 'Verdict', key: 'verdict', width: 110, ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
     rwp: {
       title: 'Rwp (%)',
-      key: 'rwp', width: 84, className: 'dara-num', onCell: metricCell, ...sorter('rwp'),
+      key: 'rwp', width: 76, className: 'dara-num', onCell: metricCell, ...sorter('rwp'),
       render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? null : formatFixed(adoptedRwp(entry.summary))),
     },
     gof: {
       title: 'GOF',
-      key: 'gof', width: 70, className: 'dara-num', onCell: metricCell, ...sorter('gof'),
+      key: 'gof', width: 64, className: 'dara-num', onCell: metricCell, ...sorter('gof'),
       render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? null : formatFixed(entry.summary?.gof)),
     },
     phases: { title: 'Final phases', key: 'phases', onCell: metricCell, render: (_, entry) => <PhasesCell entry={entry} /> },
     submitted: {
-      title: 'Submitted', key: 'submitted', dataIndex: 'created_on', width: 136, className: 'dara-nowrap', ...sorter('submitted'),
+      title: 'Submitted', key: 'submitted', dataIndex: 'created_on', width: 128, className: 'dara-nowrap', ...sorter('submitted'),
       render: value => formatDate(value) || '—',
     },
-    user: { title: 'User', dataIndex: 'user', key: 'user', width: 96, ellipsis: true },
+    user: { title: 'User', dataIndex: 'user', key: 'user', width: 76, ellipsis: true },
   };
 }

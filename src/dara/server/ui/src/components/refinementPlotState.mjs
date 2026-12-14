@@ -302,6 +302,14 @@ export function buildRefinementView(plot, {
     layout.margin = { ...(layout.margin || {}), r: 24 };
     layout.legend = { ...(layout.legend || {}), font: { ...(layout.legend?.font || {}), size: LEGEND_FONT_SIZE }, itemwidth: 30 };
   }
+  // A horizontal legend above the plot (`y >= 1` in paper coordinates) can be pushed into the top of
+  // the axes frame by Plotly when `margin.t` is tight; pin it to the container top and reserve rows.
+  if (layout.legend?.orientation === 'h' && Number(layout.legend?.y) >= 1 && layout.legend?.yref !== 'container') {
+    const margin = layout.margin || {};
+    const topRows = legendRowCount(data, (narrow ? plotWidth : 1000) - (Number(margin.l) || 80) - (Number(margin.r) || 24));
+    layout.margin = { ...margin, t: Math.max(Number(margin.t) || 0, 14 + topRows * LEGEND_ROW_PX) };
+    layout.legend = { ...layout.legend, yref: 'container', y: 1, yanchor: 'top' };
+  }
   const wavelength = Number(plot.layout?.meta?.wavelength_angstrom);
   if ((hklLabels || (dAxis && wavelength > 0)) && xView) {
     // Degrees per pixel of the 2θ axis, so label and tick gaps stay the same on screen at any zoom.

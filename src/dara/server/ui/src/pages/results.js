@@ -230,7 +230,7 @@ function ResultsPage({ location }) {
   const tableColumns = [
     columns.id, columns.name, columns.verdict, columns.rwp, columns.gof, columns.phases, columns.submitted, columns.user,
     {
-      title: <span className="dara-sr-only">Actions</span>, key: 'actions', width: 72, fixed: 'right',
+      title: <span className="dara-sr-only">Actions</span>, key: 'actions', width: 68, fixed: 'right',
       render: (_, entry) => (
         <span className="dara-row-actions">
           <Tooltip title={isIdentificationEntry(entry) ? 'An identification has no fit files: open the task for its downloads'
@@ -402,9 +402,9 @@ function ResultsPage({ location }) {
       loading={!tasks}
       rowKey="fw_id"
       // Fixed layout: short columns keep their widths, Name and Final phases share the rest;
-      // below 1100 px the table scrolls instead of squeezing the names.
+      // below 960 px the table scrolls instead of squeezing the names.
       tableLayout="fixed"
-      scroll={{ x: 1100 }}
+      scroll={{ x: 960 }}
       dataSource={tasks || []}
       columns={tableColumns}
       showSorterTooltip={false}

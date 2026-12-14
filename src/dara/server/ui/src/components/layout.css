@@ -123,8 +123,14 @@ code {
 
 /* Candidate tray: phases as compartments sized by wt%, always filling 100 % of the bar. */
 .dara-tray {
-  min-width: 420px;
+  min-width: 220px;
   max-width: 760px;
+}
+
+@media (min-width: 1200px) {
+  .dara-tray {
+    min-width: 380px;
+  }
 }
 
 .dara-tray-bar {

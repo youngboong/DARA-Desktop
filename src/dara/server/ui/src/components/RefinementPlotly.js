@@ -510,7 +510,25 @@ export default function RefinementPlotly({ onInitialized, onClick, xBounds = nul
     const detachNavigation = attachNavigation(gd, boundsRef);
     const detachEditing = attachAnchorEditing(gd, editRef);
     const detachAnnotating = attachAnnotating(gd, annotateRef);
-    detach.current = () => { detachNavigation(); detachEditing(); detachAnnotating(); };
+    // Keep Plotly fitted to its parent on container resizes (drawer toggle, tab switch, narrow screens).
+    let raf = null;
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined' && gd.parentElement) {
+      let lastW = Math.round(gd.parentElement.clientWidth);
+      observer = new ResizeObserver(() => {
+        const w = Math.round(gd.parentElement?.clientWidth || 0);
+        if (!w || w === lastW) return;
+        lastW = w;
+        if (raf !== null) window.cancelAnimationFrame(raf);
+        raf = window.requestAnimationFrame(() => { raf = null; if (gd._fullLayout) Plotly.Plots.resize(gd); });
+      });
+      observer.observe(gd.parentElement);
+    }
+    detach.current = () => {
+      if (raf !== null) window.cancelAnimationFrame(raf);
+      observer?.disconnect();
+      detachNavigation(); detachEditing(); detachAnnotating();
+    };
     if (onInitialized) onInitialized(figure, gd);
   }} />;
 }

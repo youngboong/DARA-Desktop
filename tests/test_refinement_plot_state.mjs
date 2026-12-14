@@ -162,6 +162,17 @@ import { legendRowCount, LEGEND_ROW_PX } from '../src/dara/server/ui/src/compone
     assert.equal(view.layout.legend.y, 0);
     assert.equal(view.layout.legend.yanchor, 'bottom');
   }
+  // Horizontal top legend (identification / Rietveld plot) pins to container top and reserves margin.t.
+  const topLeg = buildRefinementView({
+    ...plot,
+    data: [...base.slice(0, 2), ...phases(3)],
+    layout: { ...plot.layout, margin: { l: 80, r: 24, t: 40, b: 60 }, legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom' } },
+  }, { plotWidth: 960 });
+  const topRows = legendRowCount(topLeg.data, 960 - 80 - 24);
+  assert.equal(topLeg.layout.legend.yref, 'container');
+  assert.equal(topLeg.layout.legend.y, 1);
+  assert.equal(topLeg.layout.legend.yanchor, 'top');
+  assert.ok(topLeg.layout.margin.t >= 14 + topRows * LEGEND_ROW_PX);
   console.log('legend rows reserve bottom margin ok');
 }
 
