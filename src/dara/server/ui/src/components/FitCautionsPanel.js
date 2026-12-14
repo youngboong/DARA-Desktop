@@ -8,7 +8,7 @@ const { Text } = Typography;
 
 /** One reason of a proposed removal: plain text, or `{duplicateOf}` named by `labelOf`. */
 const reasonText = (reason, labelOf) => (typeof reason === 'string' ? reason
-  : <>same compound as <ChemicalFormula formula={labelOf(reason.duplicateOf)} />, the heavier entry, which stays</>);
+  : <>duplicate of <ChemicalFormula formula={labelOf(reason.duplicateOf)} /> (higher wt% retained)</>);
 
 /**
  * "Clean up model": every removal the cautions propose, all ticked; one refinement of the rest as
@@ -19,11 +19,10 @@ function CleanUpDialog({ open, remedies, labelOf, phases, onCancel, onRun }) {
   // Ticked afresh each time it opens (the list is rebuilt on every render of the page).
   React.useEffect(() => { if (open) setPicked(remedies.map(entry => entry.phase)); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const left = phases.length - picked.length;
-  return <Modal title="Clean up model" open={open} onCancel={onCancel} width={620}
+  return <Modal title="Remove flagged phases" open={open} onCancel={onCancel} width={620}
     okText={`Refine without ${picked.length} phase${picked.length === 1 ? '' : 's'}`}
     okButtonProps={{ disabled: !picked.length || left < 1 }} onOk={() => onRun(picked)}>
-    <Typography.Paragraph>The cautions propose removing these phases. The checked ones are removed and the
-      remaining {left === 1 ? 'phase is' : `${left} phases are`} refined again as one new version; this fit is kept.</Typography.Paragraph>
+    <Typography.Paragraph>Remove checked phases and refine remaining {left === 1 ? 'phase' : `${left} phases`} as a new version.</Typography.Paragraph>
     <ul className="dara-cleanup-list">
       {remedies.map(entry => <li key={entry.phase}>
         <Checkbox checked={picked.includes(entry.phase)}
@@ -33,7 +32,7 @@ function CleanUpDialog({ open, remedies, labelOf, phases, onCancel, onRun }) {
         <div className="dara-cleanup-why">{entry.reasons.map((reason, index) => <React.Fragment key={index}>{index ? '; ' : ''}{reasonText(reason, labelOf)}</React.Fragment>)}</div>
       </li>)}
     </ul>
-    {left < 1 ? <Text type="danger">At least one phase must stay in the fit.</Text> : null}
+    {left < 1 ? <Text type="danger">At least one phase is required.</Text> : null}
   </Modal>;
 }
 
@@ -63,8 +62,8 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
         <Tooltip title={inBanner ? `${inBanner} stated in the summary above` : null}>
           <Text strong>{`Cautions (${items.length + inBanner})`}</Text>
         </Tooltip>
-        {actions && remedies.length >= 2 ? <Tooltip title={removeBlocked || 'Remove the phases these cautions name, in one refinement'}>
-          <span><Button size="small" disabled={Boolean(removeBlocked)} onClick={() => setCleanUp(true)}>Clean up model…</Button></span>
+        {actions && remedies.length >= 2 ? <Tooltip title={removeBlocked || 'Remove flagged phases and refine as a new version'}>
+          <span><Button size="small" disabled={Boolean(removeBlocked)} onClick={() => setCleanUp(true)}>Remove flagged phases…</Button></span>
         </Tooltip> : null}
       </div>
       <ul>
@@ -79,10 +78,10 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
               : <InfoCircleOutlined aria-label="Note" style={{ color: 'var(--dara-text-secondary)' }} />}
             <span>
               <FormulaText text={text} />
-              {parameters ? <Tooltip title={`BGMN parameters without a value: ${parameters}`}>
+              {parameters ? <Tooltip title={`Undefined BGMN parameters: ${parameters}`}>
                 <InfoCircleOutlined aria-label="Undefined BGMN parameters" className="dara-caution-detail" tabIndex={0} />
               </Tooltip> : null}
-              {firstFor ? <Tooltip title={removeBlocked || 'Refine the other phases without it, as a new version; this fit is kept'}>
+              {firstFor ? <Tooltip title={removeBlocked || 'Remove phase and refine as a new version'}>
                 <Button type="link" size="small" className="dara-caution-action" disabled={Boolean(removeBlocked)} onClick={() => onRemove([remedy.phase])}>
                   Refit without <ChemicalFormula formula={labelOf(remedy.phase)} />
                 </Button>

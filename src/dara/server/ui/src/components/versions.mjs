@@ -735,7 +735,7 @@ export function refinedLabel(quickLabel) {
   return text ? `${text}, all phases refined` : 'All phases refined';
 }
 
-export const QUICK_CHECK_HINT = 'Quick check — base phases kept fixed; Rwp and wt% are approximate.';
+export const QUICK_CHECK_HINT = 'Preliminary fit (base phases fixed; Rwp and wt% approximate)';
 
 /** Why an action is unavailable on a quick check (adopt, report, export, further changes). */
 export const REFINE_ALL_FIRST = 'Refine all phases first';
@@ -772,7 +772,7 @@ export function replacementOf(versions = [], n) {
  * version; otherwise the new version is announced with its Rwp.
  */
 export function versionReadyText(n, job = {}, rwp = null) {
-  if (job?.reused) return `Same fit as ${n === 1 ? 'the best fit' : `v${n}`} — opened it`;
+  if (job?.reused) return `Identical to v${n}; opened existing version.`;
   return `Version v${n} ready${finite(rwp) ? ` (Rwp ${Number(rwp).toFixed(2)} %)` : ''}`;
 }
 

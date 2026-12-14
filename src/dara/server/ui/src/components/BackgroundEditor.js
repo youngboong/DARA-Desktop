@@ -25,7 +25,7 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
     // `getView` returns null unless the plot is zoomed into part of the pattern.
     const view = getView?.();
     if (!view) {
-      message.info('Zoom into the hump first');
+      message.info('Zoom into 2θ region to exclude first');
       return;
     }
     const [lo, hi] = [Math.min(...view), Math.max(...view)];
@@ -65,14 +65,14 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
         <div style={{ marginTop: 6 }}>
           <Space wrap>
             <Button size="small" icon={<PlusOutlined />} onClick={() => setRanges(previous => [...previous, [null, null]])}>Add interval</Button>
-            <Tooltip title="Adds the zoomed 2θ window; zoom into the hump first">
+            <Tooltip title="Add current zoomed 2θ range">
               <Button size="small" onClick={useCurrentView} disabled={!getView}>Use current view</Button>
             </Tooltip>
           </Space>
         </div>
       </div>
       <Space wrap>
-        {method === 'manual' && onEditCurve ? <Button type="primary" disabled={busy} onClick={onEditCurve}>Edit points on the plot</Button> : null}
+        {method === 'manual' && onEditCurve ? <Button type="primary" disabled={busy} onClick={onEditCurve}>Edit points</Button> : null}
         {method !== 'manual' || request ? <Button type={method === 'manual' ? 'default' : 'primary'} disabled={!request || invalid || busy} loading={busy}
           onClick={() => onSubmit(request.background, request.label)}>Refine as new version</Button> : null}
       </Space>
@@ -113,9 +113,9 @@ export default function BackgroundEditor({ busy, disabled, getView, onSubmit, ba
 export function BackgroundCurvePanel({
   anchors, selected = null, onChange, onSelect, onRemove, warnings = [], error = null, busy = false,
   canReset = false, onSubmit, onReset, onCancel, side = false,
-  help = 'Drag a point up or down. Click the curve to add a point; Alt+click a point or press Delete to remove the selected one.',
+  help = 'Drag points vertically; click curve to add; Alt+click or Delete to remove.',
   submitText = 'Refine as new version', resetText = 'Back to automatic',
-  resetTitle = canReset ? "Refine with BGMN's automatic background polynomial" : 'This fit already uses the automatic background',
+  resetTitle = canReset ? 'Reset to BGMN automatic background polynomial' : 'Already using automatic background',
 }) {
   const setY = (index, value) => {
     if (!Number.isFinite(value)) return;

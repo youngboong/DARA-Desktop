@@ -22,7 +22,7 @@ const MAX_EXPORT = 50;
 
 const Plotly = Loadable({
   loader: () => import('react-plotly.js'),
-  loading: ({ timedOut }) => timedOut ? <Alert type="error" message="Could not load the plot. Refresh to retry." /> : <Spin />,
+  loading: ({ timedOut }) => timedOut ? <Alert type="error" message="Plot failed to load. Refresh to retry." /> : <Spin />,
   timeout: 20000,
 });
 
@@ -52,7 +52,7 @@ function ChartBlock({ title, note, children }) {
 function PhaseChart({ items, axis }) {
   const traces = phaseTraces(items);
   if (!traces.length) {
-    return <Alert type="info" showIcon message="Phase fractions are not available yet" />;
+    return <Alert type="info" showIcon message="No phase fraction data yet." />;
   }
   return <Plotly
     data={traces.map(trace => ({
@@ -68,7 +68,7 @@ function LatticeChart({ items, axis }) {
   const [phase, setPhase] = React.useState(undefined);
   const [parameter, setParameter] = React.useState('a');
   const selected = labels.includes(phase) ? phase : labels[0];
-  if (!labels.length) return <Alert type="info" showIcon message="Lattice parameters are not available yet" />;
+  if (!labels.length) return <Alert type="info" showIcon message="No lattice parameter data yet." />;
   const trace = latticeTraces(items, selected, parameter);
   return <>
     <Space wrap style={{ marginBottom: 8 }}>
@@ -78,7 +78,7 @@ function LatticeChart({ items, axis }) {
         options={LATTICE_PARAMETERS.map(key => ({ value: key, label: PARAMETER_LABEL[key] }))} /></label>
     </Space>
     {trace.y.every(value => value === null)
-      ? <Alert type="info" showIcon message={`${PARAMETER_LABEL[parameter]} is not reported for this phase.`} />
+      ? <Alert type="info" showIcon message={`${PARAMETER_LABEL[parameter]} not reported for this phase.`} />
       : <Plotly
         data={[{ type: 'scatter', mode: 'lines+markers', name: `${plotlyPhaseLabel(selected)} — ${parameter}`, x: trace.x, y: trace.y, error_y: errorBars(trace.err), connectgaps: false }]}
         layout={baseLayout(axis, PARAMETER_LABEL[parameter], { showlegend: false })}
@@ -88,7 +88,7 @@ function LatticeChart({ items, axis }) {
 
 function FitChart({ items, axis }) {
   const fit = fitTraces(items);
-  if (!fit.x.length) return <Alert type="info" showIcon message="Fit statistics are not available yet" />;
+  if (!fit.x.length) return <Alert type="info" showIcon message="No fit statistics yet." />;
   return <Plotly
     data={[
       { type: 'scatter', mode: 'lines+markers', name: 'Rwp (%)', x: fit.x, y: fit.rwp, connectgaps: false },
@@ -144,12 +144,12 @@ function StackedPatterns({ options, figure, onChange, src }) {
           </div>}>
           <Button size="small">Labels</Button>
         </Popover>
-        <label className="dara-toolbar-item"><span>Normalize each to its max</span>
+        <label className="dara-toolbar-item"><span>Normalize to max</span>
           <Switch size="small" checked={figure.normalize} onChange={normalize => onChange({ ...figure, normalize })} aria-label="Normalize each pattern" /></label>
       </div>
     </div>
     {!figure.tasks.length ? <Alert type="info" showIcon message="Select at least one task." /> : <>
-      {shown.src === src && shown.failed ? <Alert type="error" showIcon message="The figure could not be drawn." description="Check that DARA is running, then reload the page." /> : null}
+      {shown.src === src && shown.failed ? <Alert type="error" showIcon message="Failed to render figure." description="Verify server connection and reload." /> : null}
       <div className="dara-figure-preview" aria-busy={loading}>
         <img key={src} src={src} alt="Stacked measured patterns with the reference patterns of the phases"
           onLoad={() => setShown({ src, failed: false })} onError={() => setShown({ src, failed: true })} />
@@ -246,7 +246,7 @@ function SeriesDetail({ id, onName }) {
   if (data === undefined) return <Spin size="large" />;
   if (data === null) {
     return <div className="dara-empty" role="alert">
-      <h3>{error?.notFound ? 'Series not found' : 'The series could not be loaded'}</h3>
+      <h3>{error?.notFound ? 'Series not found' : 'Failed to load series'}</h3>
       {error?.notFound ? null : <p>{`${error?.text} Retrying in ${error?.retryIn} s.`}</p>}
       <div className="dara-empty-actions">
         {error?.notFound ? null : <Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry now</Button>}
@@ -279,7 +279,7 @@ function SeriesDetail({ id, onName }) {
     tasks: figure.tasks, allTasks: figureOptions?.tasks || [], phases: figure.phases, normalize: figure.normalize,
     format: style.format, widthMm: style.widthMm, download, style, labels: figure.labels });
   const downloads = [
-    { key: 'table', label: allIds.length ? 'Results table (CSV)' : 'Results table (CSV): no completed fit yet', disabled: !allIds.length },
+    { key: 'table', label: allIds.length ? 'Results table (CSV)' : 'Results table (CSV) — no completed fits', disabled: !allIds.length },
     { key: 'figure', label: 'Stacked patterns figure…', disabled: !figureReady },
   ];
   const exportTable = async () => {
@@ -300,7 +300,7 @@ function SeriesDetail({ id, onName }) {
       <h1><a href="/series/" style={{ fontWeight: 400 }}>Series</a>{' › '}{data.name}</h1>
       <Space wrap size={4}>
         <Tag>{`${total} tasks`}</Tag>
-        {data.unit ? <Tag>{`Variable: ${data.unit}`}</Tag> : <Tag>No variable parsed — ordered by file name</Tag>}
+        {data.unit ? <Tag>{`Variable: ${data.unit}`}</Tag> : <Tag>Ordered by filename</Tag>}
         {data.created_on ? <Tag>{`Submitted ${formatDate(data.created_on)}`}</Tag> : null}
       </Space>
       <div className="dara-page-actions">
@@ -316,23 +316,23 @@ function SeriesDetail({ id, onName }) {
         <Progress percent={total ? Math.round((done / total) * 100) : 0} showInfo={false} style={{ flex: '1 1 160px', minWidth: 0, margin: 0 }} />
         <Typography.Text style={{ whiteSpace: 'nowrap' }}>{`${done} / ${total} completed`}</Typography.Text>
       </div>
-      {completedIds.length > MAX_COMPARE ? <div><Typography.Text type="secondary">{`Pattern comparison shows the first ${MAX_COMPARE} completed tasks.`}</Typography.Text></div> : null}
+      {completedIds.length > MAX_COMPARE ? <div><Typography.Text type="secondary">{`Comparison limited to first ${MAX_COMPARE} completed tasks.`}</Typography.Text></div> : null}
     </div>
-    {fitItems.length > MAX_EXPORT ? <Typography.Text type="secondary">{`The table export takes the first ${MAX_EXPORT} fits; select the rest in Results to export them.`}</Typography.Text> : null}
+    {fitItems.length > MAX_EXPORT ? <Typography.Text type="secondary">{`Table export limited to first ${MAX_EXPORT} fits; export remaining tasks from Results.`}</Typography.Text> : null}
     <Table size="small" className="dara-results-table" rowKey="fw_id" pagination={false} dataSource={rows} tableLayout="fixed" scroll={{ x: 1000 }}
       columns={[
         { title: 'Order', dataIndex: 'order', key: 'order', width: 64, className: 'dara-num', render: value => value + 1 },
         { title: 'Variable', key: 'variable', width: 100, className: 'dara-num', render: (_, row) => variableText(row.variable) },
         columns.name, columns.verdict, columns.rwp, columns.gof, columns.phases,
       ]} />
-    {figureOptions?.error ? <Alert type="warning" showIcon message={`The stacked patterns could not be loaded: ${figureOptions.error}`} /> : null}
+    {figureOptions?.error ? <Alert type="warning" showIcon message={`Failed to load stacked patterns: ${figureOptions.error}`} /> : null}
     {figureOptions?.tasks ? <StackedPatterns options={figureOptions} figure={figure} onChange={setFigure}
       src={figureHref({ ...figureStyle, format: 'svg', widthMm: 170 })} /> : null}
     {figureReady ? <FigureExportDialog title="Stacked patterns figure" open={figureOpen} onClose={() => setFigureOpen(false)}
       style={figureStyle} onStyle={setFigureStyle} hrefOf={figureHref} /> : null}
-    {identifiedOnly ? <Alert type="info" showIcon message="Refine these tasks with Rietveld to plot trends." /> : <>
-    {done < 2 ? <Alert type="info" showIcon message="Trend charts need at least two completed tasks." /> : null}
-    <ChartBlock title="Phase fractions" note="Relative to the modelled crystalline phases.">
+    {identifiedOnly ? <Alert type="info" showIcon message="Run Rietveld refinement to plot trends." /> : <>
+    {done < 2 ? <Alert type="info" showIcon message="At least 2 completed tasks required for trend plots." /> : null}
+    <ChartBlock title="Phase fractions" note="Relative crystalline wt%.">
       <PhaseChart items={items} axis={axis} />
     </ChartBlock>
     <ChartBlock title="Lattice parameters">
@@ -353,22 +353,22 @@ function SeriesList() {
     setData(undefined);
     setError('');
     fetch(`${URL}/series`)
-      .then(response => response.ok ? response.json() : Promise.reject(new Error(`The series list could not be loaded (HTTP ${response.status}).`)))
+      .then(response => response.ok ? response.json() : Promise.reject(new Error(`Failed to load series list (HTTP ${response.status}).`)))
       .then(body => setData(body.series || []))
       .catch(e => { setError(errorText(e)); setData([]); });
   }, [attempt]);
   return <>
-    <div className="dara-page-head"><h1>Series</h1></div>
-    {data?.length ? <Typography.Paragraph type="secondary">
-      Switch on Series on the Submit page to start one.
-    </Typography.Paragraph> : null}
-    {error ? <div className="dara-empty" role="alert"><h3>The series list could not be loaded</h3><p>{error}</p>
+    <div className="dara-page-head">
+      <h1>Series</h1>
+      {data?.length ? <div className="dara-page-actions"><Button type="primary" href="/?series=1">New series</Button></div> : null}
+    </div>
+    {error ? <div className="dara-empty" role="alert"><h3>Failed to load series list</h3><p>{error}</p>
       <Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry</Button></div> : null}
     {error ? null : data !== undefined && !data.length ? <div className="dara-empty">
-      <h3>No series yet</h3>
-      <Button type="primary" href="/?series=1">Submit a series</Button>
+      <h3>No series</h3>
+      <Button type="primary" href="/?series=1">New series</Button>
     </div> : data === undefined ? <Spin /> : <Table size="small" rowKey="series_id" dataSource={data} pagination={{ pageSize: 20, hideOnSinglePage: true }}
-      locale={{ emptyText: <>No series have been submitted yet. <a href="/?series=1">Submit a series</a>.</> }}
+      locale={{ emptyText: 'No series' }}
       columns={[
         { title: 'Name', dataIndex: 'name', render: (text, row) => <a href={`/series/?id=${encodeURIComponent(row.series_id)}`}>{text || row.series_id}</a> },
         { title: 'Submitted', dataIndex: 'created_on', render: formatDate },

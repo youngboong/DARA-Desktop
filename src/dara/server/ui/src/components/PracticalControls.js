@@ -18,9 +18,9 @@ export function RefinementControlsEditor({ value = DEFAULT_CONTROLS, onChange, b
       <label>Lattice parameters<br /><Select aria-label="Lattice refinement" value={value.lattice} style={{ width: width(200) }} onChange={lattice => update({ lattice })}
         options={[{value:'inherit',label:'Keep saved/default'}, {value:'fixed',label:'Fixed to reference CIF'}, {value:'refine',label:'Refine within bounds'}]} /></label>
       {value.lattice === 'refine' ? <label>Allowed lattice change (±%)<br /><InputNumber aria-label="Lattice bound percent" min={0.01} max={10} step={0.5} value={value.lattice_percent} onChange={lattice_percent => update({ lattice_percent })} style={bare ? { width: '100%' } : undefined} /></label> : null}
-      <label>Preferred orientation <Tooltip title="More flexible models can lower Rwp without proving the phase assignment."><QuestionCircleOutlined style={{ color: 'var(--dara-text-hint)' }} /></Tooltip><br /><Select aria-label="Preferred orientation" value={value.orientation} style={{ width: width(220) }} onChange={orientation => update({ orientation })}
+      <label>Preferred orientation<br /><Select aria-label="Preferred orientation" value={value.orientation} style={{ width: width(220) }} onChange={orientation => update({ orientation })}
         options={[{value:'inherit',label:'Keep saved/default'}, {value:'isotropic',label:'None (random powder)'}, {value:'SPHAR2',label:'Spherical harmonics: order 2'}, {value:'SPHAR4',label:'Spherical harmonics: order 4'}]} /></label>
-      <label>Sample peak broadening <Tooltip title="Instrument-only broadening is appropriate only when sample broadening is negligible."><QuestionCircleOutlined style={{ color: 'var(--dara-text-hint)' }} /></Tooltip><br /><Select aria-label="Peak broadening" value={value.peak_width} style={{ width: width(220) }} onChange={peak_width => update({ peak_width })}
+      <label>Sample peak broadening<br /><Select aria-label="Peak broadening" value={value.peak_width} style={{ width: width(220) }} onChange={peak_width => update({ peak_width })}
         options={[{value:'inherit',label:'Keep saved/default'}, {value:'refine',label:'Refine K1, K2 and B1'}, {value:'instrument_only',label:'Fixed K1 = K2 = B1 = 0'}]} /></label>
     </Fields>
   </section>;
@@ -28,11 +28,11 @@ export function RefinementControlsEditor({ value = DEFAULT_CONTROLS, onChange, b
 
 // The stage can hold a raw job state (e.g. FIZZLED) when no progress file was written; never show the code.
 const stageText = data => {
-  if (data.status === 'READY') return 'Waiting for the analyses ahead to finish';
+  if (data.status === 'READY') return 'Waiting in queue';
   const stage = stateLabel(data.stage);
   return stage === stateLabel(data.status) ? '' : stage;
 };
-const etaText = seconds => (seconds < 60 ? ', < 1 min left in this stage' : `, about ${Math.round(seconds / 60)} min left in this stage`);
+const etaText = seconds => (seconds < 60 ? ', <1 min remaining' : `, ~${Math.round(seconds / 60)} min remaining`);
 
 export function TaskProgress({ taskId, onStatusChange, queuePosition = null }) {
   const [data, setData] = React.useState(null);
@@ -55,10 +55,10 @@ export function TaskProgress({ taskId, onStatusChange, queuePosition = null }) {
   }, [taskId, onStatusChange]);
   // A queued task has not started: it is taken off the queue, nothing is computed or lost.
   const queued = data?.status === 'READY';
-  const cancel = () => Modal.confirm({ title: queued ? 'Remove this analysis from the queue?' : 'Stop this analysis?',
-    content: queued ? 'It has not started yet. The task stays in the list as cancelled and can be rerun.'
-      : 'The active calculation will be terminated. Fully refined candidate checkpoints remain downloadable; the interrupted candidate is not a valid result.',
-    okText: queued ? 'Remove from queue' : 'Stop analysis', okButtonProps: { danger: true }, async onOk() {
+  const cancel = () => Modal.confirm({ title: queued ? 'Remove from queue?' : 'Stop analysis?',
+    content: queued ? 'Task will be marked cancelled and can be rerun.'
+      : 'Terminates active run. Completed candidate checkpoints remain downloadable.',
+    okText: queued ? 'Remove from queue' : 'Stop analysis', cancelText: 'Cancel', okButtonProps: { danger: true }, async onOk() {
       setBusy(true);
       try {
         const response = await fetch(`${API}/task/${taskId}/cancel`, { method: 'POST' });
@@ -78,12 +78,12 @@ export function TaskProgress({ taskId, onStatusChange, queuePosition = null }) {
   }
   return <section aria-label="Analysis progress" className="dara-panel" style={{ padding: 16, border: '1px solid var(--dara-border)', borderRadius: 'var(--dara-radius)', marginBottom: 16 }}>
     <Space wrap><Tag>{stateLabel(data.status)}</Tag>{stageText(data) ? <strong>{stageText(data)}</strong> : null}
-      {queued && Number.isFinite(Number(queuePosition)) && queuePosition > 0 ? <span>{`Position ${queuePosition} in the queue`}</span> : null}
+      {queued && Number.isFinite(Number(queuePosition)) && queuePosition > 0 ? <span>{`Queue position ${queuePosition}`}</span> : null}
       {['READY','RUNNING','CANCELLING'].includes(data.status) ? <Button danger loading={busy} disabled={data.status === 'CANCELLING'} onClick={cancel}>{data.status === 'CANCELLING' ? 'Stopping…' : queued ? 'Remove from queue' : 'Stop analysis'}</Button> : null}
       {data.completed_candidates > 0 ? <Button href={`${API}/task/${taskId}/checkpoints`}>Download completed candidates ({data.completed_candidates})</Button> : null}
     </Space>
     {data.total > 0 && ['FIZZLED','CANCELLED'].includes(data.status) ? <p>{`${data.status === 'CANCELLED' ? 'Cancelled' : 'Failed'} after ${data.completed} of ${data.total} candidate attempts.`}</p> : null}
-    {data.total > 0 && !['FIZZLED','CANCELLED'].includes(data.status) ? <><Progress percent={Math.round(100 * data.completed / data.total)} status={data.status === 'RUNNING' ? 'active' : 'normal'} /><p>{data.stage === 'Screening reference phases' ? `${data.completed} / ${data.total} references screened` : `${data.completed} / ${data.total} candidate attempts finished (not overall progress)`}{Number.isFinite(data.eta_s) ? etaText(data.eta_s) : ''}.</p></> : null}
+    {data.total > 0 && !['FIZZLED','CANCELLED'].includes(data.status) ? <><Progress percent={Math.round(100 * data.completed / data.total)} status={data.status === 'RUNNING' ? 'active' : 'normal'} /><p>{data.stage === 'Screening reference phases' ? `${data.completed} / ${data.total} references screened` : `${data.completed} / ${data.total} candidate attempts (stage progress)`}{Number.isFinite(data.eta_s) ? etaText(data.eta_s) : ''}.</p></> : null}
   </section>;
 }
 
@@ -183,7 +183,7 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
         const body = await response.json().catch(() => ({}));
         if (response.status === 404) {
           setJob(null);
-          setError('The server no longer knows this calibration (DARA was restarted). Start it again.');
+          setError('Calibration job lost (server restarted). Start again.');
           return;
         }
         if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
@@ -191,14 +191,14 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
         setJob(body);
         if (body.status === 'done') done.current(body.result, body.fwhm_curve);
       } catch (e) {
-        setStatusError(e instanceof TypeError ? 'The DARA server did not answer' : e.message);
+        setStatusError(e instanceof TypeError ? 'Server unreachable' : e.message);
         setTick(value => value + 1);
       }
     }, 5000);
     return () => clearTimeout(timer);
   }, [job, running, tick]);
   const start = async () => {
-    if (!file) { message.error('Select the measured standard pattern.'); return; }
+    if (!file) { message.error('Standard pattern file required.'); return; }
     const data = new FormData();
     data.append('profile', profile); data.append('standard', standard); data.append('wavelength', radiation); data.append('pattern_file', file);
     setError('');
@@ -206,19 +206,19 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
     try {
       const response = await fetch(`${API}/instrument-profiles/calibrate`, { method: 'POST', body: data });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `The calibration did not start (HTTP ${response.status}).`);
+      if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `Calibration failed to start (HTTP ${response.status}).`);
       setJob(body);
-    } catch (e) { setError(e instanceof TypeError ? 'The DARA server did not answer.' : e.message); }
+    } catch (e) { setError(e instanceof TypeError ? 'Server unreachable.' : e.message); }
     finally { setStarting(false); }
   };
   const result = job?.status === 'done' ? job.result : null;
   const fit = result?.calibration;
-  const button = <Button size="middle" disabled={!enabled && !job} onClick={() => setOpen(true)}>{running ? 'Calibrating…' : 'Calibrate with a standard…'}</Button>;
-  return <>{enabled || job ? button : <Tooltip title="Needs a flat-specimen reflection (Bragg-Brentano) profile with a device file (.sav) and a numeric DetW: built from the instrument setup or most bundled templates."><span>{button}</span></Tooltip>}
-    <Modal title={<>Calibrate the profile with a standard <Tooltip title={`Fine-tunes the detector width and the axial Soller slits of “${profile}” from its datasheet values against a measured line-profile standard; the standard's own crystallite size and transparency are modelled separately.`}><QuestionCircleOutlined aria-label="How the calibration works" tabIndex={0} style={{ color: 'var(--dara-text-hint)' }} /></Tooltip></>} open={open} width={560} onCancel={() => setOpen(false)}
+  const button = <Button size="middle" disabled={!enabled && !job} onClick={() => setOpen(true)}>{running ? 'Calibrating…' : 'Calibrate profile…'}</Button>;
+  return <>{enabled || job ? button : <Tooltip title="Requires a Bragg-Brentano profile with a .sav device file and numeric DetW."><span>{button}</span></Tooltip>}
+    <Modal title={<>Calibrate instrument profile <Tooltip title={`Refines detector width and axial Soller slits of "${profile}" against a line-profile standard.`}><QuestionCircleOutlined aria-label="How the calibration works" tabIndex={0} style={{ color: 'var(--dara-text-hint)' }} /></Tooltip></>} open={open} width={560} onCancel={() => setOpen(false)}
       onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
       okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} confirmLoading={starting} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
-      {!job ? <p>Saves a new profile fitted to your standard; the original stays unchanged.</p> : null}
+      {!job ? <p>Saves a new calibrated profile; original is unchanged.</p> : null}
       {!job ? <Space wrap align="start">
         <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }}
           options={[{ value: 'LaB6', label: 'LaB6 (Pm3\u0304m)' }, { value: 'Si', label: 'Si (Fd3\u0304m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }]} /></label>
@@ -227,18 +227,18 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
         <div>Measured standard pattern<br /><FilePick file={file} onChange={setFile} accept={PATTERN_FILES} label="Select the standard pattern file" /></div>
       </Space> : null}
       {running ? <><Progress percent={Math.round(100 * job.completed / job.total)} status="active" />
-        <p>{`“${job.profile}” with ${job.standard}. Continues on the server if you close this window.`}</p>
-        {statusError ? <Alert type="warning" showIcon message={`Status not updated: ${statusError}. The calibration continues on the server.`} /> : null}</> : null}
+        <p>{`“${job.profile}” (${job.standard}). Runs in background if closed.`}</p>
+        {statusError ? <Alert type="warning" showIcon message={`Status update failed: ${statusError}. Calibration still running.`} /> : null}</> : null}
       {job?.status === 'failed' ? <Alert type="error" showIcon message="Calibration failed" description={job.error} /> : null}
       {fit ? <Alert type={fit.passed ? 'success' : 'warning'} showIcon
         message={`${fit.passed ? 'Saved and selected' : 'Saved, not selected'}: ${result.label}`}
         description={<>{(fit.checks || []).length ? <ul style={{ paddingLeft: 18, margin: '0 0 8px' }}>
           {fit.checks.map(check => <li key={check.code}>{check.message}</li>)}</ul> : null}
           DetW {fit.detw_start} → {fit.detw} mm{fit.soller_factor != null ? `, Soller ×${Number(fit.soller_factor).toFixed(2)}` : ''}, Rwp {fit.rwp_start.toFixed(2)} → {fit.rwp.toFixed(2)} %<br />
-          Apparent crystallite size of the standard: {fit.apparent_size_nm ? `${Math.round(fit.apparent_size_nm)} nm` : 'not determined'}<br />
+          Apparent crystallite size: {fit.apparent_size_nm ? `${Math.round(fit.apparent_size_nm)} nm` : 'not determined'}<br />
           {job.fwhm_curve ? (job.fwhm_curve.usable
-            ? `Instrument FWHM curve from the same pattern: stored (${job.fwhm_curve.peak_count} peaks, RMS ${Number(job.fwhm_curve.rms_deg).toFixed(4)}°).`
-            : `Instrument FWHM curve not stored: ${job.fwhm_curve.reason}.`) : null}</>} /> : null}
+            ? `Instrument FWHM curve saved (${job.fwhm_curve.peak_count} peaks, RMS ${Number(job.fwhm_curve.rms_deg).toFixed(4)}°).`
+            : `Instrument FWHM curve not saved: ${job.fwhm_curve.reason}.`) : null}</>} /> : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
     </Modal></>;
 }
@@ -259,7 +259,7 @@ export function InstrumentManager({ onRegistered, buttonLabel = 'Register instru
         const { verified, verified_by, geometry, ...setup } = values;
         response = await fetch(`${API}/instrument-profiles/build`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(setup)});
       } else {
-        if (!files.geq) throw new Error('Select a GEQ profile file.');
+        if (!files.geq) throw new Error('GEQ file required.');
         const data = new FormData();
         Object.entries(values).forEach(([key,value]) => data.append(key, value ?? ''));
         Object.entries(files).forEach(([key,value]) => { if (value) data.append(key, value); });
@@ -267,7 +267,7 @@ export function InstrumentManager({ onRegistered, buttonLabel = 'Register instru
         response = await fetch(`${API}/instrument-profiles`, {method:'POST',body:data});
       }
       const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check required profile fields.');
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Invalid or missing profile fields.');
       // The profile is already registered on the server; UI follow-up problems must not look like a failed registration.
       runAfterSuccess([
         () => onRegistered(result), () => setOpen(false), () => form.resetFields(), () => setFiles({}),
@@ -277,14 +277,14 @@ export function InstrumentManager({ onRegistered, buttonLabel = 'Register instru
     finally { setBusy(false); }
   };
   return <><Button size={buttonSize} onClick={() => setOpen(true)}>{buttonLabel}</Button>
-    <Modal title="Register an instrument profile" open={open} width={640} onCancel={() => !busy && setOpen(false)} onOk={submit}
+    <Modal title="Register instrument profile" open={open} width={640} onCancel={() => !busy && setOpen(false)} onOk={submit}
       okText={mode === 'build' ? (busy ? 'Compiling…' : 'Build profile') : 'Register'} confirmLoading={busy} destroyOnClose>
       <Radio.Group value={mode} onChange={e => setMode(e.target.value)} optionType="button" disabled={busy} style={{marginBottom:16}}
         options={[{label:'Instrument setup', value:'build'}, {label:'Upload GEQ file', value:'upload'}]} />
-      <Alert showIcon type="warning" message="A profile is not a calibration." style={{marginBottom:16}}
+      <Alert showIcon type="warning" message="Unverified instrument profile" style={{marginBottom:16}}
         description={mode === 'build'
-          ? 'Enter the values from the instrument datasheet. Check the profile by fitting a standard (Si, LaB6) before trusting sizes or strain.'
-          : 'Use a BGMN GEQ profile generated for the actual optics and detector. Supply its matching GER when available. An XRDML instrument name alone cannot verify the optics.'} />
+          ? 'Generated from datasheet geometry; calibrate against a standard (Si, LaB₆) before size/strain analysis.'
+          : 'Supply a BGMN .geq (and matching .ger) built for the actual optics and detector.'} />
       <Form form={form} layout="vertical" initialValues={SETUP_DEFAULTS}>
         <Form.Item name="label" label="Instrument / profile name" rules={[{required:true}]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="radiation" label="Radiation (e.g. Cu Kα)" rules={[{required:true}]}><Input maxLength={60} /></Form.Item>
@@ -294,7 +294,7 @@ export function InstrumentManager({ onRegistered, buttonLabel = 'Register instru
             <FilePick file={files.geq} accept=".geq" label="Select the GEQ profile file" onChange={geq => setFiles(previous => ({ ...previous, geq }))} /></Form.Item>
           <Form.Item label="Matching GER (optional)">
             <FilePick file={files.ger} accept=".ger" label="Select the GER profile file" onChange={ger => setFiles(previous => ({ ...previous, ger }))} /></Form.Item>
-          <Form.Item name="verified" valuePropName="checked"><Checkbox>Verified against a standard by an operator</Checkbox></Form.Item>
+          <Form.Item name="verified" valuePropName="checked"><Checkbox>Verified against standard</Checkbox></Form.Item>
           <Form.Item name="verified_by" label="Verified by"><Input maxLength={120} /></Form.Item>
         </>}
         <Form.Item name="notes" label={mode === 'build' ? 'Notes' : 'Standard, calibration date, validated 2θ range and notes'}><Input.TextArea rows={2} maxLength={2000} /></Form.Item>

@@ -189,9 +189,9 @@ def test_report_lists_automated_cautions_with_escaped_text(context):
     doc.final_result = _refinement(40.0)  # high Rwp and GOF 20 trigger a poor-fit flag
     response = client.get("/api/task/9/report?best=true")
     assert "Review cautions</h3>" in response.text
-    assert "Fit residuals are high" in response.text
+    assert "High residuals" in response.text
     clean = client.get("/api/task/9/report?idx=0")
-    assert "Review cautions" not in clean.text and "Fit residuals are high" not in clean.text
+    assert "Review cautions" not in clean.text and "High residuals" not in clean.text
 
 
 def test_adoption_keeps_who_when_and_the_replaced_selection(context):

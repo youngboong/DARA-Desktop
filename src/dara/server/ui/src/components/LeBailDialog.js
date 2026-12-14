@@ -18,23 +18,22 @@ export default function LeBailDialog({ open, phases = [], leBail = [], initial =
   }, [open, initial]);
   const back = phase !== null && leBail.includes(phase);
   const others = leBail.filter(name => name !== phase);
-  return <Modal title="Le Bail fit of a phase" open={open} width={560} onCancel={onCancel} destroyOnClose
-    okText={back ? 'Back to Rietveld as new version' : 'Refine as new version'} okButtonProps={{ disabled: !phase || busy }}
+  return <Modal title="Le Bail fit" open={open} width={560} onCancel={onCancel} destroyOnClose
+    okText={back ? 'Switch to Rietveld' : 'Run Le Bail'} okButtonProps={{ disabled: !phase || busy }}
     onOk={() => onSubmit(leBailRequest(phase, leBail))}>
-    <p style={{ marginTop: 0 }}>Reflection intensities are fitted freely: the cell and profile are refined, the phase gets no
-      weight fraction. For a phase whose structure model is unreliable.</p>
+    <p style={{ marginTop: 0 }}>Fits reflection intensities freely (no weight fraction).</p>
     <Radio.Group value={phase} onChange={event => setPhase(event.target.value)} aria-label="Phase">
       <Space direction="vertical" size={6}>
         {phases.map(name => <Radio key={name} value={name}>
           {renderPhase ? renderPhase(name) : name}
-          {leBail.includes(name) ? <StatusTag text="Le Bail" tooltip="Fitted by Le Bail in this fit; choose it to return it to Rietveld" /> : null}
+          {leBail.includes(name) ? <StatusTag text="Le Bail" tooltip="Le Bail phase; select to switch back to Rietveld" /> : null}
         </Radio>)}
       </Space>
     </Radio.Group>
     <Text type="secondary" className="dara-footnote" style={{ marginTop: 12 }}>
-      Only one phase per fit can be Le Bail (BGMN). The weight fractions of the other phases become relative to each other.
+      BGMN supports one Le Bail phase per fit; remaining wt% values are relative.
     </Text>
     {others.length && !back ? <Alert type="info" showIcon style={{ marginTop: 8 }}
-      message={<>{renderPhase ? renderPhase(others[0]) : others[0]} returns to Rietveld in the new version.</>} /> : null}
+      message={<>{renderPhase ? renderPhase(others[0]) : others[0]} switches back to Rietveld.</>} /> : null}
   </Modal>;
 }

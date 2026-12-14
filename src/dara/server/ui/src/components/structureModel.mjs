@@ -78,21 +78,21 @@ export const isEmptyDraft = draft => !draft?.positions?.length && (draft?.therma
 
 // What to do next for each server refusal code (design 2.6, rules R1-R9); the server message states what and why.
 const PROCEED = {
-  lattice_not_stable: 'Refine the lattice of this phase first (Refine all phases), then try again.',
-  minor_phase: 'Choose a phase with at least 5 wt%.',
-  subgroup_setting: 'Choose a phase that is refined in its database space group.',
-  too_many_parameters: 'Untick positions or remove a constraint until the count fits.',
-  hydrogen: 'Leave hydrogen sites and hydrogen constraints out.',
-  low_contrast: 'Pick two elements that differ more in atomic number, or drop this constraint.',
-  poor_base_fit: 'Improve the phase model first, for example with Add phase.',
-  occupancy_minor: 'Use a phase with at least 10 wt%, or refine positions only.',
-  bad_site: 'Check the site and element choices.',
-  unsupported_structure: 'This phase can only be refined without structure parameters.',
+  lattice_not_stable: 'Requires converged lattice parameters (run Refine all phases first).',
+  minor_phase: 'Requires phase fraction ≥ 5 wt%.',
+  subgroup_setting: 'Requires refinement in database space group setting.',
+  too_many_parameters: 'Reduce refined positions or occupancy constraints to fit parameter limit.',
+  hydrogen: 'Hydrogen sites and constraints are excluded (X-ray scattering).',
+  low_contrast: 'Requires larger ΔZ contrast between elements for X-ray occupancy refinement.',
+  poor_base_fit: 'Improve base phase model before structure refinement.',
+  occupancy_minor: 'Occupancy refinement requires ≥ 10 wt% (positions only allowed).',
+  bad_site: 'Invalid site or element specification.',
+  unsupported_structure: 'Structure parameters not supported for this phase.',
 };
 
 /** `{message, hint}` of one refusal `{code, message}`. */
 export function refusalText(refusal) {
-  return { message: refusal?.message || 'The structure refinement was refused.', hint: PROCEED[refusal?.code] || '' };
+  return { message: refusal?.message || 'Structure refinement refused.', hint: PROCEED[refusal?.code] || '' };
 }
 
 /** One line for tooltips and alerts: "<message> <hint>". */

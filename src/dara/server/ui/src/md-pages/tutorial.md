@@ -16,111 +16,74 @@ DARA is designed for <strong>automated phase identification and refinement</stro
 
 ## Overview
 
-The DARA server provides a web-based interface for automated phase identification from powder X-ray diffraction (XRD) data.
+Web interface for automated phase identification and Rietveld refinement of powder XRD patterns.
 
-## Getting Started
-You'll see the main interface with navigation options:
-
-- **Submit**: Upload and analyze new XRD patterns
-- **Results**: Browse all submitted analyses
-- **Series**: Analyse several patterns (for example a temperature series) together and plot trends
-- **Help**: this tutorial and the documentation of the DARA package.
+- **Submit**: Load patterns, configure chemistry/instrument, run search-match or Rietveld refinement.
+- **Results**: Browse, filter, compare, and export tasks.
+- **Series**: Track multi-pattern series (e.g. temperature or time) and plot trends.
+- **Help**: Tutorial and package documentation.
 
 ## Submitting an Analysis
 
-### Step 1: Navigate to Submit Page
+### 1. Load XRD Pattern
 
-Click on "Submit" in the navigation menu to access the submission form.
+Supported formats: `.xrdml`, `.xy`, `.xye`, `.txt`, `.csv`, `.dat`, `.asc`, `.ras`, `.rasx`, `.brml`, `.raw`.
 
-### Step 2: Upload Your XRD Pattern
+### 2. Mode and Chemistry
 
-**Supported File Formats:**
-- `.xy` - Two-column ASCII format (2θ, intensity)
-- `.txt` - Text files with diffraction data
-- `.xye` - Three-column format (2θ, intensity, error)
-- `.xrdml` - PANalytical/Malvern Panalytical XML format
-- `.raw` - Rigaku/Bruker raw data format
-- `.rasx` - Rigaku RASX powder diffraction format
+Select an analysis mode:
 
-### Step 3: Choose the Analysis Mode and Enter the Chemistry
+- **Search-match** (default): Fast peak-matching against reference databases (no Rietveld fit). See [Search-match and identification](#search-match-and-identification).
+- **Rietveld phase search**: Automated phase search with Rietveld refinement and wt% quantification.
+- **Known-phase refinement**: Refines listed phases only.
+- **Reaction check**: Predicts reaction products at a specified temperature (27–1727 °C) and atmosphere, then refines them.
 
-Select one of four analysis modes. The fields below the selector change with the mode.
+**Formulas & Elements:**
+Enter comma-separated precursor or target formulas (e.g. `CaO, TiO2` or `CaTiO3`), or enter element symbols directly.
 
-The first two modes are one flow at two depths, with the same input (the elements, or the formulas of the starting materials or the expected phases):
+### 3. Parameters
 
-- **Search-match** (the default): peak matching against the database in seconds, as HighScore and Match! do. The phases are found by peak matching and are not verified by a fit. See [Search-match and identification](#search-match-and-identification).
-- **Rietveld phase search**: the automatic phase search (minutes). DARA refines the candidate phase sets and ranks them by the fit, so the result is a verified phase set with wt%.
-- **Known-phase refinement**: DARA refines only the phases you list under "Phases to refine". Use it when you already know what is in the sample.
-- **Reaction check**: DARA compares your formulas with a predicted reaction at a given temperature (27 to 1727 °C) and atmosphere.
+- **User**: Identifier for filtering tasks in Results.
+- **Instrument profile**: Diffractometer geometry and optics profile.
+- **Reaction check** (Reaction check mode only): Temperature (27–1727 °C) and atmosphere.
 
-**Precursor Formulas:**
-Enter the chemical formulas of your starting materials, separated by commas.
-```
-CaO, TiO2
-```
+### 4. Run
 
-or you can write the target phase formula in the text box, like
-```
-CaTiO3
-```
-
-DARA only needs to know what elements are needed to include for the search.
-
-### Step 4: Configure Analysis Parameters
-
-**User Identification:**
-Enter your username for tracking and organization purposes. You can use this option to better organize your patterns.
-
-**Instrument Profile:**
-Select your diffractometer configuration from the dropdown.
-
-**Reaction check (only in Reaction check mode):**
-- **Temperature**: Specify the reaction temperature in Celsius (27 °C minimum, 1727 °C maximum)
-- **Atmosphere**: Select the atmosphere of the reaction
-
-### Step 5: Run
-
-The Run card has one main action per mode:
-
-- **Identify**: **Search-match** opens the search-match for the pattern (seconds). With several files it becomes **Identify all (N)** (see below).
-- **Rietveld phase search** and the other Rietveld modes: **Run analysis** queues the automatic analysis. **Check candidates first** opens the same search-match before you commit to the run.
-
-Errors in the form are marked at their field; otherwise the task appears in Results.
+- **Search-match**: Opens candidate ranking (seconds). With multiple files, runs **Identify all (N)**.
+- **Rietveld modes**: **Run analysis** queues refinement; **Search-match** previews candidates first.
 
 ## Search-match and identification
 
-Search-match ranks reference structures against your pattern in seconds, as HighScore and Match! do. Choose the **Search-match** mode, load a pattern, enter the elements or formulas, then click **Search-match** in the Run card. (In the Rietveld modes the same search-match is **Check candidates first**.)
+Choose **Search-match** mode, load a pattern, enter elements or formulas, and click **Search-match** (also available from Rietveld modes).
 
-- The candidate table lists the matching structures with their score and how much of the pattern they explain. Click a candidate to preview its reflections on the pattern; tick it to select it.
-- **Pattern / Residual** switches the plot between the net pattern and what the selected phases leave. The unexplained peaks are marked on the plot and listed beside it with 2θ, d and height; click one (or press Enter on it) to see the candidates with a strong line there, preview their reflections and add one.
-- Candidates whose strong peaks fall on the same positions as a selected phase (a polymorph or a close-composition variant) are listed as **Alternatives** under it, and marked *alt.* in the table instead of a rank: peak matching cannot tell them apart. **Tell apart with Rietveld** refines the selected phases together with them.
-- **Background** (its button shows the method in use) holds everything about the background removed before ranking: **Show on plot**, and the method: Automatic, Granularity / bending as in HighScore, or Manual points dragged on the plot. The curve is drawn on the pattern while you move the sliders; "Accept and rank again" ranks with it. The fit view's Background (Refine menu) uses the same words: Automatic, Polynomial terms or Manual points.
-- **Refine with Rietveld** submits a Known-phase refinement of the selected structures (minutes).
-- **Save identification** stores the selected phases as the result without refinement. An identification has no Rwp; its amounts are estimated from reference intensity ratios (RIR).
+- The candidate table lists matching structures with score and explained intensity. Click a row to preview reflections; check to select.
+- **Pattern / Residual** toggles between the net pattern and residual. Unexplained peaks are marked and listed with 2θ, d-spacing, and intensity; select one to inspect matching candidates.
+- Polymorphs or close-composition variants sharing strong peaks appear under **Alternatives** (marked *alt.*). Use Rietveld refinement to resolve them.
+- **Background** controls background subtraction before ranking (Automatic, Granularity/bending, or Manual points on the plot).
+- **Refine with Rietveld** submits a Known-phase refinement of the selected structures.
+- **Save identification** stores the selected phases without refinement (no Rwp; semi-quantitative RIR estimates only).
 
-An identification is marked **Peak matching only · not verified by a fit**. **Refine with Rietveld** on its page verifies the phases with a fit (a new, linked task); once that is done, both pages say whether the two found the same phases and list the phases found by only one of them. Alternatives saved with a phase can be refined with it from the phase table (**Tell apart with Rietveld**).
+Saved identifications are marked **Peak matching only · not verified by a fit**. Use **Refine with Rietveld** on the task page to verify via refinement, or **Review matches** to edit the selection (saved as a new task; original is kept).
 
-To change the phases of a saved identification, open its task and click **Review matches**: the search-match opens again on the stored pattern with those phases selected. Saving makes a new task; the first one is kept.
+### Multiple Files: Identify all
 
-### More than one file: Identify all
+Drop or select 2–50 files on the pattern field to run each file individually. In **Search-match** mode, **Identify all (N)** runs search-match per file and saves suggested phases in Results. Enable **Series** to group them under a series name.
 
-Drop or select several files on the pattern field: they are listed one per row, and each runs as its own analysis. In the Identify mode the main action becomes **Identify all (N)**: each file gets a search-match with the same settings, and its suggested phases (the suggestion without the weak picks, as "Use suggestion" would tick) are saved as one identification per file in Results. With **Series** switched on, the files are also grouped as a series under the series name (filled in from the file names), so they appear together in Series.
-
-- The files table shows each file's result as it arrives: the task and its phases, or why the file failed (for example an unreadable file or another radiation). The other files go on.
-- Each file is searched with the elements of its own name. Elements entered under Chemistry apply to every file instead; **Use each file's own elements** in the note above the table brings back each file's own, with the entered ones only for files without chemistry in their name.
-- Each row says *not verified*: tick the files to check and click **Verify selected with Rietveld** to queue a Known-phase refinement of each (minutes per file).
-- Each identification can be changed afterwards with **Review matches**.
+- The file table reports each task's phases or failure reason as it finishes.
+- Each file uses elements parsed from its filename unless elements are entered under Chemistry; toggle **Use elements from each filename** to override per-file.
+- Check completed rows and click **Verify selected with Rietveld** to queue Known-phase refinements.
+- Edit any identification afterward with **Review matches**.
 
 ## Results
 
-Navigate to "Results" to follow and review the submitted analyses. The list updates by itself while tasks are queued or running.
+The Results table auto-refreshes while tasks are queued or running.
 
 **Columns:**
-- **ID**: task number.
-- **Name**: the sample name, then the file name in smaller type. A long file name keeps its end (for example `--8min.xrdml`). The red mark (`v1`, `v2`, `#3`) shows which fit is adopted; "rerun of #120" links to the task it was copied from. Running tasks show their stage and progress under the name, queued tasks their place in the queue, failed tasks the reason.
-- **Verdict**: for a completed task, the confidence of the result: **High**, **Check** or **Expert review**; **No fit** when the search found no phase set. Other tasks show their state: Queued, Running, Stopping, Failed or Cancelled. Red is used for failures only.
-- **Rwp (%)** and **GOF**: of the adopted fit, or of the automatic fit when nothing is adopted.
-- **Final phases**, **Submitted** (date and time) and **User**.
+- **ID**: Task number.
+- **Name**: Sample name and filename (middle-truncated to keep distinguishing suffixes). A badge (`v1`, `v2`, `#3`) marks the adopted fit; "rerun of #120" links to the source task. Unfinished rows show stage/progress, queue position, or failure reason.
+- **Verdict**: Confidence level (**High**, **Check**, **Expert review**) or **No fit** for completed tasks; job state otherwise (Queued, Running, Stopping, Failed, Cancelled). Red indicates failures only.
+- **Rwp (%)** and **GOF**: Values for the adopted fit (or automatic fit if none is adopted).
+- **Final phases**, **Submitted**, and **User**.
 
 Click a column title to sort by name, verdict, Rwp, GOF or submission time; the sort applies to every page.
 
@@ -141,59 +104,23 @@ Each row's download button saves that task's results as a ZIP; its **More action
 
 ## Interpreting Results
 
-### Task Details Page
+### Task Page
 
-Click on any completed analysis to view detailed results:
-
-### Status Information
-- **Task Label**: Original filename
-- **Status**: Final processing state
-- **Runtime**: Total computation time
-- **Timestamps**: Submission, start, and completion times
-
-### Phase Identification Results
-
-**Best Fit (Rwp):**
-A numerical value indicating fit quality (lower numbers indicate better fits).
-
-**Identified Phases:**
-- **Representative Phases**: Primary phase in each compositional group
-- **Phase Groups**: Related phases grouped by composition
-- **Highlighted Phases**: Phases significantly contributing to the pattern
-
-**Phase Information:**
-- Chemical formula with proper subscripts
-- Structural identification from COD database
-- Relative abundance in refinement
-
-### Visualization
-
-**Refinement Plots:**
-Interactive plots are displayed showing your experimental data overlaid with the calculated fit.
-
-**Plot Controls:**
-- Use your mouse to zoom, pan, and hover for detailed inspection
-- Click buttons to switch between different refinement results
-- Right-click on plots to download as images
-
-### Multiple Solutions
-
-The analysis typically provides several possible solutions ranked by fit quality:
-
-1. **Best Solution**: Lowest Rwp value
-2. **Alternative Solutions**: Other plausible phase combinations
-3. **Comparison**: Easy switching between different interpretations
+- **Status**: Filename, task state, runtime, and timestamps.
+- **Fit metrics**: Weighted-profile R-factor (`Rwp`), goodness-of-fit (`GOF`), and candidate solutions ranked by `Rwp`.
+- **Phases**: Formula, space group, database reference (COD / MP / CIF), and relative wt%.
+- **Plots**: Interactive observed, calculated, difference curves, and Bragg tick marks (zoom, pan, hover, image export).
 
 <h2 id="result-confidence">Result confidence</h2>
 
-Completed results show an evidence-based assessment next to the refinement:
+Completed refinements include an automated confidence assessment:
 
-- A **banner** gives the overall level (High confidence, Check recommended, or Expert review recommended) and the reasons for it.
-- Each refined phase has a **verdict** (Confident, Ambiguous, or Weak evidence). Hover over it to see the evidence: how many candidate models contain the phase, its weight fraction relative to its uncertainty, the best candidate without the phase, and a Hamilton significance test.
-- A **specimen displacement** tag shows the refined displacement of the sample surface.
-- **Unexplained peaks** are observed peaks that the fitted phases do not reproduce. Each is classified by its height relative to the strongest peak and its signal-to-noise ratio: *significant* (at least 2% of the strongest peak and S/N ≥ 8) peaks lower the assessment; *minor* peaks and features within the noise are listed but do not; weak lines at Cu Kβ or W Lα1 positions of strong reflections are marked *instrument*. When a minor peak lines up with a reference structure from the candidate set or the local COD cache, the tooltip names it, for example "consistent with trace Fe2O3 (R-3c)". Such hints are suggestions, not identifications.
+- **Banner**: Overall level (**High confidence**, **Review needed**, or **Expert review**) with contributing factors.
+- **Phase verdict**: **Confident**, **Ambiguous**, or **Weak evidence** based on candidate consensus, wt%/e.s.d. ratio, leave-one-out fit, and Hamilton R-ratio test.
+- **Specimen displacement**: Refined sample-surface displacement.
+- **Unexplained peaks**: Observed peaks absent from the calculated pattern, classified as *significant* (≥ 2% of max peak and S/N ≥ 8; lowers confidence), *minor*, or *instrument* (Cu Kβ / W Lα1 lines). Candidate matches on minor peaks are hints only.
 
-The assessment describes what the data support. It is not a statement that a result is right or wrong, and weight fractions are relative to the modelled crystalline phases. Older results do not carry an assessment.
+Confidence scores reflect statistical support from the pattern; weight fractions are relative to modelled crystalline phases.
 
 ## Series
 
@@ -206,8 +133,6 @@ Several files dropped on the pattern field run as separate analyses (2 to 50 at 
 The camera buttons in the plot's toolbar save the view on screen (with its zoom and the phases shown) in the same style, as SVG or as PNG at 600 dpi.
 
 "Export for..." creates starting models for Profex/BGMN, TOPAS, GSAS-II or HighScore.
-
-## Advanced Features
 
 ## API Access
 
@@ -266,13 +191,9 @@ GET /api/task/{task_id}
 
 ## Troubleshooting
 
-### Common Issues
+**File upload fails:**
+- Verify format is supported and file is readable/uncorrupted.
 
-**File Upload Fails:**
-- Check file format is supported
-- Ensure file is not corrupted and correctly formatted
-
-**Poor Results:**
-- Try different instrument profiles from the dropdown
-- Double-check your wavelength setting
-- Verify your precursor formulas are entered correctly
+**Poor fit:**
+- Verify instrument profile and anode wavelength match the acquisition setup.
+- Verify element/formula inputs include all expected phases (e.g., O for oxides).

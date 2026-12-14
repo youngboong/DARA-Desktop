@@ -32,10 +32,10 @@ def test_screening_timeout_caution_lists_files():
     assert caution["code"] == "screening_timed_out" and caution["level"] == "warning"
     assert caution["phase"] is None
     assert caution["message"].startswith(
-        "2 reference structure(s) exceeded the screening time limit and were not considered: ")
+        "2 reference structure(s) exceeded screening timeout and were skipped: ")
     assert "Bi2O3" in caution["message"] and "BiVO4" in caution["message"]
     assert caution["message"].endswith(
-        ". If one of them is expected, refine it with Known-phase refinement.")
+        ". Use Known-phase refinement if expected.")
 
 
 def test_screening_timeout_names_are_truncated_after_five():
@@ -44,21 +44,21 @@ def test_screening_timeout_names_are_truncated_after_five():
     message = caution["message"]
     assert message.startswith("7 reference structure(s)")
     assert "Phase4" in message and "Phase5" not in message and ", …:" not in message
-    assert ", …. If one of them" in message
+    assert ", …. Use Known-phase refinement" in message
 
 
 def test_search_incomplete_stages():
     base = {"stopped_early": True, "runtime_budget_s": 1800}
     cases = [
         ({"stopped_at_stage": "screening", "screening_not_screened": 12},
-         "The analysis stopped at its time limit (30 min) during reference screening "
-         "(12 references not screened); the result is the best found by then and may be incomplete."),
+         "Stopped at time limit (30 min) during reference screening "
+         "(12 references not screened); best result found so far (incomplete)."),
         ({"stopped_at_stage": "search"},
-         "The analysis stopped at its time limit (30 min) during the phase-combination search; "
-         "the result is the best found by then and may be incomplete."),
+         "Stopped at time limit (30 min) during the phase-combination search; "
+         "best result found so far (incomplete)."),
         ({"stopped_at_stage": "final_refinement", "final_refinement_skipped": 2},
-         "The analysis stopped at its time limit (30 min) during final refinement "
-         "(2 candidates not refined); the result is the best found by then and may be incomplete."),
+         "Stopped at time limit (30 min) during final refinement "
+         "(2 candidates not refined); best result found so far (incomplete)."),
     ]
     for extra, message in cases:
         [caution] = search_cautions({}, {**base, **extra})
@@ -68,7 +68,7 @@ def test_search_incomplete_stages():
 
 def test_search_incomplete_without_budget_omits_parenthesis():
     [caution] = search_cautions({}, {"stopped_early": True, "stopped_at_stage": "search"})
-    assert caution["message"].startswith("The analysis stopped at its time limit during the phase")
+    assert caution["message"].startswith("Stopped at time limit during the phase")
     assert search_cautions({}, {"stopped_early": False, "stopped_at_stage": "search"}) == []
 
 
@@ -77,8 +77,8 @@ def test_prefilter_caution_is_informational():
     [caution] = search_cautions(summary, {})
     assert caution == {
         "code": "prefilter_applied", "level": "info", "phase": None,
-        "message": "31 of 146 candidate references were skipped by the pre-filter because their "
-                   "strongest calculated peaks were not found in the pattern.",
+        "message": "31 of 146 candidate references skipped by pre-filter "
+                   "(strongest calculated peaks absent).",
     }
     assert search_cautions({"prefilter": {"applied": True, "excluded": 0, "before": 9}}, {}) == []
 
@@ -124,7 +124,7 @@ def test_quarter_missing_is_an_expert_reason():
 def test_stopped_early_is_a_check_reason():
     result = _overall({"stopped_early": True})
     assert result["level"] == "check"
-    assert "The search stopped at its time limit; the result may be incomplete." in result["reasons"]
+    assert "Search stopped at time limit (incomplete)." in result["reasons"]
 
 
 # --- report sentences ---------------------------------------------------------------

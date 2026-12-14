@@ -13,35 +13,33 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             r"KeyboardInterrupt",
             re.I,
         ),
-        "The analysis was interrupted",
-        "The server stopped or the worker crashed. Rerun the task; completed checkpoints were kept.",
+        "Analysis interrupted",
+        "Server stopped or worker crashed. Rerun task; completed checkpoints retained.",
     ),
     (
         "no_peaks",
         re.compile(r"No peaks are detected in the pattern", re.I),
-        "No diffraction peaks were detected",
-        "Check that the file holds 2θ/intensity data and that the analysis range covers the peaks.",
+        "No diffraction peaks detected",
+        "Verify 2θ/intensity columns and analysis range.",
     ),
     (
         "no_candidates",
         re.compile(r"No reference (CIFs were|structure was) found", re.I),
-        "No candidate structures were found",
-        "Check the element list, enable COD/MP, or upload reference CIFs.",
+        "No candidate structures found",
+        "Verify element list, enable COD/MP, or upload reference CIFs.",
     ),
     (
         # identification_router.NO_SUGGESTION: an automatic Search-match found nothing to save.
         "no_suggestion",
         re.compile(r"search-match suggests no phase", re.I),
-        "The search-match found no phase",
-        "No candidate explains a significant share of the pattern. Check the elements and the databases, "
-        "or pick the phases yourself with Search-match.",
+        "Search-match found no phase",
+        "No candidate accounts for pattern intensity. Verify elements/databases or select phases in Search-match.",
     ),
     (
         "final_refinement_failed",
         re.compile(r"Final refinement failed for every candidate", re.I),
-        "Final refinement failed for every candidate",
-        "Try fewer/other reference phases, verify the instrument profile and wavelength, "
-        "or relax refinement controls.",
+        "Final refinement failed for all candidates",
+        "Reduce or change reference phases, verify instrument profile/wavelength, or adjust refinement controls.",
     ),
     (
         "mp_key",
@@ -51,15 +49,13 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             re.I | re.S,
         ),
         "Materials Project API key missing or rejected",
-        "Re-enter the key when starting DARA (START.cmd), or switch MP off and use "
-        "COD/uploaded CIFs.",
+        "Re-enter MP API key in START.cmd, or disable MP and use COD/uploaded CIFs.",
     ),
     (
         "bgmn_exit",
         re.compile(r"Error in BGMN refinement.*?exit code is (-?\d+)", re.I | re.S),
-        "BGMN refinement program failed (exit code {0})",
-        "Often caused by an unusual CIF or a profile/wavelength mismatch; remove "
-        "suspicious CIFs and check the instrument profile.",
+        "BGMN refinement failed (exit code {0})",
+        "Check CIF validity, instrument profile, and wavelength.",
     ),
     (
         # Peak detection has its own fixed limit; the screening time limit does not apply to it.
@@ -69,15 +65,14 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             re.I | re.M,
         ),
         "Peak detection (EFLECH) timed out",
-        "The peak search exceeded its fixed time limit, so a longer screening time limit will not help. "
-        "Narrow the 2θ range, exclude noisy regions, or check the pattern for very dense or noisy data, "
-        "then rerun.",
+        "EFLECH exceeded its fixed timeout (independent of screening limit). "
+        "Narrow 2θ range or exclude noisy regions.",
     ),
     (
         "timeout",
         re.compile(r"TimeoutExpired|timed out after", re.I),
-        "A calculation step timed out",
-        "Narrow the 2θ range or reduce candidate phases, then rerun.",
+        "Calculation step timed out",
+        "Narrow 2θ range or reduce candidate count and rerun.",
     ),
     (
         "network",
@@ -86,8 +81,8 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             r"getaddrinfo failed|URLError|SSLError|ReadTimeout|HTTPSConnectionPool",
             re.I,
         ),
-        "Network error while contacting a structure database",
-        "Check internet/proxy access to COD/Materials Project, or use uploaded CIFs.",
+        "Database network error",
+        "Verify network/proxy access to COD/Materials Project, or use uploaded CIFs.",
     ),
     (
         # Texts of ray.exceptions (OutOfMemoryError, ObjectStoreFullError, WorkerCrashedError,
@@ -98,8 +93,8 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             r"The worker died unexpectedly|NodeDiedError",
             re.I,
         ),
-        "The parallel workers ran short of memory",
-        "This is usually temporary: close other programs and retry with the same settings.",
+        "Parallel workers out of memory",
+        "Transient memory exhaustion; close other applications and retry.",
     ),
     (
         "ray",
@@ -111,14 +106,14 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             r"node timed out during startup|raylet failed to startup|GCS has become overloaded",
             re.I,
         ),
-        "The parallel worker (Ray) could not start",
-        "Close other DARA windows or restart the PC; security software may block local ports.",
+        "Parallel worker (Ray) startup failed",
+        "Close other DARA instances or check firewall/antivirus local port rules.",
     ),
     (
         "memory",
         re.compile(r"MemoryError|Unable to allocate", re.I),
-        "The computer ran out of memory",
-        "Close other programs, reduce candidate phases/structures, and rerun.",
+        "Out of memory",
+        "Close other applications, reduce candidate count, and rerun.",
     ),
 ]
 
@@ -237,7 +232,7 @@ def summarize_failure(error_text: str | None) -> dict | None:
     return {
         "code": "unknown",
         "title": title,
-        "hint": "See the technical details below.",
+        "hint": "See technical details below.",
         "detail": detail,
         "remedy": None,
         "temporary": False,

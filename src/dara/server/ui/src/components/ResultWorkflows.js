@@ -65,7 +65,7 @@ export function useTaskReview(taskId) {
  */
 export async function downloadReport(taskId, selection, format = 'bundle', hkl = false) {
   const bundle = format === 'bundle';
-  const hide = message.loading(bundle ? 'Preparing the PDF and Word report…' : 'Preparing the report…', 0);
+  const hide = message.loading(bundle ? 'Generating PDF + DOCX report…' : 'Generating HTML report…', 0);
   try {
     const path = bundle ? 'report.zip' : 'report';
     const response = await fetch(`${API}/task/${taskId}/${path}${withHkl(selection === undefined ? '' : selectionQuery(selection), hkl)}`);
@@ -79,7 +79,7 @@ export async function downloadReport(taskId, selection, format = 'bundle', hkl =
     document.body.appendChild(anchor); anchor.click(); anchor.remove();
     setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
     hide();
-    message.success(bundle ? 'Report downloaded: PDF and Word (.docx) in one ZIP.' : 'Report downloaded. Open it in a browser to print or save as PDF.');
+    message.success(bundle ? 'Report downloaded (PDF + DOCX ZIP).' : 'HTML report downloaded.');
   } catch (e) { hide(); message.error(e.message || 'Report download failed.'); }
 }
 
@@ -104,7 +104,7 @@ export function ReviewPanel({ data, review, versions = [], style = null }) {
       disabled={review.loading || !!review.error || review.saving} onChange={event => review.setNotes(event.target.value)}
       placeholder="Sample treatment, interpretation, reasons for choosing a fit, remaining unexplained peaks…" />
     <Space wrap style={{ marginTop: 12 }}>
-      <Tooltip title="The report and downloads use the saved choice">
+      <Tooltip title="Applied to report and exports">
         <Button type="primary" icon={<SaveOutlined />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty} onClick={() => review.save()}>Save review</Button>
       </Tooltip>
       {review.dirty ? <Typography.Text type="warning">Unsaved changes</Typography.Text> : null}
@@ -152,13 +152,13 @@ export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], sy
     onSubmit(request);
   };
   return <>
-    {hideButton ? null : <Tooltip title={disabledReason || 'Choose the phases to refine as a new version'}>
+    {hideButton ? null : <Tooltip title={disabledReason || 'Select phases to refine as a new version'}>
       <span><Button {...props} icon={<EditOutlined />} disabled={busy || props.disabled || Boolean(disabledReason)} onClick={open}>Select phases…</Button></span>
     </Tooltip>}
     <Modal title="Select phases" open={visible} width={850}
       onCancel={() => setVisible(false)} onOk={submit} okText="Refine and compare"
       okButtonProps={{ disabled: loading || !request || selected.length > 20 }}>
-      <Typography.Paragraph type="secondary">Check one reference per phase: equivalent CIFs are not extra components.</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">Select one CIF per phase.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} /> : null}
       <Input.Search aria-label="Filter phase references" placeholder="Filter formula or COD / MP reference" value={filter} onChange={e => setFilter(e.target.value)} />
       <p style={{ marginTop: 8 }}>{`${selected.length} / 20`}</p>
@@ -177,7 +177,7 @@ export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], sy
 export async function retryTask(taskId, applyRemedy) {
   try {
     const body = await postJson(`/task/${taskId}/retry`, { apply_remedy: Boolean(applyRemedy) });
-    if (body?.wf_id == null) throw new Error('The server did not return the new task.');
+    if (body?.wf_id == null) throw new Error('Server did not return a task ID.');
     message.success(`Retry queued as task ${body.wf_id}.`);
     window.location.href = `/task/?id=${body.wf_id}`;
   } catch (e) {
@@ -199,7 +199,7 @@ export function RefinementControlsDialog({ open, onCancel, onSubmit, busy = fals
   return <Modal title="Refinement controls" open={open} width={720} onCancel={onCancel}
     okText="Refine as new version" okButtonProps={{ disabled: busy || !label }}
     onOk={() => onSubmit({ phases: [], remove: [], origin: 'manual', label, controls })}>
-    <Typography.Paragraph type="secondary">Applies to every phase of the displayed fit.</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">Applied to all phases in the displayed fit.</Typography.Paragraph>
     <RefinementControlsEditor value={controls} onChange={setControls} />
   </Modal>;
 }
@@ -217,7 +217,7 @@ export function RetryActions({ taskId, errorSummary }) {
     try {
       const plan = await requestJson(`/task/${taskId}/retry-plan`);
       if (plan.supported === false || !plan.changes) {
-        message.info(plan.reason || 'No automatic fix applies to this failure. Use “Rerun”.');
+        message.info(plan.reason || 'No automatic fix available; use Rerun.');
         return;
       }
       Modal.confirm({
@@ -238,9 +238,9 @@ export function RetryActions({ taskId, errorSummary }) {
     }
   };
   return <Space wrap>
-    {temporary ? <Button type="primary" loading={retrying} onClick={retrySame}>Retry with the same settings</Button> : null}
+    {temporary ? <Button type="primary" loading={retrying} onClick={retrySame}>Retry (same settings)</Button> : null}
     <Button type={temporary ? 'default' : 'primary'} href={`/?clone_task=${taskId}`}>{temporary ? 'Rerun with edited settings…' : 'Rerun'}</Button>
-    {remedy?.label ? <Button loading={busy} onClick={retryWithFix}>{`Retry with suggested fix (${remedy.label})`}</Button> : null}
+    {remedy?.label ? <Button loading={busy} onClick={retryWithFix}>{`Retry with fix (${remedy.label})`}</Button> : null}
   </Space>;
 }
 
@@ -250,9 +250,9 @@ export function TaskFailurePanel({ taskId, errorSummary, errorTb }) {
   const cause = String(errorSummary?.detail || '').split('\n')[0].trim();
   // The exception text and local paths are for whoever debugs it: only under "Technical details".
   return <section className="dara-failure" role="alert" aria-label="Analysis failed">
-    <h3>{errorSummary?.title || 'The analysis failed'}</h3>
-    <p>{errorSummary?.temporary ? 'This looks temporary: no input or setting is at fault. ' : ''}
-      {errorSummary?.hint || 'No cause was recorded. Open Technical details for the error text, then rerun with the same settings.'}</p>
+    <h3>{errorSummary?.title || 'Analysis failed'}</h3>
+    <p>{errorSummary?.temporary ? 'Transient error; inputs and settings are unaffected. ' : ''}
+      {errorSummary?.hint || 'No cause recorded. Check Technical details or rerun.'}</p>
     <RetryActions taskId={taskId} errorSummary={errorSummary} />
     {cause || errorTb ? <details style={{ marginTop: 12 }}><summary>Technical details</summary>
       {cause ? <p style={{ overflowWrap: 'anywhere' }}>{cause}</p> : null}

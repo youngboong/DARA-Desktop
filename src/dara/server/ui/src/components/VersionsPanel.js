@@ -5,7 +5,7 @@ import { EXPORT_FORMATS, exportHref } from './confidence.mjs';
 import { downloadReport } from './ResultWorkflows';
 import { API, NOT_AVAILABLE, requestJson } from './QuickRefineProgress';
 import ChemicalFormula from './ChemicalFormula';
-import { BASELINE_LABEL, NOT_ADOPTABLE, QUICK_CHECK_HINT, REFINE_ALL_FIRST, comparisonBase, phaseLabels, phaseRecordLine, rememberDisplayFormulas, sameFitAs, versionLabel } from './versions.mjs';
+import { BASELINE_LABEL, QUICK_CHECK_HINT, REFINE_ALL_FIRST, comparisonBase, phaseLabels, phaseRecordLine, rememberDisplayFormulas, sameFitAs, versionLabel } from './versions.mjs';
 
 const { Text } = Typography;
 
@@ -130,7 +130,7 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
       {originTag(row)}
       {row.refine_mode === 'fast' ? <Tooltip title={QUICK_CHECK_HINT}><Tag color="gold">Quick check</Tag></Tooltip> : null}
     </Space> },
-    { title: <Tooltip title="Weighted-profile R factor: misfit between observed and calculated pattern (lower is better)."><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', className: 'dara-num', render: value => fixed(value) },
+    { title: <Tooltip title="Weighted-profile R-factor (Rwp)"><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', className: 'dara-num', render: value => fixed(value) },
     { title: 'Phases', dataIndex: 'phases', render: (phases, row) => phaseSummary(phases, name => row.phase_symbols?.[name] ?? symbolOf(name)) },
     // Same format as the candidates table: significant (+minor).
     { title: 'Unexplained', dataIndex: 'n_unexplained', className: 'dara-num', render: (value, row) => (value == null ? '—'
@@ -139,9 +139,9 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
       const sel = row.version === 1 ? 'best' : `version:${row.version}`;
       const isAdopted = adopted === sel;
       const quickCheck = row.refine_mode === 'fast';
-      const deleteBlocked = row.version === 1 || row.deletable === false ? 'the best fit is kept'
+      const deleteBlocked = row.version === 1 || row.deletable === false ? 'v1 cannot be deleted'
         : adopted === sel ? 'un-adopt first' : null;
-      const reportBlocked = quickCheck ? REFINE_ALL_FIRST.toLowerCase() : review.dirty ? 'save the review first' : null;
+      const reportBlocked = quickCheck ? REFINE_ALL_FIRST.toLowerCase() : review.dirty ? 'unsaved review' : null;
       const exportSel = row.version === 1 ? 'best' : sel;
       const compareWith = adopted != null && adopted !== sel ? adopted : comparisonBase('best', versions, row.version);
       const items = [
@@ -162,10 +162,10 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
       return <Space size="small">
         <Button size="small" icon={<LineChartOutlined />} onClick={() => onView(row.version === 1 ? null : sel)}>Open</Button>
         {quickCheck
-          ? (onRefineAll ? <Tooltip title="Refine all phases, then compare">
+          ? (onRefineAll ? <Tooltip title="Refine all phases as a full fit">
             <Button size="small" disabled={refineBusy} onClick={() => onRefineAll(row.version)}>Refine all phases</Button>
           </Tooltip> : null)
-          : <Tooltip title={row.adoptable === false && !isAdopted ? `A lattice parameter is not determined by the data: ${NOT_ADOPTABLE}` : 'Adopt (saves notes too)'}>
+          : <Tooltip title={row.adoptable === false && !isAdopted ? 'Cannot adopt: undetermined lattice parameter' : 'Set as adopted fit (saves notes)'}>
             <span><Button size="small" disabled={review.loading || !!review.error || review.saving || (row.adoptable === false && !isAdopted)}
               onClick={() => review.save(sel)}>{isAdopted ? 'Adopted' : 'Adopt'}</Button></span>
           </Tooltip>}

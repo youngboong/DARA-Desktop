@@ -19,7 +19,7 @@ const unexplainedText = side => (side?.n_unexplained == null ? '—' : side.n_un
 // A skipped check (no precursor amounts) has no level: show nothing rather than "skipped".
 const massBalanceText = block => (block?.level ? String(block.level) : '—');
 
-const DISCLAIMER = 'Lower Rwp alone does not prove correctness: compare residuals, phase chemistry and physical plausibility too.';
+const DISCLAIMER = 'Based on ΔRwp only; verify residuals and phase chemistry.';
 
 function verdictTag(verdict) {
   if (!verdict) return null;
@@ -107,7 +107,7 @@ export default function FitCompare({ taskId, a, b, open, onClose, onAdoptB, adop
     </Space>
     {error ? <Alert showIcon type="error" message={error} /> : !data ? <Spin /> : <>
       {quickA || quickB ? <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-        message={`${quickA && quickB ? 'A and B are quick checks' : quickA ? 'A is a quick check' : 'B is a quick check'}: ${QUICK_CHECK_HINT.replace(/^Quick check — /, '')}`} /> : null}
+        message={`${quickA && quickB ? 'A and B' : quickA ? 'A' : 'B'}: ${QUICK_CHECK_HINT}`} /> : null}
       <Space wrap style={{ marginBottom: 12 }}>
         {verdictTag(data.verdict)}
         <Tooltip title={adoptBlocked}>
@@ -142,7 +142,7 @@ export default function FitCompare({ taskId, a, b, open, onClose, onAdoptB, adop
         xBounds={view.full} onRelayout={view.onRelayout} onDoubleClick={() => view.reset()}
         config={{ responsive: true, displaylogo: false, ...NAVIGATION_CONFIG, toImageButtonOptions: { format: 'svg', filename: `task_${taskId}_fit_compare` } }} />
       {regions.length ? <Space wrap style={{ marginTop: 8 }}>
-        <Tooltip title="Model-disagreement regions, not proof of unique diagnostic reflections">
+        <Tooltip title="Largest model-disagreement regions (ΔI)">
           <span>Largest differences:</span>
         </Tooltip>
         {regions.map(region => <Button key={region.two_theta} size="small" onClick={() => {

@@ -247,7 +247,7 @@ export function patternHref(api, taskId, path, selection) {
   return `${api}/task/${taskId}/${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`;
 }
 
-const OVERALL_LABEL = { high: 'High confidence', check: 'Check recommended', expert: 'Expert review recommended' };
+const OVERALL_LABEL = { high: 'High confidence', check: 'Review needed', expert: 'Expert review' };
 export const overallLabel = level => OVERALL_LABEL[level] || null;
 // One word for table cells; the full label goes in the tooltip.
 const OVERALL_SHORT = { high: 'High', check: 'Check', expert: 'Expert' };

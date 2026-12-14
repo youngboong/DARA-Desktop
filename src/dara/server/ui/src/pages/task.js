@@ -238,7 +238,7 @@ function PlotSwitch({ label, ariaLabel = label, help, checked, onChange }) {
   </label>;
 }
 
-const ANNOTATING_HINT = 'Click the pattern to add a label. Drag a label to move it; click it to edit or delete it.';
+const ANNOTATING_HINT = 'Click pattern to add label · drag to move · click label to edit/delete';
 
 /** Inline text field of a plot label at (px, py) of the plot: Enter or leaving the field saves, Esc cancels. */
 function AnnotationEditor({ editor, onCommit, onCancel, onDelete }) {
@@ -536,43 +536,43 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
           <Select size="small" value={scale} onChange={value => { setScale(value); setYRange(null); }} style={{ width: 80 }}
             options={[{ value: 'linear', label: 'Linear' }, { value: 'log', label: 'Log' }]} />
         </label>
-        <PlotSwitch label="Auto-Y" help="Fit the intensity axis to the visible 2θ range (F)" checked={fitY} onChange={value => { setFitY(value); setYRange(null); }} />
-        {wavelength > 0 ? <PlotSwitch label="d axis" help="d-spacing axis (Å, Kα1) along the top of the pattern" checked={dAxis} onChange={setDAxis} /> : null}
+        <PlotSwitch label="Auto-Y" help="Auto-fit Y axis to visible 2θ range (F)" checked={fitY} onChange={value => { setFitY(value); setYRange(null); }} />
+        {wavelength > 0 ? <PlotSwitch label="d axis" help="Top d-spacing axis (Å, Kα1)" checked={dAxis} onChange={setDAxis} /> : null}
       </div>
       <div className="dara-toolbar-group" aria-label="Shown on the plot">
         {identification ? null : <>
           <PlotSwitch label="Profiles" ariaLabel="Phase profiles" help="Phase profiles" checked={showPhaseProfiles} onChange={setShowPhaseProfiles} />
           <PlotSwitch label="Bragg" ariaLabel="Bragg positions" help="Bragg positions" checked={showReflections} onChange={value => { setShowReflections(value); setYRange(null); }} />
         </>}
-        <PlotSwitch label="hkl labels" help="Miller indices of the strongest reflections of the shown phases; zoom in to label more" checked={hklLabels} onChange={value => { setHklLabels(value); setYRange(null); }} />
+        <PlotSwitch label="hkl labels" help="Miller indices (hkl) of strongest visible reflections" checked={hklLabels} onChange={value => { setHklLabels(value); setYRange(null); }} />
         {identification ? null : <PlotSwitch label="Markers" ariaLabel="Peak markers" help="Unexplained-peak and diagnostic markers" checked={showDiagnostics} onChange={setShowDiagnostics} />}
-        {annotations.length ? <PlotSwitch label="Labels" ariaLabel="Show annotations" help="Your text labels on this task's plot (all its fits and versions)" checked={labelsShown}
+        {annotations.length ? <PlotSwitch label="Labels" ariaLabel="Show annotations" help="Show plot annotations" checked={labelsShown}
           onChange={value => { setShowAnnotations(value); if (!value) { setAnnotating(false); setLabelEditor(null); } }} /> : null}
-        {anchorEdit ? null : <Tooltip title="Annotate: click the pattern to add a text label; drag a label to move it, click it to edit or delete it. Peak clicks pause meanwhile.">
+        {anchorEdit ? null : <Tooltip title="Add/edit plot annotations">
           <Button size="small" type={annotating ? 'primary' : 'default'} icon={<EditOutlined />} aria-label="Annotate" aria-pressed={annotating}
             onClick={() => { setAnnotating(value => !value); setLabelEditor(null); setShowAnnotations(true); }} /></Tooltip>}
       </div>
       {onDisplayChange ? <div className="dara-toolbar-group" aria-label="Display treatment of the observed pattern">
-        <Tooltip title={identification ? 'The peak tables use the measured data' : 'The fit, the residual and the tables use the measured data'}>
+        <Tooltip title={identification ? 'Display only; peak tables use raw data' : 'Display only; fit, residual, and tables use raw data'}>
           <span className="dara-toolbar-caption">Display only</span>
         </Tooltip>
-        {kalpha2Offered ? <Tooltip title="Rachinger correction: removes the Kα2 component, I(Kα2)/I(Kα1) = 0.5">
+        {kalpha2Offered ? <Tooltip title="Rachinger Kα2 stripping (I(Kα2)/I(Kα1) = 0.5)">
           <Checkbox checked={display.kalpha2} onChange={event => onDisplayChange({ ...display, kalpha2: event.target.checked })}>Strip Kα2</Checkbox></Tooltip> : null}
         <label className="dara-toolbar-item">
-          <Tooltip title="Savitzky–Golay smoothing (order 2); window in points"><span>Smooth</span></Tooltip>
+          <Tooltip title="Savitzky–Golay smoothing (order 2, window in points)"><span>Smooth</span></Tooltip>
           <Select size="small" aria-label="Smoothing window" value={display.smooth} onChange={value => onDisplayChange({ ...display, smooth: value })} style={{ width: 64 }}
             options={SMOOTH_WINDOWS.map(points => ({ value: points, label: points ? String(points) : 'Off' }))} />
         </label>
       </div> : null}
       <div className="dara-toolbar-group">
         <Button size="small" onClick={resetView}>Reset zoom</Button>
-        <Tooltip title={`Left-drag to zoom into a box (2θ only while Auto-Y is on), Shift- or right-drag to pan 2θ, mouse wheel to zoom 2θ at the cursor, double-click or Reset zoom to show the whole pattern. Zoom and pan stop at the measured range. Click a phase in the legend to show its profile and Bragg positions; hover for 2θ, d-spacing and hkl. The lower panel shows observed − calculated.${onPeakClick ? ' Click a missing-peak marker or an observed point to search references for that peak (Shift+click to select several).' : ''} Press ? for keyboard shortcuts.`}>
+        <Tooltip title={`Drag: zoom · Shift/right-drag: pan · Wheel: zoom 2θ · Double-click: reset · Click legend: toggle phase${onPeakClick ? ' · Click peak: search (Shift: multi)' : ''} · ?: shortcuts`}>
           <InfoCircleOutlined aria-label="Plot navigation help" style={{ color: 'var(--dara-text-hint)' }} />
         </Tooltip>
       </div>
     </div>}
     {treatment && treated?.query === treatment && treated.error ? <div style={{ marginBottom: 4 }}><Text type="secondary" style={{ fontSize: 12 }}>
-      {`The treated pattern could not be loaded (${treated.error}); the measured pattern is shown.`}</Text></div> : null}
+      {`Treated pattern unavailable (${treated.error}); showing raw observed data.`}</Text></div> : null}
     <div ref={readoutRef} className="dara-readout" aria-label="Cursor position">
       <span className="dara-readout-hint" />
       <span className="dara-readout-value">2θ <b data-k="x">–</b>°</span>
@@ -712,12 +712,12 @@ function FitQualitySummary({ quality, dwOnly = false }) {
     `2θ ${formatMetric(quality.two_theta_min)}–${formatMetric(quality.two_theta_max)}°`,
     `${quality.data_points ?? '—'} points, ${quality.iterations ?? '—'} iterations`,
   ];
-  if (dwOnly) return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{['Durbin–Watson statistic for residual correlation', ...details].join('\n')}</div>}>
+  if (dwOnly) return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{['Durbin–Watson residual autocorrelation', ...details].join('\n')}</div>}>
     <Tag>DW {formatMetric(quality.durbin_watson)}</Tag></Tooltip>;
   return <Space size="small" wrap>
     <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{details.join('\n')}</div>}><Tag>Rwp {formatMetric(quality.rwp)} %</Tag></Tooltip>
-    <Tooltip title="Goodness of fit = Rwp / Rexp"><Tag color={toneColor(gofTone(quality.gof))}>GOF {formatMetric(quality.gof)}</Tag></Tooltip>
-    <Tooltip title="Durbin–Watson statistic for residual correlation (near 2 is ideal; below 1 means strongly correlated residuals)"><Tag color={toneColor(Number(quality.durbin_watson) < 1 ? 'review' : 'neutral')}>DW {formatMetric(quality.durbin_watson)}</Tag></Tooltip>
+    <Tooltip title="Goodness of fit (Rwp / Rexp)"><Tag color={toneColor(gofTone(quality.gof))}>GOF {formatMetric(quality.gof)}</Tag></Tooltip>
+    <Tooltip title="Durbin–Watson statistic (ideal ≈ 2; < 1 indicates correlated residuals)"><Tag color={toneColor(Number(quality.durbin_watson) < 1 ? 'review' : 'neutral')}>DW {formatMetric(quality.durbin_watson)}</Tag></Tooltip>
   </Space>;
 }
 
@@ -777,19 +777,19 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
   const identityKey = phase => `${formulaOfPhase(phase)}_${spacegroupOfPhase(phase)}`;
   const repeated = new Set(phases.map(identityKey).filter((key, index, keys) => keys.indexOf(key) !== index));
   const verdictColumn = confidence?.phases ? [{
-    title: <Tooltip title="Whether the data support each phase; hover a tag for the reasons"><span>Verdict</span></Tooltip>,
+    title: <Tooltip title="Phase confidence verdict"><span>Verdict</span></Tooltip>,
     key: 'verdict', width: 120,
     sorter: (a, b) => levelRank(confidence.phases[a.phase]?.level) - levelRank(confidence.phases[b.phase]?.level),
     render: (_, row) => <VerdictTag verdict={confidence.phases[row.phase]} format={format} /> }] : [];
   // A quiet column, only when a phase of this fit was refined with a texture correction.
   const orientationColumn = dataSource.some(row => orientationView(row)) ? [{
-    title: <Tooltip title="Preferred-orientation correction refined by BGMN: spherical harmonics of the stated order (SPHAR). A strong correction can drive the weight fraction: compare with a fit without it (Refine › Refinement controls…).">
+    title: <Tooltip title="BGMN spherical-harmonics preferred orientation (SPHAR order)">
       <span>Pref. orientation</span></Tooltip>,
     key: 'orientation', render: (_, row) => {
       const po = orientationView(row);
       if (!po) return <Text type="secondary">none</Text>;
       return <>{po.model === 'none' ? <Text type="secondary">none</Text> : po.model}
-        {po.reduced ? <>{' '}<Tooltip title={`Requested ${row.preferred_orientation.requested}. BGMN lowers the order when the data do not support it.`}>
+        {po.reduced ? <>{' '}<Tooltip title={`Requested ${row.preferred_orientation.requested}; reduced by BGMN.`}>
           <Text type="secondary" className="dara-th-note">(reduced by BGMN)</Text></Tooltip></> : null}</>;
     } }] : [];
   return <Table size="small" pagination={false} rowKey="phase" scroll={{ x: 'max-content' }} tableLayout="auto" dataSource={dataSource}
@@ -798,11 +798,11 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
         render: phase => <PhaseIdentity reference={phase} metadata={metadata?.[phase]} showDatabaseId={repeated.has(identityKey(phase))} /> },
       ...verdictColumn,
       { title: weightsRelative
-        ? <Tooltip title="Normalized over the Rietveld phases only: a Le Bail phase has no weight fraction, so these amounts are relative to each other. ± is the BGMN estimated standard deviation."><span>wt% ± e.s.d.<div className="dara-th-note">relative to the Rietveld phases</div></span></Tooltip>
-        : <Tooltip title="Normalized over modeled crystalline phases; amorphous and unidentified material are excluded. ± is the BGMN estimated standard deviation, propagated after normalization."><span>wt% ± e.s.d.</span></Tooltip>,
+        ? <Tooltip title="Normalized over Rietveld phases only (Le Bail phase excluded); ± BGMN e.s.d."><span>wt% ± e.s.d.<div className="dara-th-note">relative to the Rietveld phases</div></span></Tooltip>
+        : <Tooltip title="Normalized over crystalline phases (amorphous/unidentified excluded); ± BGMN e.s.d."><span>wt% ± e.s.d.</span></Tooltip>,
         className: 'dara-num',
         render: (_, row) => {
-          if (row.le_bail) return <StatusTag text="Le Bail" tooltip="Fitted by Le Bail: reflection intensities refined freely, so the phase has no weight fraction." />;
+          if (row.le_bail) return <StatusTag text="Le Bail" tooltip="Le Bail fit (free reflection intensities; no wt%)" />;
           if (row.weight_percent == null) return '—';
           const tag = amountTag(row, confidence?.phases?.[row.phase]?.weight_flag);
           const range = spread?.[formulaOfPhase(row.phase)];
@@ -810,11 +810,11 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
             {/* On its own line, so the right-aligned amounts keep one decimal column. */}
             {tag ? <div><StatusTag text={tag.text} tone={tag.tone} tooltip={tag.tooltip} /></div> : null}
             {/* Model dependence of the amount: the ± above is for this one fit only. */}
-            {range ? <Tooltip title={`wt% of this compound in the ${range.n} search candidates within ${Math.round((NEAR_RWP_RATIO - 1) * 100)} % of the best Rwp. The ± of one fit does not include the choice of phase model.`}>
+            {range ? <Tooltip title={`wt% range across ${range.n} candidates within ${Math.round((NEAR_RWP_RATIO - 1) * 100)}% of best Rwp`}>
               <div><Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>{`${range.min.toFixed(1)}–${range.max.toFixed(1)} wt% across ${range.n} candidates`}</Text></div>
             </Tooltip> : null}</span>;
         } },
-      { title: <Tooltip title="± values are BGMN estimated standard deviations. Equalities and fixed angles are imposed by the reported space group, not independently refined."><span>Lattice parameters</span></Tooltip>,
+      { title: <Tooltip title="Refined lattice parameters (± BGMN e.s.d.; symmetry constraints indicated)"><span>Lattice parameters</span></Tooltip>,
         render: (_, row) => {
           const spaceGroup = metadata?.[row.phase]?.spacegroup_number;
           const values = latticeParameterRows(row.lattice_parameters || {}, spaceGroup);
@@ -823,7 +823,7 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
           const database = row.database_lattice ? latticeParameterRows(row.database_lattice, row.database_lattice.spacegroup_number) : [];
           return values.length ? <Space direction="vertical" size={1}>
             {database.length ? <>
-              <Tooltip title="Converted from the refined cell. The e.s.d. are propagated without correlations, so they are approximate.">
+              <Tooltip title="Converted from refined subgroup cell (approximate e.s.d., correlations ignored)">
                 <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>
                   In the <SpaceGroupSymbol symbol={refined?.database_spacegroup_symbol || ''} /> setting</Text>
               </Tooltip>
@@ -835,10 +835,10 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
             {values.map((value, index) => <span key={`${value.label}-${index}`} style={{ whiteSpace: 'nowrap' }}>
               {parameterText(value.label, value.parameter)}
               {latticeStateNote(value) ? <StatusTag kind={value.state === 'at_limit' ? 'at_limit' : 'fixed'}
-                tooltip={value.state === 'at_limit' ? 'The value reached the edge of its refinement window and has no e.s.d.' : 'Held at the database cell; the lattice was not refined for this phase.'} /> : null}
+                tooltip={value.state === 'at_limit' ? 'Parameter hit refinement bound (no e.s.d.).' : 'Fixed at database cell (not refined).'} /> : null}
               {value.constrained ? <Tooltip title={value.fixed
-                ? 'Fixed by space-group symmetry; this was not an independently refined parameter.'
-                : 'The additional axis value is constrained equal by space-group symmetry.'}>
+                ? 'Fixed by space-group symmetry'
+                : 'Constrained equal by space-group symmetry'}>
                 <Text type="secondary" style={{ marginLeft: 6, fontSize: 'var(--dara-font-12)', whiteSpace: 'nowrap' }}>(symmetry)</Text>
               </Tooltip> : null}
             </span>)}
@@ -846,12 +846,12 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
         } },
       ...orientationColumn,
       { title: 'Density', className: 'dara-num', render: (_, row) => row.xray_density == null ? '—' : `${Number(row.xray_density).toFixed(3)} g/cm³` },
-      { title: <Tooltip title="R factor of this phase's own reflections (BGMN Rphase); compares phases within one fit."><span>Rphase</span></Tooltip>, className: 'dara-num', render: (_, row) => row.rphase == null ? '—' : `${Number(row.rphase).toFixed(2)}%` },
+      { title: <Tooltip title="Phase-specific R-factor (BGMN Rphase)"><span>Rphase</span></Tooltip>, className: 'dara-num', render: (_, row) => row.rphase == null ? '—' : `${Number(row.rphase).toFixed(2)}%` },
       { title: 'Crystallite size', className: 'dara-num', render: (_, row) => {
         const cell = crystalliteSizeCell(row);
         return cell.tooltip ? <Tooltip title={cell.tooltip}><span>{cell.text}</span></Tooltip> : cell.text;
       } },
-      { title: <Tooltip title="Microstrain = sqrt(k2) from BGMN, in percent."><span>Microstrain (%)</span></Tooltip>, className: 'dara-num', render: (_, row) => {
+      { title: <Tooltip title="BGMN microstrain = sqrt(k2) (%)"><span>Microstrain (%)</span></Tooltip>, className: 'dara-num', render: (_, row) => {
         const cell = microstrainCell(row);
         const text = cell.tooltip ? <Tooltip title={cell.tooltip}><span>{cell.text}</span></Tooltip> : cell.text;
         return cell.note ? <span>{text} <Tooltip title={cell.note}><InfoCircleOutlined style={{ color: 'var(--dara-text-secondary)' }} /></Tooltip></span> : text;
@@ -878,8 +878,8 @@ function screeningCardTooltip(result, finalResult) {
   const range = quality.two_theta_min != null && quality.two_theta_max != null
     ? ` (2θ ${formatMetric(quality.two_theta_min, 0)}–${formatMetric(quality.two_theta_max, 0)}°)` : '';
   const sameAsBest = finalResult?.phases?.length && phaseSetKey(result.highlighted_phases) === phaseSetKey(finalResult.phases);
-  return `Fast restricted refinement${range} used to rank candidate phase sets; its Rwp and wt% are not final.${sameAsBest
-    ? ` The best fit is the final refinement of these phases (Rwp ${formatMetric(finalResult.fit_quality?.rwp ?? finalResult.rwp)} %).` : ''}`;
+  return `Screening fit${range} (restricted/fast); Rwp and wt% not final.${sameAsBest
+    ? ` Final fit Rwp: ${formatMetric(finalResult.fit_quality?.rwp ?? finalResult.rwp)}%.` : ''}`;
 }
 
 function DeltaStrip({ rows, lead = 'vs v1:', extra = null }) {
@@ -1054,7 +1054,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       const parsedChoice = parseSelection(choice);
       if (parsedChoice && typeof parsedChoice === 'object' && store.versions.find(item => item.version === parsedChoice.version)?.adoptable === false
         && formatSelection(choice) !== formatSelection(savedReview.saved?.selection)) {
-        message.warning(`v${parsedChoice.version}: a lattice parameter is not determined by the data, so this fit cannot be adopted.`);
+        message.warning(`v${parsedChoice.version}: cannot adopt (undetermined lattice parameter).`);
         return false;
       }
       // Replacing an adoption (possibly a colleague's) is said in words, naming both fits.
@@ -1067,10 +1067,10 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           saved.adopted_by && `by ${saved.adopted_by}`].filter(Boolean).join(' ');
         const notesNameOld = (savedReview.notes || '').includes(code(old));
         const confirmed = await new Promise(resolve => Modal.confirm({
-          title: choice === null ? `Remove the adoption of ${code(old)}?` : `Replace the adopted fit ${code(old)}${when ? ` (${when})` : ''} with ${code(choice)}?`,
+          title: choice === null ? `Clear adopted fit (${code(old)})?` : `Adopt ${code(choice)} instead of ${code(old)}${when ? ` (${when})` : ''}?`,
           content: <>
-            <p>The report and the downloads follow the adopted fit.</p>
-            {notesNameOld ? <p>{`The notes mention ${code(old)}: update them after adopting.`}</p> : null}
+            <p>Reports and downloads use the adopted fit.</p>
+            {notesNameOld ? <p>{`Notes reference ${code(old)}.`}</p> : null}
           </>,
           okText: choice === null ? 'Remove adoption' : `Adopt ${code(choice)}`, cancelText: `Keep ${code(old)}`,
           onOk: () => resolve(true), onCancel: () => resolve(false),
@@ -1269,7 +1269,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const baselineChecking = React.useRef(false);
   const runQuick = async (body, meta = {}) => {
     if (quick.busy || baselineChecking.current) {
-      message.info('A re-refinement is already running for this task.');
+      message.info('Refinement already running for this task.');
       return;
     }
     const request = { base: currentSel, ...body };
@@ -1316,13 +1316,13 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       ...(displayedPhases.length >= 2 ? [{ key: 'refit', label: 'Refit without this phase…', disabled: quick.busy }] : []),
       // Returning a Le Bail phase to Rietveld stays possible with the advanced tools off.
       ...(advanced || displayedLeBail.includes(row.phase)
-        ? [{ key: 'lebail', label: displayedLeBail.includes(row.phase) ? 'Back to Rietveld…' : 'Le Bail fit…', disabled: quick.busy }] : []),
+        ? [{ key: 'lebail', label: displayedLeBail.includes(row.phase) ? 'Switch to Rietveld…' : 'Le Bail fit…', disabled: quick.busy }] : []),
     ];
     if (!items.length) return null;
     const onClick = ({ key }) => {
       if (key === 'view') setPlotId(link.sel);
       if (key === 'lebail') setLeBailOpen({ initial: row.phase });
-      if (key === 'refit') Modal.confirm({ title: 'Refine the other phases without this one?', content: 'Creates a new version; this fit is kept.',
+      if (key === 'refit') Modal.confirm({ title: 'Remove phase and refine?', content: 'Creates a new version; current fit is kept.',
         okText: 'Refine as new version', cancelText: 'Cancel', onOk: () => runQuick(removeManyRequest([row.phase], displayedPhases, symbolOf)) });
     };
     return <Dropdown trigger={['click']} menu={{ items, onClick }}>
@@ -1386,7 +1386,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     const excluded = [...excludedRanges, ...(versionData?.background?.excluded_ranges || [])];
     loadPlot(task_id, plot_id).then(plot => {
       const series = fitSeries(plot);
-      if (!series?.x.length) { message.error('This fit has no background curve to edit.'); return; }
+      if (!series?.x.length) { message.error('No background curve available for this fit.'); return; }
       const lo = Number.isFinite(params.wmin) ? params.wmin : series.x.reduce((a, b) => Math.min(a, b));
       const hi = Number.isFinite(params.wmax) ? params.wmax : series.x.reduce((a, b) => Math.max(a, b));
       // A manual fit is edited from its own anchors; otherwise the start follows the refined background.
@@ -1495,7 +1495,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const excludedRanges = data.additional_search_options?.refinement_params?.excluded_ranges || [];
   const hasBanner = Boolean(summary?.confidence?.overall?.level);
   const addPhaseTip = quickCheck ? REFINE_ALL_FIRST
-    : suggestionCount ? `${suggestionCount} possible or strong match${suggestionCount === 1 ? '' : 'es'} for the significant unexplained peaks` : null;
+    : suggestionCount ? `${suggestionCount} candidate match${suggestionCount === 1 ? '' : 'es'} for unexplained peaks` : null;
   // The fit the page describes, by its short code ("v3", "C2"), as named in the banner and the headings.
   const shownCode = selectionCode(shownSel, store.versions, data.all_results);
   const shownPhases = summary.highlighted_phases || summary.phases || [];
@@ -1512,7 +1512,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // Cautions that name a removable phase: one click per phase, or one "Clean up model" run (semi-automatic).
   const remediesOf = fit => cautionRemedies(fit?.cautions, { weights: fit?.weight_percent || {}, confidence: fit?.confidence?.phases || {},
     phases: fit?.highlighted_phases || fit?.phases || [] });
-  const removeBlocked = quick.busy ? 'A refinement is running' : null;
+  const removeBlocked = quick.busy ? 'Refinement running' : null;
   const removeFrom = (sel, phases) => (quickShown && !isQuickCheck(store.versions, sel)
     ? names => runQuick({ ...removeManyRequest(names, phases, databaseSymbolOf), base: sel ?? 'best' }, { base: sel ?? 'best' }) : null);
   const minRwp = Math.min(...data.all_results.map(item => Number(item.rwp)).filter(Number.isFinite));
@@ -1524,8 +1524,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       .filter(Boolean).join(' ')].filter(Boolean).join(', ');
   const copyPhaseTable = fit => async () => {
     const done = await copyText(phaseTableTsv(fit?.highlighted_phases || fit?.phases || [], { details: fit?.phase_details, symbolOf: databaseSymbolOf }));
-    if (done) message.success('Phase table copied (tab-separated: phase, space group, wt%, ± e.s.d.).');
-    else message.error('The phase table could not be copied.');
+    if (done) message.success('Phase table copied (TSV).');
+    else message.error('Failed to copy phase table.');
   };
   // Beside a Le Bail phase the fractions are normalised over the Rietveld phases only: said so.
   const amountText = row => (row?.le_bail ? 'Le Bail' : row?.weight_percent == null ? '—'
@@ -1537,7 +1537,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   return (
     <>
       <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}>
-        <Tooltip title="Downloads use the adopted fit (or the best fit)" placement="left">
+        <Tooltip title="Uses adopted fit (or best fit)" placement="left">
           <span><DownloadMenu taskId={task_id} reportBlocked={reportBlocked} extraItems={[
             { key: 'csv', label: <a href={`${URL}/task/${task_id}/table.csv`}>Table (CSV)</a> },
             { key: 'zip', label: 'All results (ZIP)', onClick: downloadZip },
@@ -1557,7 +1557,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             subject={`${shownCode}${shownIsAdopted ? ' (adopted)' : ''}`}
             action={significantPeaks(summary?.peak_diagnostics).length
               ? <Button size="small" icon={<SearchOutlined />} onClick={() => { openDrawerWithFit.current = true; setPlotId(shownSel); }}>
-                Find phases for the unexplained peaks
+                Search unexplained peaks
               </Button> : null} />
         </Col> : null}
       </Row>
@@ -1629,10 +1629,10 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               </span>)}</div> : null}
             </div>;
           } },
-          { title: <Tooltip title="Weighted-profile R factor: misfit between observed and calculated pattern (lower is better)."><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', className: 'dara-num', sorter: (a,b) => a.rwp-b.rwp, defaultSortOrder: 'ascend', render: (value,row) => <>{formatMetric(value)}
+          { title: <Tooltip title="Weighted-profile R-factor (Rwp)"><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', className: 'dara-num', sorter: (a,b) => a.rwp-b.rwp, defaultSortOrder: 'ascend', render: (value,row) => <>{formatMetric(value)}
             {/* Only the exception is marked: a screening fit (restricted range, fast) is not a final number. */}
             {row.is_final_refined ? null : <Tooltip title={screeningCardTooltip(row, data.final_result)}><Tag style={{ marginLeft: 6 }}>Screening</Tag></Tooltip>}</> },
-          { title: <Tooltip title="Goodness of fit = Rwp / Rexp; near 1 is ideal for counting statistics."><span>GOF</span></Tooltip>, className: 'dara-num', sorter: (a,b) => (a.fit_quality?.gof ?? Infinity)-(b.fit_quality?.gof ?? Infinity), render: (_,row) => formatMetric(row.fit_quality?.gof) },
+          { title: <Tooltip title="Goodness of fit (Rwp / Rexp)"><span>GOF</span></Tooltip>, className: 'dara-num', sorter: (a,b) => (a.fit_quality?.gof ?? Infinity)-(b.fit_quality?.gof ?? Infinity), render: (_,row) => formatMetric(row.fit_quality?.gof) },
           { title: 'Unexplained', className: 'dara-num', sorter: (a,b) => missingCell(a.peak_diagnostics).sortValue-missingCell(b.peak_diagnostics).sortValue, render: (_,row) => missingCell(row.peak_diagnostics).text },
           { title: 'Cautions',
             sorter: (a,b) => cautionSortValue(a.cautions)-cautionSortValue(b.cautions),
@@ -1644,12 +1644,12 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               </Tooltip>;
             } },
           // Shown only when the candidates differ; the same level everywhere is the banner's verdict.
-          ...(new Set(candidateRows.map(row => row.confidence?.overall?.level)).size > 1 ? [{ title: <Tooltip title="Hover for the reasons.">Confidence</Tooltip>,
+          ...(new Set(candidateRows.map(row => row.confidence?.overall?.level)).size > 1 ? [{ title: 'Confidence',
             sorter: (a,b) => levelRank(a.confidence?.overall?.level)-levelRank(b.confidence?.overall?.level),
             render: (_,row) => <OverallTag confidence={row.confidence} short /> }] : []),
           { title: 'Actions', render: (_,row) => <Space size="small">
             <Button size="small" icon={<LineChartOutlined />} onMouseEnter={() => preloadPlot(task_id, row.sel)} onFocus={() => preloadPlot(task_id, row.sel)} onClick={() => setPlotId(row.sel)}>Open</Button>
-            <Tooltip title="Adopt this fit for the report and downloads (saves the notes too)">
+            <Tooltip title="Set as adopted fit (saves notes)">
               <span><Button size="small" disabled={review.loading || !!review.error || review.saving}
                 onClick={() => review.save(row.sel === null ? 'best' : row.sel)}>{isAdoptedRow(row) ? 'Adopted' : 'Adopt'}</Button></span>
             </Tooltip>
@@ -1684,7 +1684,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         extra={quickShown ? <QuickRefineProgress job={quick.job} onCancel={quick.cancel} onDismiss={quick.dismiss} /> : null} />
       <div className="dara-section-head" id="phase-table">
         <h3>{summaryHeading}</h3>
-        <Tooltip title="Tab-separated: phase, space group, wt%, ± e.s.d. — pastes into a spreadsheet">
+        <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
           <Button size="small" icon={<CopyOutlined />} onClick={copyPhaseTable(summary)}>Copy phase table</Button>
         </Tooltip>
       </div>
@@ -1760,7 +1760,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           {/* Adopting is decided here, with the fit in view (HighScore: accept the refined model). */}
           {displayedResult ? (workspaceAdopted
             ? <Tooltip title={adoptedText ? `Adopted: ${adoptedText}` : null}><span className="dara-adopted-mark">Adopted</span></Tooltip>
-            : <Tooltip title={quickCheck ? `${REFINE_ALL_FIRST}: a quick check cannot be adopted` : notAdoptable ? 'A lattice parameter is not determined by the data: this fit cannot be adopted' : review.error ? 'The review could not be loaded' : 'The report and downloads use the adopted fit (saves the notes too)'}>
+            : <Tooltip title={quickCheck ? `${REFINE_ALL_FIRST} before adopting` : notAdoptable ? 'Cannot adopt: undetermined lattice parameter' : review.error ? 'Review failed to load' : 'Set as adopted fit (saves notes)'}>
               <span><Button disabled={quickCheck || notAdoptable || review.loading || !!review.error || review.saving} loading={review.saving}
                 onClick={() => review.save(currentSel)}>Adopt this fit</Button></span>
             </Tooltip>) : null}
@@ -1774,13 +1774,13 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             {/* The other edits that make a new version share one menu. */}
             <Dropdown trigger={['click']} disabled={quick.busy || quickCheck}
               menu={{ items: [
-                { key: 'phases', label: 'Select phases…', title: 'Choose the phases to refine as a new version' },
-                { key: 'controls', label: 'Refinement controls…', title: 'Preferred orientation, lattice window and peak broadening of the phases' },
-                { key: 'background', label: 'Background…', title: 'Automatic, polynomial terms or manual points; excluded 2θ intervals' },
+                { key: 'phases', label: 'Select phases…', title: 'Select phases to refine as a new version' },
+                { key: 'controls', label: 'Refinement controls…', title: 'Preferred orientation, lattice window, and peak broadening' },
+                { key: 'background', label: 'Background…', title: 'Automatic, polynomial terms, manual points, or excluded 2θ ranges' },
                 // Specialist and indicative: with "Advanced analysis tools" (Help menu) only.
                 ...(advanced ? [{ type: 'divider' },
-                  { key: 'structure', label: 'Structure…', title: 'Free atomic positions, B or occupancies of one phase (indicative)' },
-                  { key: 'lebail', label: 'Le Bail fit of a phase…', title: 'Fit one phase with free reflection intensities: cell and profile refined, no weight fraction' }] : []),
+                  { key: 'structure', label: 'Structure…', title: 'Refine atomic positions, B, or occupancies (indicative)' },
+                  { key: 'lebail', label: 'Le Bail fit of a phase…', title: 'Fit one phase with free reflection intensities (no wt%)' }] : []),
               ], onClick: ({ key }) => {
                 if (key === 'phases') setPhaseSignal(n => n + 1);
                 if (key === 'controls') setControlsOpen(true);
@@ -1788,7 +1788,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                 if (key === 'structure') { setDrawerOpen(false); setStructureOpen(true); }
                 if (key === 'lebail') setLeBailOpen({ initial: null });
               } }}>
-              <Tooltip title={quickCheck ? REFINE_ALL_FIRST : quick.busy ? 'A refinement is running' : null}>
+              <Tooltip title={quickCheck ? REFINE_ALL_FIRST : quick.busy ? 'Refinement running' : null}>
                 <Button disabled={quick.busy || quickCheck}>Refine <DownOutlined /></Button>
               </Tooltip>
             </Dropdown>
@@ -1834,7 +1834,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               onClose={event => { event.preventDefault(); onPeakClick(peak, true); }}>{`${peak.toFixed(2)}°`}</Tag>)}
             <Button size="small" type={drawerShown ? 'default' : 'primary'} onClick={() => setDrawerOpen(true)}>Add phase for these peaks</Button>
             <Button size="small" onClick={clearPeaks}>Clear</Button>
-          </> : <Text type="secondary">{plotAnnotating ? ANNOTATING_HINT : 'Click a peak to search references for it; Shift+click adds more'}</Text>}
+          </> : <Text type="secondary">{plotAnnotating ? ANNOTATING_HINT : 'Click peak to search references (Shift+click: multi-select)'}</Text>}
         </div> : null}
         {/* While the background curve is edited its anchor table sits beside the plot, so a drag never moves the plot. */}
         <div className={curveEdit ? 'dara-plot-with-side' : undefined}>
@@ -1858,7 +1858,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               { key: 'phases', label: 'Phases', children: <>
                 <div className="dara-section-head">
                   <span />
-                  <Tooltip title="Tab-separated: phase, space group, wt%, ± e.s.d. — pastes into a spreadsheet">
+                  <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
                     <Button size="small" icon={<CopyOutlined />} onClick={copyPhaseTable(displayedResult)}>Copy phase table</Button>
                   </Tooltip>
                 </div>
@@ -1926,8 +1926,8 @@ function TaskDetailedUnfinished({ data, taskId }) {
 function TaskMoreMenu({ onDelete, taskId = null }) {
   // The adopted result's exact structures can be reused on other files (Submit page, known-phase mode).
   const reuse = taskId == null ? [] : [
-    { key: 'reuse', label: 'Use these phases for other files…', title: 'Refine the exact structures of the adopted result in new patterns' },
-    { key: 'reuse-series', label: 'Use these phases for a series…', title: 'The same, for a series of patterns' },
+    { key: 'reuse', label: 'Apply phase set to files…', title: 'Refine adopted phases on other patterns' },
+    { key: 'reuse-series', label: 'Apply phase set to series…', title: 'Refine adopted phases on a pattern series' },
   ];
   const onClick = ({ key }) => {
     if (key === 'delete') onDelete();
@@ -1983,7 +1983,7 @@ function SearchSettingsSummary({ data, taskId }) {
   ].filter(([, value]) => value);
   const hints = settings ? noFitHints(s, data) : [];
   return <div style={{ maxWidth: 760, margin: '16px auto 0', textAlign: 'left' }}>
-    {hints.length ? <Alert type="info" showIcon style={{ marginBottom: 12 }} message="What to change before rerunning"
+    {hints.length ? <Alert type="info" showIcon style={{ marginBottom: 12 }} message="Suggested adjustments"
       description={<ul style={{ margin: 0, paddingLeft: 18 }}>{hints.map(hint => <li key={hint}>{hint}</li>)}</ul>} /> : null}
     <Descriptions bordered size="small" column={1}>
       {items.map(([label, value]) => <Descriptions.Item key={label} label={label}>{value}</Descriptions.Item>)}
@@ -1995,13 +1995,13 @@ function TaskUnavailable({ taskId, reason, data = null, context = null }) {
   const missing = /not found/i.test(reason || '');
   if (!taskId) return <div className="dara-empty">
     <h3>No task selected</h3>
-    <p>Open Results and pick a task to see its result.</p>
+    <p>Select a task from Results.</p>
     <Button type="primary" href={resultsHref(context)}>Back to Results</Button>
   </div>;
   if (data?.no_result) return <>
     <div className="dara-empty">
-      <h3>No phase combination fits this pattern</h3>
-      <p>{`${reason ? `${reason} ` : ''}Check the search settings below, then rerun with wider ones.`}</p>
+      <h3>No valid fit found</h3>
+      <p>{reason || 'No phase combination converged. Review settings below and rerun.'}</p>
       <KnownPhaseNotes data={data} style={{ textAlign: 'center' }} />
       <Space>
         <Button type="primary" href={`/?clone_task=${taskId}`}>Rerun with edited settings…</Button>
@@ -2012,9 +2012,9 @@ function TaskUnavailable({ taskId, reason, data = null, context = null }) {
     <MeasuredPattern taskId={taskId} />
   </>;
   return <div className="dara-empty">
-    <h3>{missing ? `Task ${taskId} does not exist` : 'This task has no result to show'}</h3>
-    <p>{missing ? 'It may have been deleted. Open Results to see the tasks that are stored.'
-      : `${reason && !/^No search result/i.test(reason) ? `${reason} ` : 'The analysis ended without a final result, so there is nothing to display. '}Rerun it with the same settings (or wider elements and candidates), or go back to the list.`}</p>
+    <h3>{missing ? `Task ${taskId} not found` : 'No result available'}</h3>
+    <p>{missing ? 'Task may have been deleted.'
+      : (reason && !/^No search result/i.test(reason) ? reason : 'Analysis completed without a stored result.')}</p>
     <Space>
       <Button type={missing ? 'primary' : 'default'} href={resultsHref(context)}>Back to Results</Button>
       {missing ? null : <Button type="primary" href={`/?clone_task=${taskId}`}>Rerun</Button>}
@@ -2053,28 +2053,28 @@ function IdentificationPhaseTable({ phases, sizes, rirComplete, onTellApart, bus
           <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>
             {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}{row.spacegroup ? `, No. ${row.spacegroup}` : ''}</Text>
           {row.alternatives?.length ? <div className="dara-ident-alt">
-            <Tooltip title="The same strong peaks as this phase: peak matching cannot tell them apart"><span>Alternatives: </span></Tooltip>
+            <Tooltip title="Overlapping strong peaks; indistinguishable by peak matching"><span>Alternatives: </span></Tooltip>
             {row.alternatives.map((other, index) => <React.Fragment key={other.source}>{index ? ', ' : ''}
               <ChemicalFormula formula={other.formula} />{` ${sourceInfo(other.source).label}`}</React.Fragment>)}
-            {' '}<Tooltip title="Known-phase Rietveld refinement of these phases with the alternatives, as a new task: the fit tells them apart">
-              <Button size="small" type="link" loading={busy} onClick={() => onTellApart(row.alternatives.map(other => other.source))}>Tell apart with Rietveld</Button></Tooltip>
+            {' '}<Tooltip title="Run known-phase Rietveld with alternatives to resolve">
+              <Button size="small" type="link" loading={busy} onClick={() => onTellApart(row.alternatives.map(other => other.source))}>Resolve via Rietveld</Button></Tooltip>
           </div> : null}
         </>;
       } },
-      { title: <Tooltip title="Strong calculated peaks found in the pattern / strong peaks in range (search-match)"><span>Peaks</span></Tooltip>,
+      { title: <Tooltip title="Matched / total strong calculated peaks in range"><span>Peaks</span></Tooltip>,
         key: 'matched', className: 'dara-num',
         render: (_, row) => <Tooltip title={row.observed_peaks == null ? null : `${row.observed_peaks} observed peaks assigned to this phase`}>
           <span>{`${row.matched ?? '—'}/${row.expected ?? '—'}`}</span></Tooltip> },
-      { title: <Tooltip title="Lattice change that fits the peak positions best (d scale − 1); no refinement"><span>Lattice</span></Tooltip>,
+      { title: <Tooltip title="Best-fit lattice shift (d scale − 1); unrefined"><span>Lattice</span></Tooltip>,
         key: 'lattice', className: 'dara-num', render: (_, row) => latticePercent(row.lattice_scale) },
-      { title: <Tooltip title="Semi-quantitative amount by the reference intensity ratio method (I/Ic, normalised over the identified phases), no refinement. Amorphous or unidentified phases make every fraction too high.">
+      { title: <Tooltip title="RIR (I/Ic) semi-quantitative wt%, normalized over identified phases">
         <span>RIR (wt%)</span></Tooltip>,
         key: 'rir', className: 'dara-num', render: (_, row) => {
           const text = rirText(row.rir_weight_percent);
-          if (text === null) return <Tooltip title={rirComplete === false ? 'No usable line for the RIR method: the other phases are normalised among themselves' : 'Not available'}><Text type="secondary">—</Text></Tooltip>;
+          if (text === null) return <Tooltip title={rirComplete === false ? 'No usable RIR line; remaining phases normalized' : 'Unavailable'}><Text type="secondary">—</Text></Tooltip>;
           return <Tooltip title={row.rir == null ? null : `I/Ic = ${Number(row.rir).toFixed(2)}`}><span>{text}</span></Tooltip>;
         } },
-      { title: <Tooltip title={corrected ? 'Median Scherrer size of the phase’s fitted peaks, instrument broadening removed' : 'Median Scherrer size of the phase’s fitted peaks; no instrument broadening removed, so a lower bound'}>
+      { title: <Tooltip title={corrected ? 'Median instrument-corrected Scherrer size (nm)' : 'Median uncorrected Scherrer size (lower bound, nm)'}>
         <span>{corrected ? 'Crystallite size (nm)' : 'Crystallite size (nm) ≥'}</span></Tooltip>,
         key: 'size', className: 'dara-num', render: (_, row) => {
           const entry = sizes?.byPhase?.[row.name];
@@ -2111,7 +2111,7 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
       const body = await postJson(`/task/${task_id}/refine`, extra.length ? { extra_reference_ids: extra } : {});
       window.location.href = `/task/?id=${body.wf_id}`;
     } catch (error) {
-      message.error(error.message || 'The refinement could not be submitted.');
+      message.error(error.message || 'Failed to submit refinement.');
       setRefining(false);
     }
   };
@@ -2144,13 +2144,13 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
         <Button icon={<DownloadOutlined />}>Download <DownOutlined /></Button>
       </Dropdown>
       {/* Back to the Search-match workspace with this pattern: add or drop phases, then save again. */}
-      <Tooltip title="Open this pattern on the Submit page to change the accepted phases with Search-match; saving makes a new task">
+      <Tooltip title="Reopen in Search-match to edit phases (saves as new task)">
         {/* Primary outline: the filled primary next to it (Refine with Rietveld / Open refinement) stays the one main action. */}
         <Button type="primary" ghost href={`/?clone_task=${task_id}&search=1`}>Review matches</Button>
       </Tooltip>
       {/* Once refined, the refinement is the next step; refining again stays possible but secondary. */}
       {refined.length ? <Button type="primary" href={`/task/?id=${refined[refined.length - 1]}`}>{`Open refinement (Task ${refined[refined.length - 1]})`}</Button> : null}
-      <Tooltip title={refined.length ? 'Refine these phases again as another new task' : 'Refine these phases with Rietveld as a new task: refined amounts, lattice parameters and fit quality'}>
+      <Tooltip title={refined.length ? 'Submit another Rietveld refinement task' : 'Run Rietveld refinement as a new task (wt%, lattice, fit quality)'}>
         <Button type={refined.length ? 'default' : 'primary'} loading={refining} onClick={() => refine()}>{refined.length ? 'Refine again' : 'Refine with Rietveld'}</Button>
       </Tooltip>
       <TaskMoreMenu onDelete={onDelete} taskId={task_id} />
@@ -2205,7 +2205,7 @@ function TaskPage({ location }) {
         const response = await fetch(`${URL}/task/${task_id}`, { method: 'DELETE' });
         if (!response.ok) {
           const body = await response.json();
-          throw new Error(body.detail || 'Could not delete the result.');
+          throw new Error(body.detail || 'Failed to delete task.');
         }
         window.location.href = resultsHref(sampleList);
       },
@@ -2226,7 +2226,7 @@ function TaskPage({ location }) {
         throw new Error(typeof body.detail === 'string' ? body.detail : `Request failed (HTTP ${response.status})`);
       })
       .then(body => { if (!cancelled) { rememberDisplayFormulas(body?.display_formulas); setData(body); } })
-      .catch(e => { if (!cancelled) { setError(e.message || 'The task could not be loaded.'); setData(null); } });
+      .catch(e => { if (!cancelled) { setError(e.message || 'Failed to load task.'); setData(null); } });
     return () => { cancelled = true; };
   }, [mounted, task_id, statusRevision]);
 

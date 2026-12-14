@@ -217,10 +217,10 @@ function EstimateAlert({ estimate, loading, prefilter }) {
     if (candidates.cod != null) parts.push(`${candidates.cod} COD`);
     if (candidates.mp != null) parts.push(`${candidates.mp} MP`);
     // The per-database split is bookkeeping; a reached MP limit is kept (raising it changes the search).
-    message = `About ${prefilter && candidates.prefilter_expected_after != null ? candidates.prefilter_expected_after : candidates.expected_after_dedup} candidate structures`
-      + (candidates.mp_capped ? ' (Materials Project limit reached)' : '');
+    message = `~${prefilter && candidates.prefilter_expected_after != null ? candidates.prefilter_expected_after : candidates.expected_after_dedup} candidate structures`
+      + (candidates.mp_capped ? ' (MP limit reached)' : '');
   } else {
-    message = candidates.note || 'Estimated candidates unavailable';
+    message = candidates.note || 'Candidate estimate unavailable';
   }
   return (
     <Alert
@@ -231,10 +231,10 @@ function EstimateAlert({ estimate, loading, prefilter }) {
       description={(
         <div>
           {candidates.expected_after_dedup != null && candidates.note ? <div>{candidates.note}</div> : null}
-          {candidates.no_cod_formulas?.length ? <div>{`${candidates.no_cod_formulas.join(', ')}: no COD structure; ${
-            candidates.no_cod_source === 'mp' ? 'taken from Materials Project.' : 'no structure available (add a CIF or set an MP API key).'}`}</div> : null}
+          {candidates.no_cod_formulas?.length ? <div>{`${candidates.no_cod_formulas.join(', ')}: not in COD (${
+            candidates.no_cod_source === 'mp' ? 'using Materials Project' : 'add CIF or MP API key'}).`}</div> : null}
           {runtime ? (
-            <div>{`Takes about ${formatDuration(runtime.expected)} (${formatDuration(runtime.low)}–${formatDuration(runtime.high)}).`}</div>
+            <div>{`Est. runtime: ${formatDuration(runtime.expected)} (${formatDuration(runtime.low)}–${formatDuration(runtime.high)})`}</div>
           ) : null}
           {suggestions.length ? <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{suggestions.map(item => <li key={item}>{item}</li>)}</ul> : null}
         </div>
@@ -303,7 +303,7 @@ function Submission() {
   // file's suggestions (instrument, radiation, elements) are applied again on the defaults.
   const resetToDefaults = () => confirm({
     title: 'Reset to defaults?',
-    content: 'The settings of your last submission are forgotten. The loaded pattern stays.',
+    content: 'Clears saved defaults. Loaded pattern is kept.',
     okText: 'Reset', cancelText: 'Cancel',
     onOk() {
       const kept = form.getFieldsValue(['pattern_file', 'series_files', 'series_name', 'sample']);
@@ -325,7 +325,6 @@ function Submission() {
   // A stored search-match to reopen once the clone's settings are in the form: /?clone_task=ID&search=1,
   // or any identification task ({selected, background, theoretical}).
   const [reopenSearch, setReopenSearch] = useState(null);
-  const [firstRun, setFirstRun] = useState(false); // an empty database: the Tutorial is offered
   const [seriesMode, setSeriesMode] = useState(false); // several files: the per-file list replaces the pattern field
   const [grouped, setGrouped] = useState(false); // the Series switch: several files grouped as one series
   // "Identify all": {seriesId, running, rows: {file key: {state, taskId, phases, error}}}
@@ -469,7 +468,7 @@ function Submission() {
     fetch(`${URL}/task/${id}/phase-set`)
       .then(async response => {
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail || 'The phases of this task could not be loaded.');
+        if (!response.ok) throw new Error(data.detail || 'Failed to load task phases.');
         return data;
       })
       .then(data => { if (active) setPhaseSet({ id, phases: data.phases }); })
@@ -489,7 +488,7 @@ function Submission() {
     fetch(`${URL}/task/${sourceId}/rerun-settings`)
       .then(async response => {
         const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail || 'Saved input could not be loaded.');
+        if (!response.ok) throw new Error(data.detail || 'Failed to load saved settings.');
         return data;
       })
       .then(data => {
@@ -607,13 +606,13 @@ function Submission() {
     if (!form.getFieldValue('pattern_file')) { switchSeriesMode(true); return; }
     confirm({
       title: 'Switch to Series?',
-      content: 'The loaded pattern is removed; add it again among the files of the series.',
+      content: 'Clears current pattern. Re-add it in the series file list.',
       okText: 'Switch', cancelText: 'Cancel', onOk: () => switchSeriesMode(true),
     });
   };
   // Several files dropped on (or selected in) the pattern field: they all go to the per-file list.
   const takeSeveral = dropped => {
-    if (dropped.length > MAX_SERIES_FILES) message.warning(`At most ${MAX_SERIES_FILES} files: the first ${MAX_SERIES_FILES} were taken.`);
+    if (dropped.length > MAX_SERIES_FILES) message.warning(`Limit ${MAX_SERIES_FILES} files; kept first ${MAX_SERIES_FILES}.`);
     const files = dropped.slice(0, MAX_SERIES_FILES);
     batchRun.current += 1;
     const list = files.map(file => ({ uid: file.uid, name: file.name, size: file.size, type: file.type, lastModified: file.lastModified, originFileObj: file }));
@@ -640,7 +639,7 @@ function Submission() {
     body.append('pattern_file', file);
     const response = await fetch(`${URL}/pattern/inspect`, { method: 'POST', body });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || 'Could not inspect the pattern.');
+    if (!response.ok) throw new Error(data.detail || 'Pattern inspection failed.');
     return data;
   };
 
@@ -728,7 +727,7 @@ function Submission() {
   // Quick ranking: the current pattern and chemistry, without validating the whole form.
   const quickRankingRequest = () => {
     const values = form.getFieldsValue(true);
-    if (!values.pattern_file && !cloneSource) throw new Error('Upload a pattern first.');
+    if (!values.pattern_file && !cloneSource) throw new Error('No pattern loaded.');
     const body = searchMatchBody(values.pattern_file ? uploadFile(values.pattern_file) : null);
     // A rerun without a replacement file ranks the source task's stored pattern.
     if (!values.pattern_file) body.append('source_task_id', cloneSource.source_task_id);
@@ -782,12 +781,6 @@ function Submission() {
     quick.open(reopenSearch, params.get('search') === '1' ? `/task/?id=${params.get('clone_task')}` : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reopenSearch, cloneSource]);
-  useEffect(() => {
-    let active = true;
-    fetch(`${URL}/tasks?page=1&limit=1&user=`).then(response => (response.ok ? response.json() : null))
-      .then(body => { if (active && body?.total_tasks === 0) setFirstRun(true); }).catch(() => {});
-    return () => { active = false; };
-  }, []);
   const openSearchMatch = () => {
     setMsg(null); // an error of an earlier submission is not the search-match's
     setRecentElements(rememberElements(browserStorage(), checkElements(form.getFieldValue('elements')).symbols));
@@ -861,14 +854,14 @@ function Submission() {
       const mismatch = wavelengthMismatch(data.detail);
       if (mismatch && !confirmed) {
         return new Promise(resolve => Modal.confirm({
-          title: 'The selected wavelength differs from the file',
-          content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Save with the selected wavelength anyway?`,
-          okText: 'Save anyway', cancelText: "Don't save",
+          title: 'Wavelength mismatch',
+          content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Save with selected wavelength?`,
+          okText: 'Save anyway', cancelText: 'Cancel',
           onOk: () => send(true).then(resolve, failure => { setMsg(String(failure.message || failure)); resolve(false); }),
           onCancel: () => resolve(false),
         }));
       }
-      setMsg(detailMessage(data.detail, `The identification could not be saved (HTTP ${response.status}).`));
+      setMsg(detailMessage(data.detail, `Save failed (HTTP ${response.status}).`));
       return false;
     };
     try {
@@ -931,9 +924,9 @@ function Submission() {
           // Asked once for the batch: the answer holds for every file.
           wavelengthAsked = true;
           wavelengthConfirmed = await new Promise(resolve => Modal.confirm({
-            title: 'The selected wavelength differs from the file',
-            content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Identify all files with the selected wavelength anyway?`,
-            okText: 'Identify anyway', cancelText: "Don't identify", onOk: () => resolve(true), onCancel: () => resolve(false),
+            title: 'Wavelength mismatch',
+            content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Identify all files with selected wavelength?`,
+            okText: 'Identify anyway', cancelText: 'Cancel', onOk: () => resolve(true), onCancel: () => resolve(false),
           }));
           if (!wavelengthConfirmed) break;
         }
@@ -1084,7 +1077,7 @@ function Submission() {
     const send = confirmedWavelength => {
       if (confirmedWavelength) formData.set('confirm_wavelength', 'true');
       return fetch(`${URL}${seriesMode ? '/submit-series' : '/submit'}`, { method: 'POST', body: formData })
-        .then(response => response.json().catch(() => ({ detail: `The server could not take the analysis (HTTP ${response.status}).` })))
+        .then(response => response.json().catch(() => ({ detail: `Submission failed (HTTP ${response.status}).` })))
         .then(data => {
           // Once the server confirms the submission, UI follow-up failures must never be reported as a failed submission.
           if (data.message === 'submitted' && data.series_id) {
@@ -1093,7 +1086,7 @@ function Submission() {
             runAfterSuccess([
               () => writeRemembered(browserStorage(), remembered, refinementControls),
               () => rememberElements(browserStorage(), checkElements(values.elements).symbols),
-              () => message.success(`The series was submitted (${(data.task_ids || []).length} tasks).`),
+              () => message.success(`Series submitted (${(data.task_ids || []).length} tasks).`),
               ...onPage([() => leave(seriesUrl)]),
             ]);
             return false;
@@ -1140,7 +1133,7 @@ function Submission() {
               }]),
               () => (data.warnings || []).forEach(item => message.warning(item.message, 10)),
               () => (taskIds.length
-                ? message.success({ content: <>{`${taskIds.length} analyses submitted. Track them in `}<a href="/results/">Results</a>.</>, duration: 8 })
+                ? message.success({ content: <>{`${taskIds.length} analyses queued. Open `}<a href="/results/">Results</a>.</>, duration: 8 })
                 : message.success(taskId != null ? `Analysis submitted: Task ${taskId}` : 'Analysis submitted')),
             ]);
             return false;
@@ -1149,10 +1142,10 @@ function Submission() {
           if (mismatch && !confirmedWavelength) {
             // The recorded and selected wavelengths differ: ask, never silently change either.
             Modal.confirm({
-              title: 'The selected wavelength differs from the file',
-              content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Submit with the selected wavelength anyway?`,
+              title: 'Wavelength mismatch',
+              content: `${mismatch.filename ? `${mismatch.filename}: ` : ''}${mismatch.message} Submit with selected wavelength?`,
               okText: 'Submit anyway',
-              cancelText: "Don't submit",
+              cancelText: 'Cancel',
               // The dialog closes at once: a sent request cannot be taken back, so "Don't submit" is offered only before.
               onOk() {
                 setSpinning(true);
@@ -1185,22 +1178,22 @@ function Submission() {
       return done;
     }
     confirm({
-      title: !seriesMode ? `Run a long analysis${runtime ? ` (typically ${formatDuration(runtime.expected)})` : ''}?`
-        : grouped ? `Run a series of ${fileCount} patterns?` : `Run ${fileCount} analyses?`,
+      title: !seriesMode ? `Run analysis${runtime ? ` (~${formatDuration(runtime.expected)})` : ''}?`
+        : grouped ? `Run series (${fileCount} patterns)?` : `Run ${fileCount} analyses?`,
       width: 520,
       content: <dl className="dara-confirm-summary">
         <dt>Mode</dt><dd>{MODE_LABELS[values.analysis_mode]}</dd>
         <dt>{!seriesMode ? 'Pattern' : grouped ? 'Series' : 'Files'}</dt><dd>{seriesMode && grouped ? `${values.series_name}, ${fileCount} files` : patternName}</dd>
-        {seriesMode && perFileChemistry ? <><dt>Elements</dt><dd>{`From each file name${checkElements(values.elements).symbols.length
-          ? `; otherwise ${checkElements(values.elements).symbols.join(', ')}` : ''}`}</dd></>
+        {seriesMode && perFileChemistry ? <><dt>Elements</dt><dd>{`From each filename${checkElements(values.elements).symbols.length
+          ? `; fallback ${checkElements(values.elements).symbols.join(', ')}` : ''}`}</dd></>
           : checkElements(values.elements).symbols.length ? <><dt>Elements</dt><dd>{checkElements(values.elements).symbols.join(', ')}</dd></> : null}
         {splitList(values.precursor_formulas).length ? <><dt>{FORMULA_LABELS[values.analysis_mode]}</dt><dd>{splitList(values.precursor_formulas).join(', ')}</dd></> : null}
-        {estimate?.candidates?.expected_after_dedup != null ? <><dt>Candidates</dt><dd>{`about ${estimate.candidates.expected_after_dedup}`}</dd></> : null}
-        {runtime ? <><dt>Run time</dt><dd>{`${formatDuration(runtime.low)}–${formatDuration(runtime.high)}, typically ${formatDuration(runtime.expected)}${seriesMode ? ' per file' : ''}`}</dd></> : null}
+        {estimate?.candidates?.expected_after_dedup != null ? <><dt>Candidates</dt><dd>{`~${estimate.candidates.expected_after_dedup}`}</dd></> : null}
+        {runtime ? <><dt>Run time</dt><dd>{`~${formatDuration(runtime.expected)} (${formatDuration(runtime.low)}–${formatDuration(runtime.high)})${seriesMode ? ' / file' : ''}`}</dd></> : null}
         {estimate?.suggestions?.length ? <><dt>To shorten</dt><dd>{estimate.suggestions[0]}</dd></> : null}
       </dl>,
       okText: !seriesMode ? 'Run analysis' : grouped ? `Run series (${fileCount} files)` : `Run ${fileCount} analyses`,
-      cancelText: 'Not now',
+      cancelText: 'Cancel',
       onOk: go,
       onCancel: () => finish(),
     });
@@ -1208,13 +1201,6 @@ function Submission() {
   };
 
   const searchOnly = analysisMode === 'search_match';
-  // One plain sentence per mode: what it does, so the analyst can pick one.
-  const modeMessage = searchOnly ? 'Ranks reference structures by peak match, without a Rietveld fit.'
-    : analysisMode === 'reaction'
-    ? 'Predicts the products of the precursors at this temperature and atmosphere, then refines them.'
-    : analysisMode === 'known_mixture'
-      ? 'Refines only the listed phases: a phase not listed is not found.'
-      : 'Searches phase combinations and refines each with Rietveld.';
 
   const instrumentLabel = name => (instrumentDetails[name]
     ? `${instrumentDetails[name].label} — ${instrumentDetails[name].verified ? 'operator verified' : 'unverified'}`
@@ -1281,11 +1267,11 @@ function Submission() {
   const unreadable = Boolean(!seriesMode && watchedPattern && patternInspection?.error);
   const outsideNote = formulaOutside(watchedElements, watchedPrecursors);
   const quickReady = Boolean(watchedPattern || cloneSource) && !unreadable && !elementCheck.error && hasChemistry && !outsideNote;
-  const quickNote = !watchedPattern && !cloneSource ? 'Needs a pattern'
-    : unreadable ? 'The pattern could not be read'
-    : elementCheck.error ? `Fix the elements: ${elementCheck.error}`
+  const quickNote = !watchedPattern && !cloneSource ? 'No pattern loaded'
+    : unreadable ? 'Unreadable pattern'
+    : elementCheck.error ? `${elementCheck.error}`
       : outsideNote ? outsideNote
-      : !hasChemistry ? 'Needs the elements or expected formulas'
+      : !hasChemistry ? 'Enter elements or expected formulas'
         : null;
   // Once a batch saved any file it is not sent again (a second series of the same files); change the files to start over.
   const batchSaved = Object.values(batch?.rows || {}).some(entry => entry.taskId != null);
@@ -1303,7 +1289,6 @@ function Submission() {
           ['Radiation', wavelengthSummary], rangeSummary]} /> : null}
       <Container hidden={quick.shown}>
         <h1 className="dara-sr-only">New analysis</h1>
-        {firstRun ? <p className="dara-first-run">No analyses yet. Start with the <a href="/tutorial/">tutorial</a>.</p> : null}
         <Form className="dara-submit-layout" layout="vertical" form={form}
           initialValues={{
             analysis_mode: DEFAULT_MODE, temperature: 800, atmosphere: 'air', use_cod: true,
@@ -1337,9 +1322,9 @@ function Submission() {
           <div className="dara-submit-main">
             <Card name="sample" title="Sample & pattern">
               <div className="dara-field-row">
-                <Form.Item label="User" name="user" rules={[{ required: true, message: 'Please input your username.' }]}
+                <Form.Item label="User" name="user" rules={[{ required: true, message: 'Username required.' }]}
                   extra={usingRemembered && !cloneSource ? <span>
-                    Settings from your last submission.{' '}
+                    Saved defaults active.{' '}
                     <a onClick={resetToDefaults}>Reset to defaults</a>
                   </span> : null}>
                   <Input placeholder="Username" />
@@ -1349,42 +1334,42 @@ function Submission() {
                   <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} />
                 </Form.Item>
                 {!cloneSource && !loadingClone ? (
-                  <Form.Item label="Series" tooltip="For files that vary one condition, such as temperature or time: grouped, ordered and plotted together. Off: each file is a separate analysis.">
+                  <Form.Item label="Series" tooltip="Group files varying one condition (e.g., T, t) into a plotted series.">
                     <Switch checked={seriesMode && grouped} onChange={toggleSeriesMode} aria-label="Series" disabled={Boolean(batch?.running || verifying)} />
                   </Form.Item>
                 ) : null}
               </div>
-              {loadingClone ? <Alert type="info" showIcon message="Loading saved pattern and conditions..." /> : null}
+              {loadingClone ? <Alert type="info" showIcon message="Loading saved settings…" /> : null}
               {cloneSource ? (
                 <Alert type="info" showIcon message={`Copied from Task ${cloneSource.source_task_id}: ${cloneSource.filename}`} />
               ) : null}
               {seriesMode ? (
                 <>
-                  {grouped ? <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Please enter a series name.' }, { max: 120 }]}>
+                  {grouped ? <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Series name required.' }, { max: 120 }]}>
                     <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
                   </Form.Item> : null}
                   <Form.Item label="XRD patterns" name="series_files" valuePropName="fileList" getValueFromEvent={event => uniqueFiles(event?.fileList)}
-                    rules={[{ required: true, type: 'array', min: 2, message: 'Please add at least two XRD patterns.' }]}
-                    tooltip="XRDML files set the instrument and radiation from their metadata.">
+                    rules={[{ required: true, type: 'array', min: 2, message: 'At least 2 patterns required.' }]}
+                    tooltip="XRDML metadata auto-fills instrument and radiation.">
                     <Dragger multiple maxCount={MAX_SERIES_FILES} beforeUpload={() => false} onChange={info => onSeriesFilesChange({ ...info, fileList: uniqueFiles(info?.fileList) })}
                       showUploadList={!seriesRows.length} accept={PATTERN_ACCEPT}>
                       <p className="ant-upload-drag-icon"><UploadOutlined /></p>
-                      <p className="ant-upload-text">{grouped ? 'Select all measured XRD files of the series' : 'Add XRD patterns'}</p>
-                      <p className="ant-upload-hint">2 to {MAX_SERIES_FILES} files with the same format and acquisition settings</p>
+                      <p className="ant-upload-text">{grouped ? 'Drop or select series patterns' : 'Add XRD patterns'}</p>
+                      <p className="ant-upload-hint">2–{MAX_SERIES_FILES} files (same format and acquisition settings)</p>
                     </Dragger>
                   </Form.Item>
                   {seriesPreview?.error ? <Alert type="warning" showIcon message="Series order preview unavailable" description={seriesPreview.error} /> : null}
                   {/* Each file's own elements show in the Elements column and the Run card: only a file
                       that would run with other elements, or with none, is called out. */}
                   {!perFileChemistry && otherChemistry.length ? <Alert type="warning" showIcon
-                    message={`${otherChemistry.length} of ${seriesRows.length} file names point to other elements than ${usedElements.join(', ') || 'the ones entered'}`}
+                    message={`${otherChemistry.length}/${seriesRows.length} filenames specify elements outside ${usedElements.join(', ') || 'input'}`}
                     description={`${otherChemistry.map(row => `${row.filename} (${row.elements.filter(symbol => !usedElements.includes(symbol)).join(', ')})`).join('; ')}.`} /> : null}
                   {perFileChemistry && !hasChemistry && noChemistryFiles.length ? <Alert type="warning" showIcon
-                    message={`No chemistry in the name of ${noChemistryFiles.join(', ')}: enter its elements under Chemistry.`} /> : null}
+                    message={`No chemistry parsed from ${noChemistryFiles.join(', ')}; enter elements manually.`} /> : null}
                   {/* Nothing entered: there is nothing else to run with, so no switch. */}
                   {seriesRows.length && SEARCH_MODES.includes(analysisMode) && hasChemistry && (perFileChemistry || otherChemistry.length) ? <div style={{ marginBottom: 16 }}>
                     <Switch size="small" checked={perFileChemistry} onChange={setPerFileChemistry} aria-label="Use each file's own elements" />
-                    <span style={{ marginLeft: 8 }}>Use each file's own elements (from its name)</span></div> : null}
+                    <span style={{ marginLeft: 8 }}>Use elements from each filename</span></div> : null}
                   {seriesRows.length ? (
                     <div style={{ marginBottom: 16 }}>
                       <div className="dara-subhead">Files</div>
@@ -1424,8 +1409,8 @@ function Submission() {
                   ) : null}
                 </>
               ) : (
-                <Form.Item label={cloneSource ? 'Replacement pattern (optional)' : 'XRD pattern'} name="pattern_file" rules={[{ required: !cloneSource, message: 'Please upload an XRD pattern.' }]}
-                  tooltip="XRDML files set the instrument and radiation from their metadata.">
+                <Form.Item label={cloneSource ? 'Replacement pattern (optional)' : 'XRD pattern'} name="pattern_file" rules={[{ required: !cloneSource, message: 'Pattern file required.' }]}
+                  tooltip="XRDML metadata auto-fills instrument and radiation.">
                   {watchedPattern ? (
                     // After a file is chosen the drop zone gives way to the file and its scan.
                     <div className="dara-file-row">
@@ -1456,13 +1441,13 @@ function Submission() {
                 <PatternPreview points={patternInspection.preview} start={watchedThetaMin} end={watchedThetaMax} excluded={watchedExcluded} />
               </div> : null}
               {inspectingPattern ? (
-                <Alert type="info" showIcon message="Reading pattern and acquisition metadata..." />
+                <Alert type="info" showIcon message="Inspecting pattern…" />
               ) : patternInspection?.error ? (
-                <Alert type="error" showIcon message={seriesMode ? 'First file could not be read' : 'Pattern could not be read'} description={patternInspection.error} />
+                <Alert type="error" showIcon message={seriesMode ? 'First file unreadable' : 'Pattern unreadable'} description={patternInspection.error} />
               ) : patternInspection && !patternInspection.profile_suggestion ? (
                 // A suggested profile is applied and shown in its field; only a missing one needs the analyst.
                 <Alert type="warning" showIcon
-                  message={`${seriesMode ? `${patternInspection.filename || 'The first file'}: no` : 'No'} matching instrument profile. Select it under Instrument.`} />
+                  message={`${seriesMode ? `${patternInspection.filename || 'First file'}: no` : 'No'} matching instrument profile; select manually.`} />
               ) : null}
               {patternInspection && !patternInspection.error && qualityAlertItems(patternInspection).some(item => item.type !== 'info') ? (
                 <div className="dara-note-group" style={{ marginBottom: 16 }}>
@@ -1475,7 +1460,7 @@ function Submission() {
               {/* The recognised elements fill the Elements field; only words not read as chemistry need a look. */}
               {fileChemistry && !seriesMode && unrecognised.length ? (
                 <Alert type="warning" showIcon
-                  message={`Not read as chemistry from the file name: ${unrecognised.join(', ')}. Add any element they stand for.`} />
+                  message={`Unparsed filename tokens: ${unrecognised.join(', ')}.`} />
               ) : null}
             </Card>
 
@@ -1484,7 +1469,7 @@ function Submission() {
                 <Radio.Group className="dara-mode-radio" name="analysis_mode" optionType="button" buttonStyle="solid" disabled={Boolean(phaseSet) || Boolean(batch?.running)}
                   options={Object.entries(MODE_LABELS).map(([value, label]) => ({ value, label }))} />
               </Form.Item>
-              <Alert type={analysisMode === 'known_mixture' ? 'warning' : 'info'} showIcon message={modeMessage} />
+              {analysisMode === 'known_mixture' ? <Alert type="warning" showIcon message="Refines listed phases only." /> : null}
               <div className="dara-field-row wide-cells">
                 <Form.Item label="Elements" name="elements" dependencies={['precursor_formulas']}
                   rules={[
@@ -1492,7 +1477,7 @@ function Submission() {
                     // Search-match and Rietveld phase search take the same input: elements, or formulas to derive them from.
                     ({ getFieldValue }) => ({ validator: (_, value) => (SEARCH_MODES.includes(getFieldValue('analysis_mode')) && (!perFileChemistry || noChemistryFiles.length)
                       && !checkElements(value).symbols.length && !splitList(getFieldValue('precursor_formulas')).length
-                      ? Promise.reject(new Error(noChemistryFiles.length ? `Enter the elements for ${noChemistryFiles.join(', ')} (no chemistry in its name).` : 'Enter the elements, or the expected formulas.'))
+                      ? Promise.reject(new Error(noChemistryFiles.length ? `Elements required for ${noChemistryFiles.join(', ')}.` : 'Elements or expected formulas required.'))
                       : Promise.resolve()) }),
                     // A search-match ranks a listed formula whatever the elements: it must not name another element.
                     ({ getFieldValue }) => ({ validator: (_, value) => {
@@ -1500,7 +1485,7 @@ function Submission() {
                       return outside ? Promise.reject(new Error(outside)) : Promise.resolve();
                     } }),
                   ]}
-                  tooltip="Left empty, they are taken from the formulas."
+                  tooltip="Derived from formulas if left blank."
                   extra={recentElements.length ? <span className="dara-recent">Recent:{recentElements.slice(0, 5).map(set => (
                     <Button key={set.join()} type="link" size="small" onClick={() => {
                       form.setFieldsValue({ elements: set.join(', ') });
@@ -1518,13 +1503,13 @@ function Submission() {
                     {phaseSet.error
                       ? <Alert type="error" showIcon message={phaseSet.error} />
                       : <Alert type="info" showIcon
-                        message={phaseSet.phases ? phaseSetLabel(phaseSet.id, phaseSet.phases) : `Loading the phases of Task ${phaseSet.id}...`} />}
+                        message={phaseSet.phases ? phaseSetLabel(phaseSet.id, phaseSet.phases) : `Loading phases from Task ${phaseSet.id}…`} />}
                     <a onClick={clearPhaseSet}>Enter formulas instead</a>
                   </Form.Item>
                 ) : (
                   <Form.Item label={FORMULA_LABELS[analysisMode] || 'Expected formulas'}
-                    name="precursor_formulas" rules={[{ required: !SEARCH_MODES.includes(analysisMode), message: 'Please input chemical formulas.' }]}
-                    tooltip="Listed phases are always candidates. Amounts enable the mass-balance check: 2 TiO2, or TiO2:0.2004g."
+                    name="precursor_formulas" rules={[{ required: !SEARCH_MODES.includes(analysisMode), message: 'Chemical formulas required.' }]}
+                    tooltip="Always included as candidates. Optional amounts for mass balance: 2 TiO2 or TiO2:0.2004g."
                     extra={offeredFormulas ? <span className="dara-recent">From the file name:
                       <Button type="link" size="small" onClick={() => {
                         form.setFieldsValue({ precursor_formulas: offeredFormulas.join(', ') });
@@ -1559,13 +1544,13 @@ function Submission() {
                 <div className="dara-field-row wide-cells">
                   <Form.Item label="Standard formula" name="standard_formula"
                     rules={[({ getFieldValue }) => ({ validator: (_, value) => (getFieldValue('standard_wt') != null && !(value || '').trim()
-                      ? Promise.reject(new Error('Enter the formula of the standard.')) : Promise.resolve()) })]}>
+                      ? Promise.reject(new Error('Standard formula required.')) : Promise.resolve()) })]}>
                     <AutoComplete placeholder="Si" allowClear options={COMMON_STANDARDS.map(value => ({ value }))} />
                   </Form.Item>
                   <Form.Item label="Added amount (wt% of the mixture)" name="standard_wt" dependencies={['standard_formula']}
                     rules={[({ getFieldValue }) => ({ validator: (_, value) => (!(getFieldValue('standard_formula') || '').trim() ? Promise.resolve()
                       : Number.isFinite(value) && value > 0 && value < 100 ? Promise.resolve()
-                        : Promise.reject(new Error('Enter an amount between 0 and 100 wt%.'))) })]}>
+                        : Promise.reject(new Error('Amount must be 0–100 wt%.'))) })]}>
                     <InputNumber min={0} max={100} step={0.5} style={{ width: '100%' }} placeholder="10" />
                   </Form.Item>
                 </div>
@@ -1608,12 +1593,12 @@ function Submission() {
               </Form.Item>
               {/* The select already says "operator verified" or "unverified"; only an unchecked profile warns. */}
               {selected && !selected.verified && !selected.calibration
-                ? <Alert type="warning" showIcon message={`${selected.label} is not verified against a standard.`} /> : null}
+                ? <Alert type="warning" showIcon message={`${selected.label}: unverified instrument profile.`} /> : null}
               <div className="dara-field-row">
                 {!synchrotron ? (
                   <Form.Item label="Radiation" name="wavelength_lab" rules={[{ required: true }]}
                     validateStatus={wavelengthWarning ? 'warning' : undefined}
-                    help={wavelengthWarning ? `The file was recorded with ${wavelengthWarning.recorded}; you selected ${wavelengthWarning.chosen}.` : undefined}>
+                    help={wavelengthWarning ? `Wavelength mismatch: file ${wavelengthWarning.recorded}, selected ${wavelengthWarning.chosen}.` : undefined}>
                     <Select options={WAVELENGTHS.map(item => ({ value: item[0], label: `${item[0]} Kα1 (${item[1].toFixed(4)} Å)` }))} />
                   </Form.Item>
                 ) : (
@@ -1636,16 +1621,16 @@ function Submission() {
                 </Form.Item>
               </div>
               <div className="dara-field-row wide-cells">
-                <Form.Item label="2θ range (°)" tooltip="Blank uses the measured range.">
+                <Form.Item label="2θ range (°)" tooltip="Defaults to full measured range.">
                   <Space>
                     <Form.Item name="two_theta_min" noStyle><InputNumber min={0} max={180} placeholder="Start" aria-label="Analysis start angle" style={{ width: 96 }} /></Form.Item>
                     <span>to</span>
                     <Form.Item name="two_theta_max" noStyle dependencies={['two_theta_min']}
                       rules={[({ getFieldValue }) => ({ validator: (_, value) => (value != null && getFieldValue('two_theta_min') != null && value <= getFieldValue('two_theta_min')
-                        ? Promise.reject(new Error('The end angle must be above the start angle.')) : Promise.resolve()) })]}><InputNumber min={0} max={180} placeholder="End" aria-label="Analysis end angle" style={{ width: 96 }} /></Form.Item>
+                        ? Promise.reject(new Error('End angle must exceed start angle.')) : Promise.resolve()) })]}><InputNumber min={0} max={180} placeholder="End" aria-label="Analysis end angle" style={{ width: 96 }} /></Form.Item>
                   </Space>
                 </Form.Item>
-                <Form.Item label="Excluded 2θ intervals (°)" tooltip="Only for confirmed holder or artifact peaks.">
+                <Form.Item label="Excluded 2θ intervals (°)" tooltip="Exclude confirmed holder or artifact peaks.">
                   <Form.List name="excluded_ranges">
                     {(fields, { add, remove }) => (
                       <Space direction="vertical" style={{ width: '100%' }}>
@@ -1662,7 +1647,7 @@ function Submission() {
                                 // An empty row is ignored; a half-filled or reversed one is an error.
                                 const start = getFieldValue(['excluded_ranges', field.name, 0]);
                                 if (value == null) return start != null ? Promise.reject(new Error('End angle required')) : Promise.resolve();
-                                return start != null && value <= start ? Promise.reject(new Error('End must be above start')) : Promise.resolve();
+                                return start != null && value <= start ? Promise.reject(new Error('End must exceed start')) : Promise.resolve();
                               } })]}>
                               <InputNumber min={0} max={180} placeholder="End" aria-label="Excluded interval end" style={{ width: 96 }} />
                             </Form.Item>
@@ -1692,12 +1677,12 @@ function Submission() {
                 {rangeSummary ? <><dt>Range</dt><dd>{rangeSummary}</dd></> : null}
               </dl>
               {searchOnly ? null : <EstimateAlert estimate={estimate} loading={estimating} prefilter={watchedPrefilter !== false} />}
-              {noDatabase ? <Alert type="warning" showIcon message="COD and MP are both off: only library and uploaded CIFs are candidates." /> : null}
+              {noDatabase ? <Alert type="warning" showIcon message="COD and MP disabled; only library and uploaded CIFs will be searched." /> : null}
               {seriesMode ? null : <QuickRankingSummary quick={quick} />}
               {quick.shown ? null : msgAlert}
               {/* One primary action per mode. Search-match mode:
                   Search-match (one file) or Identify all (several). Rietveld modes: Run analysis, with
-                  the search-match as the secondary "check candidates first". */}
+                  search-match as the secondary action. */}
               {searchOnly ? <div className="dara-run-actions single">
                 {seriesMode ? <div>
                   <Button type="primary" size="large" block onClick={identifyAll} loading={batch?.running} disabled={!identifyReady}>
@@ -1707,7 +1692,7 @@ function Submission() {
                     ? <>{`${batchDone.filter(entry => entry.state === 'done').length} of ${batchDone.length} identified. `}
                       {!batchSaved ? 'Nothing saved.' : batch.seriesId ? <a href={`/series/?id=${encodeURIComponent(batch.seriesId)}`}>Open in Series</a>
                         : <a href="/results/">Open Results</a>}</>
-                    : 'Needs at least two files'}</p> : null}
+                    : 'At least 2 files required'}</p> : null}
                 </div> : <div>
                   <Button type="primary" size="large" block onClick={openSearchMatch} disabled={!quickReady}>
                     {quick.ranked ? 'Open search-match' : 'Search-match'}
@@ -1717,7 +1702,7 @@ function Submission() {
               </div> : <div className={`dara-run-actions${seriesMode ? ' single' : ''}`}>
                 {seriesMode ? null : <div>
                   <Button size="large" block onClick={openSearchMatch} disabled={!quickReady}>
-                    {quick.ranked ? 'Open search-match' : 'Check candidates first'}
+                    {quick.ranked ? 'Open search-match' : 'Search-match'}
                   </Button>
                   {quickNote ? <p className="dara-run-action-note">{quickNote}</p> : null}
                 </div>}
@@ -1760,7 +1745,7 @@ function Submission() {
                   </Space>
                 </Form.Item>
                 <div className="dara-field-row">
-                  <Form.Item label="MP E-hull cutoff (eV/atom)" name="mp_e_hull_cutoff" tooltip="Lower keeps fewer, more stable MP structures.">
+                  <Form.Item label="MP E-hull cutoff (eV/atom)" name="mp_e_hull_cutoff" tooltip="Maximum energy above hull for MP structures.">
                     <InputNumber min={0} max={1} step={0.01} style={{ width: '100%' }} />
                   </Form.Item>
                   <Form.Item label="Maximum MP structures" name="max_mp_structures">
@@ -1770,12 +1755,12 @@ function Submission() {
                     <InputNumber min={60} max={1200} step={30} placeholder="1200" style={{ width: '100%' }} />
                   </Form.Item>
                   <Form.Item label="Maximum analysis time (min)" name="max_analysis_minutes" hidden={searchOnly}
-                    tooltip="Then the search stops with the best result so far, marked incomplete.">
+                    tooltip="Stops search at limit and returns best partial result.">
                     <InputNumber min={5} max={720} placeholder="No limit" style={{ width: '100%' }} />
                   </Form.Item>
                 </div>
                 <Form.Item label="Candidate pre-filter" name="candidate_prefilter" valuePropName="checked" hidden={searchOnly}
-                  tooltip="Skips references whose strongest peaks are absent from the pattern.">
+                  tooltip="Skip references whose strongest peaks are absent.">
                   <Switch />
                 </Form.Item>
                 {searchOnly ? null : <RefinementControlsEditor bare value={refinementControls} onChange={setRefinementControls} />}

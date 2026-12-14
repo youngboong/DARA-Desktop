@@ -20,22 +20,20 @@ const SCHERRER_K = [
   { value: 0.94, label: 'K = 0.94' },
   { value: 1, label: 'K = 1.0' },
 ];
-const K_HELP = 'Scherrer constant for the FWHM. 0.89: spherical crystallites (the usual value); 0.94: cubic crystallites; 1.0: no crystallite shape assumed.';
-const INSTRUMENT_HELP = 'Instrument FWHM removed from each peak before Scherrer and Williamson–Hall: quadratically for Gaussian-like peaks (η < 0.5), linearly otherwise. '
-  + 'Standard curve: the Caglioti curve of a line-broadening standard measured on this instrument profile, taken at each peak\'s angle. '
-  + 'Constant FWHM: one value for all angles, remembered for this profile.';
-const WH_HELP = 'Williamson–Hall: β·cos θ = K·λ/D + ε·4·sin θ, a straight line through the fitted peaks of one phase (β: Kα1 FWHM with the instrument FWHM removed, in radians). Needs 4 or more fitted peaks over at least 30° 2θ.';
-const SIZE_HELP = 'Crystallite size and microstrain from the peak widths: a Scherrer size for each observed peak and a Williamson–Hall line per phase.';
-const CELL_HELP = 'Unit-cell refinement: least-squares lattice parameters from the Kα1 positions of the indexed observed peaks of each phase, with a zero shift, a specimen displacement or an internal-standard 2θ correction.';
-const SHIFT_HELP = 'Instrumental 2θ shift refined with the cell. Zero shift and specimen displacement are not refined together: over a lab scan they are almost fully correlated. An internal standard corrects 2θ with a phase of known cell first.';
+const K_HELP = 'Scherrer factor K (0.89 spherical, 0.94 cubic, 1.0 general)';
+const INSTRUMENT_HELP = 'Instrument FWHM subtracted before size/strain (quadratic if η < 0.5, linear otherwise). Standard curve: Caglioti FWHM(2θ); Constant: fixed value.';
+const WH_HELP = 'Williamson–Hall: β·cos θ = K·λ/D + 4ε·sin θ (requires ≥ 4 peaks spanning ≥ 30° 2θ).';
+const SIZE_HELP = 'Per-peak Scherrer size and per-phase Williamson–Hall size/strain.';
+const CELL_HELP = 'Least-squares unit-cell refinement from indexed Kα1 peak positions.';
+const SHIFT_HELP = '2θ correction model (zero shift, specimen displacement, or internal standard).';
 const FIT_NOTE_HELP = {
-  merged: 'Found closer than one FWHM to a stronger peak: fitted as that peak, which carries the FWHM',
-  overlapped: 'Overlaps its neighbours too much for a width of its own',
-  'too weak': 'The width is not determined (uncertainty above 30%)',
-  'fit failed': 'The profile fit did not converge or the width ran to a limit',
+  merged: 'Within 1 FWHM of a stronger peak; fitted together',
+  overlapped: 'Overlapped with neighbouring peak; width unresolved',
+  'too weak': 'Width uncertainty > 30%',
+  'fit failed': 'Profile fit did not converge or hit width bound',
 };
-const QUIET_NOTE = 'Single-peak estimates. The Rietveld size of each phase (instrument-corrected with the instrument profile) is the reported value.';
-const CONSTANT_NOTE = 'The instrument FWHM is one value for all angles, while the instrument broadening varies with angle, so the sizes stay approximate.';
+const QUIET_NOTE = 'Single-peak estimates; Rietveld phase sizes are the primary reported values.';
+const CONSTANT_NOTE = 'Constant instrument FWHM ignores 2θ dependence; sizes are approximate.';
 
 /** Footnote of the instrument correction the server applied (`instrument` block of the response). */
 function correctionNote(applied) {
@@ -189,7 +187,7 @@ function ObservedPeaks({ taskId, query, onResponse, active }) {
   const [filter, setFilter] = React.useState('all');
   const [body, error] = useSizeRequest(`/task/${taskId}/observed-peaks?${query}`, active, onResponse, 0);
 
-  if (error) return <Alert type="error" showIcon message="The observed peaks could not be loaded." description={error} />;
+  if (error) return <Alert type="error" showIcon message="Failed to load observed peaks." description={error} />;
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
 
   const rows = (body.rows || []).map((row, index) => ({ ...row, key: index, number: index + 1 }));
@@ -199,17 +197,17 @@ function ObservedPeaks({ taskId, query, onResponse, active }) {
     { title: '#', dataIndex: 'number', className: 'dara-num', sorter: byNumber('number') },
     { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: fixed(3) },
     { title: <Tooltip title={body.wavelength ? `Bragg's law, Kα1 of ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
-    { title: <Tooltip title="Integrated intensity of the peak fitted by EFLECH (BGMN)"><span>Intensity</span></Tooltip>, dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },
+    { title: <Tooltip title="EFLECH (BGMN) integrated peak intensity"><span>Intensity</span></Tooltip>, dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },
     { title: <Tooltip title="Relative to the strongest observed peak"><span>Rel. I (%)</span></Tooltip>, dataIndex: 'intensity_rel_percent', className: 'dara-num', sorter: byNumber('intensity_rel_percent'), render: fixed(1) },
-    { title: <Tooltip title="Kα1 full width at half maximum from a pseudo-Voigt fit of the measured peak (instrument + sample)"><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg',
+    { title: <Tooltip title="Pseudo-Voigt Kα1 FWHM (instrument + sample)"><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg',
       className: 'dara-num', sorter: byNumber('fwhm_deg'),
       render: fwhmCell },
     { title: 'Phase', key: 'phase', sorter: (a, b) => Number(Boolean(a.phase)) - Number(Boolean(b.phase)) || String(a.phase_label).localeCompare(String(b.phase_label)),
       render: (_, row) => (row.phase ? <ChemicalFormula formula={phaseText(row, labelOf)} />
         : <span style={{ color: 'var(--dara-review)' }}>{row.unexplained_class ? `Unexplained (${row.unexplained_class})` : 'Unassigned'}</span>) },
-    { title: <Tooltip title="Nearest reflection within max(0.1°, its calculated FWHM), in the database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
+    { title: <Tooltip title="Nearest reflection within max(0.1°, calc FWHM) in database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
       render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ?? <Text type="secondary">—</Text>}</span> },
-    { title: <Tooltip title="Observed − calculated 2θ of the assigned reflection"><span>Δ2θ (°)</span></Tooltip>, dataIndex: 'delta_two_theta_deg', className: 'dara-num',
+    { title: <Tooltip title="Observed − calculated 2θ"><span>Δ2θ (°)</span></Tooltip>, dataIndex: 'delta_two_theta_deg', className: 'dara-num',
       sorter: (a, b) => Math.abs(a.delta_two_theta_deg ?? 1e9) - Math.abs(b.delta_two_theta_deg ?? 1e9), render: fixed(3) },
   ];
   return <>
@@ -238,22 +236,22 @@ function fwhmCell(value, row) {
 function SizeStrain({ taskId, query, onResponse, active, reload }) {
   const labelOf = React.useContext(PhaseLabels);
   const [body, error] = useSizeRequest(`/task/${taskId}/observed-peaks?${query}`, active, onResponse, reload);
-  if (error) return <Alert type="error" showIcon message="The observed peaks could not be loaded." description={error} />;
+  if (error) return <Alert type="error" showIcon message="Failed to load observed peaks." description={error} />;
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
   const rows = (body.rows || []).map((row, index) => ({ ...row, key: index }));
   const corrected = (body.instrument?.mode ?? 'none') !== 'none';
   const sizeTitle = corrected
-    ? <Tooltip title="Scherrer estimate from this peak alone: K·λ / (β·cos θ), β the FWHM with the instrument FWHM at this angle removed"><span>Size (nm)</span></Tooltip>
-    : <Tooltip title="No instrument broadening removed: a lower bound. Choose a standard curve or a constant instrument FWHM to correct it."><span>Size (nm), uncorrected</span></Tooltip>;
+    ? <Tooltip title="Scherrer size D = K·λ / (β·cos θ) using instrument-corrected FWHM"><span>Size (nm)</span></Tooltip>
+    : <Tooltip title="Uncorrected lower bound (no instrument FWHM subtracted)"><span>Size (nm), uncorrected</span></Tooltip>;
   const columns = [
     { title: 'Phase', key: 'phase', render: phaseCell(labelOf),
       sorter: (a, b) => Number(Boolean(a.phase)) - Number(Boolean(b.phase)) || String(a.phase_label).localeCompare(String(b.phase_label)) },
-    { title: <Tooltip title="Indices of the nearest reflection, in the database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
+    { title: <Tooltip title="Nearest reflection (database setting)"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
       render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ?? <Text type="secondary">—</Text>}</span> },
     { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: fixed(3) },
-    { title: <Tooltip title="Kα1 full width at half maximum from a pseudo-Voigt fit of the measured peak (instrument + sample)"><span>FWHM (°)</span></Tooltip>,
+    { title: <Tooltip title="Pseudo-Voigt Kα1 FWHM (instrument + sample)"><span>FWHM (°)</span></Tooltip>,
       dataIndex: 'fwhm_deg', className: 'dara-num', sorter: byNumber('fwhm_deg'), render: fwhmCell },
-    ...(corrected ? [{ title: <Tooltip title="Instrument FWHM removed from this peak: the standard curve at its angle, or the constant"><span>Instr. (°)</span></Tooltip>,
+    ...(corrected ? [{ title: <Tooltip title="Subtracted instrument FWHM at this 2θ"><span>Instr. (°)</span></Tooltip>,
       dataIndex: 'instrument_fwhm_deg', className: 'dara-num', render: fixed(3) }] : []),
     { title: sizeTitle, dataIndex: 'size_nm', className: 'dara-num', sorter: byNumber('size_nm'),
       render: (value, row) => (value != null ? fixed(0)(value)
@@ -284,27 +282,27 @@ function WilliamsonHall({ taskId, query, onResponse, active, reload }) {
   const labelOf = React.useContext(PhaseLabels);
   const [body, error] = useSizeRequest(`/task/${taskId}/williamson-hall?${query}`, active, onResponse, reload);
 
-  if (error) return <Alert type="error" showIcon message="The size / strain estimates could not be loaded." description={error} />;
+  if (error) return <Alert type="error" showIcon message="Failed to load size/strain estimates." description={error} />;
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
 
   const phases = (body.phases || []).map(entry => ({ ...entry, key: entry.phase }));
-  if (!phases.length) return <Alert type="info" showIcon message="No observed peak is assigned to a phase of this fit." />;
+  if (!phases.length) return <Alert type="info" showIcon message="No observed peaks assigned to fitted phases." />;
   const columns = [
     { title: 'Phase', key: 'phase', render: (_, row) => <>
       <ChemicalFormula formula={phaseText(row, labelOf)} />
       {row.note ? <div className="dara-cell-note">{row.note}</div> : null}
     </> },
-    { title: <Tooltip title="D = K·λ / intercept of the line"><span>W–H size (nm)</span></Tooltip>, key: 'size', className: 'dara-num',
+    { title: <Tooltip title="D = K·λ / intercept"><span>W–H size (nm)</span></Tooltip>, key: 'size', className: 'dara-num',
       render: (_, row) => gated(row, `W–H size ${withEsd(row.size_nm, row.size_esd_nm, 0)} nm`, withEsd(row.size_nm, row.size_esd_nm, 0)) },
-    { title: <Tooltip title="ε = slope of β·cos θ against 4·sin θ (β = 4ε·tan θ, FWHM-based). Definitions differ: the Rietveld microstrain is BGMN's sqrt(k2)."><span>W–H strain (%)</span></Tooltip>,
+    { title: <Tooltip title="ε = slope of β·cos θ vs 4·sin θ (FWHM-based; differs from BGMN sqrt(k2))"><span>W–H strain (%)</span></Tooltip>,
       key: 'strain', className: 'dara-num',
       render: (_, row) => gated(row, `W–H strain ${withEsd(row.strain_percent, row.strain_esd_percent, 3)} %`, withEsd(row.strain_percent, row.strain_esd_percent, 3)) },
     { title: 'R²', dataIndex: 'r_squared', className: 'dara-num', render: fixed(3) },
-    { title: <Tooltip title="Assigned peaks with a fitted FWHM above the instrument FWHM; the others are left out"><span>Peaks used</span></Tooltip>, key: 'used', className: 'dara-num',
+    { title: <Tooltip title="Assigned peaks with FWHM > instrument FWHM"><span>Peaks used</span></Tooltip>, key: 'used', className: 'dara-num',
       render: (_, row) => `${row.peaks_used}${row.unresolved ? ` (${row.unresolved} left out)` : ''}` },
-    { title: <Tooltip title="Crystallite size of the Rietveld fit (BGMN GrainSize)"><span>Rietveld size (nm)</span></Tooltip>, key: 'rsize', className: 'dara-num',
+    { title: <Tooltip title="BGMN Rietveld GrainSize"><span>Rietveld size (nm)</span></Tooltip>, key: 'rsize', className: 'dara-num',
       render: (_, row) => withEsd(row.rietveld?.size_nm, row.rietveld?.size_esd_nm, 0) },
-    { title: <Tooltip title="Microstrain of the Rietveld fit: BGMN's sqrt(k2). Definitions differ from the W–H strain."><span>Rietveld strain (%)</span></Tooltip>, key: 'rstrain', className: 'dara-num',
+    { title: <Tooltip title="BGMN Rietveld microstrain sqrt(k2)"><span>Rietveld strain (%)</span></Tooltip>, key: 'rstrain', className: 'dara-num',
       render: (_, row) => withEsd(row.rietveld?.strain_percent, row.rietveld?.strain_esd_percent, 3) },
   ];
   const plotted = phases.filter(entry => entry.points.length);
@@ -361,7 +359,7 @@ function CalculatedReflections({ taskId, sel, active, widths = true }) {
     return () => { current = false; };
   }, [taskId, query, active]);
 
-  if (error) return <Alert type="error" showIcon message="The peak list could not be loaded." description={error} />;
+  if (error) return <Alert type="error" showIcon message="Failed to load peak list." description={error} />;
   // Keeps the workspace height while loading, so switching tabs does not scroll the view back up.
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin /></div>;
 
@@ -370,14 +368,14 @@ function CalculatedReflections({ taskId, sel, active, widths = true }) {
   const shown = phase ? rows.filter(row => row.phase === phase) : rows;
   const columns = [
     { title: 'Phase', key: 'phase', render: (_, row) => <ChemicalFormula formula={phaseText(row, labelOf)} /> },
-    { title: <Tooltip title="Indices in the database setting (as on cards). For a phase refined in a subgroup setting, the refined-setting indices follow in brackets."><span>hkl</span></Tooltip>, key: 'hkl',
+    { title: <Tooltip title="Database-setting hkl (refined subgroup indices in brackets)"><span>hkl</span></Tooltip>, key: 'hkl',
       render: (_, row) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{row.hkl_database_setting ? <>{row.hkl_database_setting} <Text type="secondary">{`[${row.h} ${row.k} ${row.l}]`}</Text></> : `${row.h} ${row.k} ${row.l}`}</span> },
     { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: (a, b) => a.two_theta_deg - b.two_theta_deg, render: fixed(3) },
     { title: <Tooltip title={body.wavelength ? `Wavelength: ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', render: fixed(4) },
     { title: 'Intensity', dataIndex: 'intensity', className: 'dara-num', sorter: (a, b) => a.intensity - b.intensity, render: fixed(1) },
     { title: <Tooltip title="Relative to the strongest reflection of the same phase"><span>Rel. in phase (%)</span></Tooltip>, dataIndex: 'intensity_rel_phase_percent', className: 'dara-num', render: fixed(1) },
     { title: <Tooltip title="Relative to the strongest reflection of all phases"><span>Rel. overall (%)</span></Tooltip>, dataIndex: 'intensity_rel_all_percent', className: 'dara-num', render: fixed(1) },
-    { title: <Tooltip title="Kα1 FWHM of the calculated profile. “overlapped”: the reflection merges with a neighbour, so its width was not measured. “—”: no width available."><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg', className: 'dara-num',
+    { title: <Tooltip title="Calculated Kα1 FWHM (overlapped: unresolved width)"><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg', className: 'dara-num',
       render: (value, row) => (value == null
         ? <Tooltip title={row.fwhm_note || null}><Text type="secondary">{row.fwhm_note === 'overlapped' ? 'overlapped' : '—'}</Text></Tooltip>
         : fixed(3)(value)) },

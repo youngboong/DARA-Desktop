@@ -85,11 +85,11 @@ def test_insignificant_phase_messages_are_split_by_reason():
         if c["code"] == "insignificant_phase"
     }
     assert set(cautions) == {"A_1_(cod_1)-0", "B_1_(cod_2)-0", "C_1_(cod_3)-0"}
-    assert "not clearly above its uncertainty" in cautions["A_1_(cod_1)-0"]
-    assert "not clearly above its uncertainty" in cautions["C_1_(cod_3)-0"]
+    assert "< 2σ; phase presence unconfirmed" in cautions["A_1_(cod_1)-0"]
+    assert "< 2σ; phase presence unconfirmed" in cautions["C_1_(cod_3)-0"]
     low = cautions["B_1_(cod_2)-0"]
-    assert "below 1 wt%" in low and "detection limit" in low
-    assert "uncertainty" not in low
+    assert "< 1 wt% detection limit" in low
+    assert "2σ" not in low
 
 
 def test_correlated_residuals_and_missing_peaks():
@@ -348,18 +348,16 @@ def test_classified_peaks_produce_class_specific_cautions():
     result = _caution_map(_classified(significant=2, minor=3, instrument=1, noise=4, rel=0.062))
     assert result["missing_peaks_remain"]["level"] == "info"
     assert result["missing_peaks_remain"]["message"] == (
-        "2 significant unexplained peak(s), up to 6.2% of the strongest peak, are not explained "
-        "by the fitted phases."
+        "2 significant unexplained peak(s) (max 6.2% of strongest peak)."
     )
     assert result["minor_unexplained_peaks"]["level"] == "info"
     assert result["minor_unexplained_peaks"]["message"] == (
-        "3 minor unexplained peak(s), up to 3.1% of the strongest peak, remain; they do not "
-        "affect the overall assessment."
+        "3 minor unexplained peak(s) (max 3.1% of strongest peak); excluded from verdict."
     )
     assert result["instrument_lines"]["level"] == "info"
     assert result["instrument_lines"]["message"] == (
-        "1 weak peak(s) match Cu Kβ or W Lα1 lines of strong reflections and are not counted "
-        "as unexplained."
+        "1 weak peak(s) match Cu Kβ or W Lα1 lines of strong reflections "
+        "(not counted as unexplained)."
     )
     assert _caution_map(_classified(significant=3))["missing_peaks_remain"]["level"] == "warning"
 
@@ -390,7 +388,7 @@ def test_classified_noise_only_adds_no_caution_and_hint_is_named():
 def test_legacy_diagnostics_keep_the_count_based_caution():
     legacy = _caution_map({"counts": {"missing": 4}})
     assert legacy["missing_peaks_remain"]["level"] == "warning"
-    assert legacy["missing_peaks_remain"]["message"] == "4 observed peak(s) are not explained by the fitted phases."
+    assert legacy["missing_peaks_remain"]["message"] == "4 observed peak(s) unexplained."
     assert _caution_map({"counts": {"missing": 1}, "counts_by_class": "bad"})["missing_peaks_remain"]["level"] == "info"
 
 
@@ -431,7 +429,7 @@ def test_structure_values_at_their_limit_become_a_warning():
     }
     [caution] = structure_cautions(details)
     assert caution["code"] == "structure_at_limit" and caution["level"] == "warning"
-    assert "O1 x, Y/Fe exchange (Y1-Fe1) ended at the refinement limit" in caution["message"]
+    assert "O1 x, Y/Fe exchange (Y1-Fe1) at refinement limit" in caution["message"]
     assert structure_cautions(None) == []
     old = {"P": {"structure_refinement": {"parameters": [{"name": "occ0", "state": "at_limit"}, {"name": "Ball", "state": "at_limit"}]}}}
-    assert "occupancy 1, B (all atoms) ended" in structure_cautions(old)[0]["message"]
+    assert "occupancy 1, B (all atoms) at refinement limit" in structure_cautions(old)[0]["message"]

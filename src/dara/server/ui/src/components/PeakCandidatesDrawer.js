@@ -80,7 +80,7 @@ function usePeakCandidates(taskId, selText, peaks, enabled) {
 /** "In this fit" tag, or an "In vN" button that opens that version, instead of an Add button. */
 function ExistingMark({ existing, onOpenVersion }) {
   if (existing.version && onOpenVersion) {
-    return <Tooltip title={`Already added in v${existing.version}; open it`}>
+    return <Tooltip title={`Open v${existing.version}`}>
       <Button size="small" type="link" style={{ padding: 0 }} onClick={() => onOpenVersion(existing.version)}>{existing.label}</Button>
     </Tooltip>;
   }
@@ -111,8 +111,8 @@ function CandidateList({ search, peaks, limit, previewRef, onPreview, onAdd, bus
       // The same reference can be in both lists; only the row that was clicked shows its ticks.
       const key = `${list}|${candidate.source}|${candidate.ref}`;
       const previewing = previewRef === key;
-      const disabledReason = candidate.cif_available === false ? 'The CIF file for this reference is not available locally.'
-        : busy ? 'Another re-refinement is running.' : null;
+      const disabledReason = candidate.cif_available === false ? 'Local CIF unavailable.'
+        : busy ? 'Refinement already running.' : null;
       const strength = strengthOf(candidate);
       const existing = existingOf(candidate.ref);
       return <List.Item key={`${candidate.source}|${candidate.ref}`} actions={[
@@ -131,10 +131,10 @@ function CandidateList({ search, peaks, limit, previewRef, onPreview, onAdd, bus
             {candidate.spacegroup_symbol || candidate.spacegroup_number ? <Tooltip title={candidate.spacegroup_number ? `Space group No. ${candidate.spacegroup_number}` : null}>
               <Text type="secondary">{formatSpaceGroup(candidate.spacegroup_symbol, candidate.spacegroup_number)}</Text></Tooltip> : null}
             <Tag>{SOURCE_LABEL[sourceKind(candidate.source)] || candidate.source}</Tag>
-            {strength ? <Tooltip title="Strong: explains two or more selected peaks with no contradicting reflection. Possible: explains the peaks with few contradictions; add it and compare the fits. One peak alone is at most possible: many references have a line there. Weak: only some peaks overlap, often by chance.">
+            {strength ? <Tooltip title="Strong: ≥2 peaks matched, 0 strong lines absent. Possible: matched with few absent lines (single peak max Possible). Weak: partial overlap.">
               <Tag color={strength.color}>{strength.label}</Tag>
             </Tooltip> : null}
-            {isSlowCandidate(candidate) ? <Tooltip title={`${candidate.n_lines} reflections — may take minutes`}>
+            {isSlowCandidate(candidate) ? <Tooltip title={`${candidate.n_lines} reflections (slow refinement)`}>
               <Tag color="orange">Slow</Tag>
             </Tooltip> : null}
           </Space>}
@@ -223,7 +223,7 @@ export default function PeakCandidatesDrawer({
               {previewing ? 'Hide ticks' : 'Preview ticks'}
             </Button>
             {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} />
-              : <Tooltip title={!target ? 'No local CIF is available for this reference.' : busy ? 'A re-refinement is already running.' : 'Add and refine as a new version'}>
+              : <Tooltip title={!target ? 'Local CIF unavailable.' : busy ? 'Refinement already running.' : 'Add and refine as a new version'}>
                 <span><Button size="small" disabled={!target || busy || !onAddHint} onClick={() => onAddHint(hint, target)}>Add</Button></span>
               </Tooltip>}
           </Space>
@@ -231,12 +231,12 @@ export default function PeakCandidatesDrawer({
       })}
     </div> : null}
     {autoPeaks.length ? <div aria-label="Significant unexplained peaks" style={{ marginBottom: 16 }}>
-      <Text strong style={{ display: 'block', marginBottom: 4 }}>{`Reference search for unexplained peaks ${peakList(autoPeaks)}`}</Text>
+      <Text strong style={{ display: 'block', marginBottom: 4 }}>{`Unexplained peaks (${peakList(autoPeaks)})`}</Text>
       <CandidateList list="auto" search={auto} peaks={autoPeaks} limit={AUTO_SHOWN} emptyText="No reference matched these peaks." strengthOf={autoStrength} {...listProps} />
     </div> : null}
     <Typography.Title level={5}>{peaks?.length ? `Clicked peaks ${peakList(peaks)}` : 'Clicked peaks'}</Typography.Title>
     {peaks?.length
       ? <CandidateList list="clicked" search={clicked} peaks={peaks} limit={CANDIDATES_SHOWN} emptyText="No reference matched the selected peaks." {...listProps} />
-      : <Text type="secondary">Click peaks in the plot (Shift+click adds).</Text>}
+      : <Text type="secondary">Click peaks in plot (Shift+click to multi-select).</Text>}
   </Drawer>;
 }

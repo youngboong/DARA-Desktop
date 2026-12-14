@@ -79,8 +79,8 @@ def lattice_cautions(cautions, phase_details) -> list[dict]:
         kept.append(_caution(
             "lattice_undetermined",
             "warning",
-            f"{_display_name(phase)}: lattice parameter {', '.join(parameters)} is not determined by the "
-            "data (e.s.d. larger than 1% of the value; the refinement was degenerate). This fit cannot be adopted.",
+            f"{_display_name(phase)}: undetermined lattice ({', '.join(parameters)}, "
+            "e.s.d. > 1%; singular refinement). Fit not adoptable.",
             phase,
         ))
     return kept
@@ -114,13 +114,11 @@ def fit_cautions(
     reasons = []
     if gof is not None and gof < 1.0:
         reasons.append(
-            f"Rwp is below Rexp (GOF {gof:.2f} < 1); Rexp may be overestimated "
-            "or the model may be over-parameterized."
+            f"Rwp < Rexp (GOF {gof:.2f} < 1); overestimated Rexp or over-parameterized model."
         )
     if counts_like is False:
         reasons.append(
-            "Intensities do not look like raw counts, so Rexp and GOF are not "
-            "statistically meaningful."
+            "Non-count intensity scale; Rexp and GOF require raw counts."
         )
     if reasons:
         cautions.append(_caution("rexp_unreliable", "info", " ".join(reasons)))
@@ -132,8 +130,7 @@ def fit_cautions(
             _caution(
                 "poor_fit",
                 "warning",
-                f"Fit residuals are high (Rwp {rwp_text}%, GOF {gof_text}); "
-                "review the difference curve before relying on the result.",
+                f"High residuals (Rwp {rwp_text}%, GOF {gof_text}); inspect difference curve.",
             )
         )
 
@@ -149,8 +146,8 @@ def fit_cautions(
                 _caution(
                     "insignificant_phase",
                     "warning",
-                    f"{_display_name(phase)}: {weight:.2f} wt%{esd_text} is not clearly "
-                    "above its uncertainty; its presence is not established by this fit.",
+                    f"{_display_name(phase)}: {weight:.2f} wt%{esd_text}, < 2σ; "
+                    "phase presence unconfirmed.",
                     phase,
                 )
             )
@@ -159,9 +156,8 @@ def fit_cautions(
                 _caution(
                     "insignificant_phase",
                     "warning",
-                    f"{_display_name(phase)}: {weight:.2f} wt%{esd_text} is below 1 wt%, "
-                    "near the typical detection limit of laboratory XRD, so its presence may be "
-                    "hard to confirm.",
+                    f"{_display_name(phase)}: {weight:.2f} wt%{esd_text}, "
+                    "< 1 wt% detection limit.",
                     phase,
                 )
             )
@@ -172,10 +168,8 @@ def fit_cautions(
             _caution(
                 "weights_relative",
                 "info",
-                f"Weight fractions exclude the Le Bail phase(s) "
-                f"{', '.join(_display_name(name) for name in le_bail)}: a Le Bail fit refines the "
-                "reflection intensities freely and gives no amount, so the other fractions are "
-                "relative among themselves, not absolute.",
+                f"Relative wt% only (excludes Le Bail phase(s): "
+                f"{', '.join(_display_name(name) for name in le_bail)}).",
             )
         )
 
@@ -188,8 +182,7 @@ def fit_cautions(
                 _caution(
                     "refinement_failed",
                     "warning",
-                    f"{_display_name(phase)}: refinement failed{detail}; its amount is "
-                    "not reliable.",
+                    f"{_display_name(phase)}: refinement failed{detail}; weight fraction unreliable.",
                     phase,
                 )
             )
@@ -209,8 +202,8 @@ def fit_cautions(
                 _caution(
                     "weight_uncertain",
                     "warning",
-                    f"{_display_name(phase)}: the weight fraction is uncertain "
-                    "(ambiguous identification or lattice held at the database values).",
+                    f"{_display_name(phase)}: weight fraction uncertain "
+                    "(ambiguous identification or fixed lattice).",
                     phase,
                 )
             )
@@ -224,8 +217,8 @@ def fit_cautions(
             _caution(
                 "lattice_at_bound",
                 "warning",
-                f"{_display_name(phase)}: lattice parameter {', '.join(parameters)} ended "
-                "within 10% of its refinement limit; the reference structure may not match.",
+                f"{_display_name(phase)}: lattice parameter {', '.join(parameters)} within 10% "
+                "of refinement bound; verify reference structure.",
                 phase,
             )
         )
@@ -236,8 +229,8 @@ def fit_cautions(
             _caution(
                 "correlated_residuals",
                 "info",
-                f"Durbin–Watson {durbin_watson:.2f} < 1 indicates strongly correlated "
-                "residuals; esd values are likely underestimated.",
+                f"Durbin–Watson {durbin_watson:.2f} < 1 (correlated residuals); "
+                "e.s.d. values underestimated.",
             )
         )
 
@@ -251,7 +244,7 @@ def fit_cautions(
             _caution(
                 "missing_peaks_remain",
                 "warning" if missing >= 3 else "info",
-                f"{int(missing)} observed peak(s) are not explained by the fitted phases.",
+                f"{int(missing)} observed peak(s) unexplained.",
             )
         )
     return lattice_cautions(cautions, phase_details)
@@ -279,9 +272,8 @@ def _classified_missing_cautions(diagnostics: dict, classes: dict) -> list[dict]
             _caution(
                 "missing_peaks_remain",
                 "warning" if significant >= 3 else "info",
-                f"{significant} significant unexplained peak(s), up to "
-                f"{_largest_percent(diagnostics, 'significant'):.1f}% of the strongest peak, "
-                "are not explained by the fitted phases.",
+                f"{significant} significant unexplained peak(s) "
+                f"(max {_largest_percent(diagnostics, 'significant'):.1f}% of strongest peak).",
             )
         )
     if minor >= 1:
@@ -289,9 +281,9 @@ def _classified_missing_cautions(diagnostics: dict, classes: dict) -> list[dict]
             _caution(
                 "minor_unexplained_peaks",
                 "info",
-                f"{minor} minor unexplained peak(s), up to "
-                f"{_largest_percent(diagnostics, 'minor'):.1f}% of the strongest peak, remain; "
-                "they do not affect the overall assessment."
+                f"{minor} minor unexplained peak(s) "
+                f"(max {_largest_percent(diagnostics, 'minor'):.1f}% of strongest peak); "
+                "excluded from verdict."
                 + trace_hint_sentence(
                     diagnostics.get("trace_hints"),
                     [
@@ -319,7 +311,7 @@ def _classified_missing_cautions(diagnostics: dict, classes: dict) -> list[dict]
                 "instrument_lines",
                 "info",
                 f"{instrument} weak peak(s) match {label} lines of strong reflections "
-                "and are not counted as unexplained.",
+                "(not counted as unexplained).",
             )
         )
     return out
@@ -346,9 +338,8 @@ def broad_background_caution(info: dict | None) -> dict | None:
     return _caution(
         "broad_background",
         "info",
-        f"The background contains a broad hump about {width:.0f}° wide; weight fractions "
-        "refer to the crystalline phases in the model only, and amorphous content is not "
-        "quantified.",
+        f"Broad background hump (~{width:.0f}° wide); wt% normalized to crystalline phases only "
+        "(amorphous content unquantified).",
         None,
     )
 
@@ -375,8 +366,8 @@ def search_cautions(candidate_summary: dict | None, search_summary: dict | None)
             _caution(
                 "references_unavailable",
                 "warning",
-                f"{count} COD reference structure{'s' if count != 1 else ''} could not be "
-                f"downloaded and {'were' if count != 1 else 'was'} not considered.",
+                f"{count} COD reference{'s' if count != 1 else ''} failed to download "
+                f"and {'were' if count != 1 else 'was'} skipped.",
             )
         )
 
@@ -386,8 +377,8 @@ def search_cautions(candidate_summary: dict | None, search_summary: dict | None)
             _caution(
                 "mp_offline_cache",
                 "warning",
-                f"Materials Project was unreachable; only the {offline} structure"
-                f"{'s' if offline != 1 else ''} cached earlier {'were' if offline != 1 else 'was'} considered.",
+                f"Materials Project unreachable; used {offline} cached structure"
+                f"{'s' if offline != 1 else ''} only.",
             )
         )
 
@@ -406,9 +397,8 @@ def search_cautions(candidate_summary: dict | None, search_summary: dict | None)
             _caution(
                 "screening_timed_out",
                 "warning",
-                f"{len(timed_out)} reference structure(s) exceeded the screening time limit "
-                f"and were not considered: {names}. If one of them is expected, refine it "
-                "with Known-phase refinement.",
+                f"{len(timed_out)} reference structure(s) exceeded screening timeout "
+                f"and were skipped: {names}. Use Known-phase refinement if expected.",
             )
         )
 
@@ -432,8 +422,7 @@ def search_cautions(candidate_summary: dict | None, search_summary: dict | None)
             _caution(
                 "search_incomplete",
                 "warning",
-                f"The analysis stopped at its time limit{limit} during {where}; the result "
-                "is the best found by then and may be incomplete.",
+                f"Stopped at time limit{limit} during {where}; best result found so far (incomplete).",
             )
         )
 
@@ -445,9 +434,8 @@ def search_cautions(candidate_summary: dict | None, search_summary: dict | None)
             _caution(
                 "prefilter_applied",
                 "info",
-                f"{excluded} of {_count(prefilter.get('before'))} candidate references were "
-                "skipped by the pre-filter because their strongest calculated peaks were not "
-                "found in the pattern.",
+                f"{excluded} of {_count(prefilter.get('before'))} candidate references skipped "
+                "by pre-filter (strongest calculated peaks absent).",
             )
         )
     return cautions
@@ -665,8 +653,7 @@ def structure_cautions(phase_details) -> list[dict]:
                 _caution(
                     "structure_at_limit",
                     "warning",
-                    f"{_display_name(phase)}: {', '.join(names)} ended at the refinement limit; "
-                    "these structure values are not determined by the data.",
+                    f"{_display_name(phase)}: {', '.join(names)} at refinement limit (undetermined).",
                     phase,
                 )
             )

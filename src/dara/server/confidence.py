@@ -248,7 +248,7 @@ def sample_displacement(lst_data, instrument_profile: str | None) -> dict:
         "at_bound": False,
         "level": "unknown",
         "convention": DISPLACEMENT_CONVENTION,
-        "message": "Refined specimen displacement is not available for this result.",
+        "message": "Refined specimen displacement unavailable.",
     }
     if eps2 is None:
         return result
@@ -275,24 +275,22 @@ def sample_displacement(lst_data, instrument_profile: str | None) -> dict:
     result["level"] = level
     if radius is None:
         result["message"] = (
-            f"Refined EPS2 = {eps2:.5f} (2θ shift {shift:+.3f}° at 30° 2θ); the goniometer "
-            "radius of this profile is not known, so no displacement in mm is given."
+            f"Refined EPS2 = {eps2:.5f} (2θ shift {shift:+.3f}° at 30° 2θ); "
+            "goniometer radius unknown for this profile."
         )
         return result
     base = f"Refined specimen displacement: {eps2 * radius:+.2f} mm (EPS2 = {eps2:.5f})"
     if level in {"ok", "info"}:
         message = base + "."
     elif level == "warning":
-        message = base + " is large; check specimen height and the selected instrument profile."
+        message = base + " is large; verify specimen height and instrument profile."
     elif at_bound:
         message = (
-            base + " reached the refinement limit; peak positions, lattice parameters and "
-            "phase identification may be biased."
+            base + " reached refinement limit; peak positions and lattice parameters unreliable."
         )
     else:
         message = (
-            base + " is very large; peak positions, lattice parameters and phase "
-            "identification may be biased."
+            base + " is excessive; peak positions and lattice parameters unreliable."
         )
     result["message"] = message
     return result
@@ -411,8 +409,8 @@ def _sibling_info(target: CandidateEvidence, phase: str) -> dict | None:
                 message = f"Polymorph of {label}."
             else:
                 message = (
-                    f"Same compound as {label} ({_sg_text(other_number)}); the split of its "
-                    "amount between the two entries is not reliable."
+                    f"Same compound as {label} ({_sg_text(other_number)}); "
+                    "weight split between entries unreliable."
                 )
             best = {"kind": kind, "phase": other, "message": message}
     return best
@@ -712,33 +710,29 @@ def _phase_assessment(target: CandidateEvidence, phase: str, displayed) -> dict:
         lead.append(sibling["message"])
     if level == "ambiguous" and major:
         tail.append(
-            f"{_label(phase)} carries {weight:.1f} wt% but its identification is ambiguous; "
-            "the amount is uncertain."
+            f"{_label(phase)} ({weight:.1f} wt%): identification ambiguous; weight fraction uncertain."
         )
     elif weight_flag == "uncertain" and fixed_lattice and not duplicate:
         tail.append(
-            f"The lattice was held at the database values; the amount ({weight:.1f} wt%) "
-            "is uncertain."
+            f"Lattice fixed at reference values; weight fraction ({weight:.1f} wt%) uncertain."
         )
     if sibling is not None and sibling["kind"] == "polymorph":
         tail.append(sibling["message"])
 
     reasons: list[str] = []
     if at_bound:
-        reasons.append("A lattice parameter ended at its refinement limit.")
+        reasons.append("Lattice parameter at refinement limit.")
     if weight is not None and weight < MIN_WEIGHT_PERCENT:
         reasons.append(f"Weight fraction {weight:.1f} wt% is below {MIN_WEIGHT_PERCENT:g} wt%.")
     if sigma is not None and sigma < SIGMA_CONFIDENT:
-        reasons.append(
-            f"Weight fraction is {sigma:.1f} times its estimated standard deviation."
-        )
+        reasons.append(f"Weight fraction {sigma:.1f}σ (< {SIGMA_CONFIDENT:g}σ).")
     if presence is not None and presence < PRESENCE_CONFIDENT:
         reasons.append(f"Present in {containing} of {n_candidates} candidate models.")
     if alternative is not None:
         number = alternative["candidate_number"]
         who = f"Candidate {number}" if number is not None else "An alternative candidate"
         reasons.append(
-            f"{who} without this phase fits almost as well "
+            f"{who} without this phase gives comparable fit "
             f"(Rwp {alternative['rwp']:.2f}% vs {target.rwp:.2f}%)."
         )
     model_note = None
@@ -747,10 +741,8 @@ def _phase_assessment(target: CandidateEvidence, phase: str, displayed) -> dict:
         who = f"Candidate {number}" if number is not None else "An alternative candidate"
         kind = "polymorph" if model_alt["polymorph"] else "structure model"
         model_note = (
-            f"{who} fits almost as well (Rwp {model_alt['rwp']:.2f}% vs {target.rwp:.2f}%) "
-            f"with a different {kind} of this phase (space group "
-            f"{model_alt['spacegroup_number']} instead of {model_alt['own_spacegroup_number']}); "
-            "the compound itself is present in both."
+            f"{who} gives comparable fit (Rwp {model_alt['rwp']:.2f}% vs {target.rwp:.2f}%) "
+            f"with another {kind} (SG {model_alt['spacegroup_number']} vs {model_alt['own_spacegroup_number']})."
         )
         reasons.append(model_note)
     if hamilton is not None and not hamilton["significant"]:
@@ -1012,7 +1004,7 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
     elif timed:
         check.append(f"{timed} reference structure(s) timed out during screening.")
     if summary.get("stopped_early"):
-        check.append("The search stopped at its time limit; the result may be incomplete.")
+        check.append("Search stopped at time limit (incomplete).")
     no_structure = [
         f"{known_phases.not_detected_text(entry)}."
         for entry in summary.get("known_phases") or []

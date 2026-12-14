@@ -36,8 +36,8 @@ function CurvePlot({ curve }) {
 function CurveReport({ curve, fresh }) {
   const verdict = curve.usable
     ? <Alert type="success" showIcon style={{ width: '100%' }} message={fresh ? 'Usable: stored for this profile' : `Stored curve: ${curveText(curve)}`}
-      description="Observed-peak sizes and Williamson–Hall of tasks with this profile and radiation use it by default." />
-    : <Alert type="warning" showIcon style={{ width: '100%' }} message="Not usable: nothing was stored" description={curve.reason} />;
+      description="Applied by default to Scherrer and Williamson–Hall calculations for this profile and radiation." />
+    : <Alert type="warning" showIcon style={{ width: '100%' }} message="Unusable curve; not stored" description={curve.reason} />;
   const rows = [
     ['U', esdText(curve.u, curve.u_esd)], ['V', esdText(curve.v, curve.v_esd)], ['W', esdText(curve.w, curve.w_esd)],
     ['Peaks used', curve.peak_count ?? '—'], ['RMS (°)', curve.rms_deg == null ? '—' : Number(curve.rms_deg).toFixed(4)],
@@ -82,13 +82,13 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
     return () => { current = false; };
   }, [open, profile]);
   const measure = async () => {
-    if (!file) { setError('Select the measured pattern of the standard.'); return; }
+    if (!file) { setError('Select a standard pattern file.'); return; }
     const data = new FormData();
     data.append('standard', standard); data.append('wavelength', radiation); data.append('pattern_file', file);
     setBusy(true); setError('');
     try {
       const response = await fetch(curveUrl(profile), { method: 'POST', body: data });
-      if (!response.ok) throw new Error(await detail(response, 'Check the standard and the pattern file.'));
+      if (!response.ok) throw new Error(await detail(response, 'Invalid standard or pattern file.'));
       const curve = await response.json();
       setResult(curve); setMeasuring(false);
       if (curve.stored) { setStored(curve); onChange?.(curve); }
@@ -106,24 +106,23 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
   const footer = measuring
     ? [<Button key="cancel" onClick={shown ? () => setMeasuring(false) : onClose}>{shown ? 'Back' : 'Cancel'}</Button>,
       <Button key="measure" type="primary" loading={busy} onClick={measure}>Measure curve</Button>]
-    : [stored ? <Popconfirm key="remove" title="Remove the FWHM curve of this profile? Sizes then use a constant FWHM or no correction."
+    : [stored ? <Popconfirm key="remove" title="Remove FWHM curve for this profile? Sizes will fall back to constant FWHM or uncorrected."
       okText="Remove" okButtonProps={{ danger: true }} onConfirm={remove}><Button danger disabled={busy}>Remove curve</Button></Popconfirm> : null,
     <Button key="again" onClick={() => { setMeasuring(true); setError(''); }}>Measure again…</Button>,
     <Button key="close" type="primary" onClick={onClose}>Close</Button>].filter(Boolean);
   return <Modal title={`Instrument FWHM curve of ${profileLabel}`} open={open} width={600} onCancel={onClose} footer={stored === undefined ? null : footer} destroyOnClose>
     <p className="dara-footnote" style={{ marginBottom: 12 }}>
-      Measure a line-broadening standard (LaB6, Si or corundum: large, strain-free crystallites); each sample peak is then corrected
-      with the instrument width at its own angle.
+      Fit a Caglioti FWHM(2θ) curve from a line-broadening standard (LaB₆, Si, or Al₂O₃).
     </p>
     {stored === undefined ? <Spin /> : null}
     {measuring ? <div className="dara-toolbar" style={{ alignItems: 'flex-end' }}>
       <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }} options={STANDARDS} /></label>
       <label>Radiation<br /><Select aria-label="Radiation of the standard pattern" value={radiation} onChange={setRadiation} style={{ width: 90 }}
         options={RADIATIONS.map(value => ({ value, label: value }))} /></label>
-      <label>Measured pattern of the standard<br /><input aria-label="Standard pattern file" type="file" onChange={event => setFile(event.target.files[0] || null)} /></label>
+      <label>Standard pattern<br /><input aria-label="Standard pattern file" type="file" onChange={event => setFile(event.target.files[0] || null)} /></label>
     </div> : null}
     {!measuring && shown ? <CurveReport curve={shown} fresh={Boolean(result)} /> : null}
-    {result && !result.usable && stored ? <Text type="secondary" className="dara-footnote">{`The stored curve (${curveText(stored)}) is unchanged.`}</Text> : null}
+    {result && !result.usable && stored ? <Text type="secondary" className="dara-footnote">{`Stored curve (${curveText(stored)}) unchanged.`}</Text> : null}
     {error ? <Alert type="error" showIcon message={error} style={{ marginTop: 8 }} /> : null}
   </Modal>;
 }

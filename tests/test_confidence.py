@@ -218,7 +218,7 @@ def test_alternative_within_rwp_tolerance_makes_phase_ambiguous():
     alternative = phase_b["evidence"]["alternative"]
     assert alternative["candidate_number"] == 2 and alternative["delta_rwp"] == pytest.approx(0.3)
     assert alternative["replaced_by"] == [cf._label(C)]
-    assert "Candidate 2 without this phase fits almost as well (Rwp 7.90% vs 7.60%)." in phase_b["reasons"]
+    assert "Candidate 2 without this phase gives comparable fit (Rwp 7.90% vs 7.60%)." in phase_b["reasons"]
     # A is also in the near candidate -> no alternative for A
     assert block["phases"][A]["evidence"]["alternative"] is None
     # Beyond max(0.5, 5%) -> no longer an alternative
@@ -231,7 +231,7 @@ def test_weak_phase_rules_and_expert_overall():
     block = _evaluate(target, [])
     weak = block["phases"][B]
     assert weak["level"] == "weak" and weak["label"] == "Weak evidence"
-    assert "Weight fraction is 1.6 times its estimated standard deviation." in weak["reasons"]
+    assert "Weight fraction 1.6σ (< 3σ)." in weak["reasons"]
     assert block["overall"]["level"] == "expert"
     assert block["overall"]["reasons"][0] == f"Weak evidence for {cf._label(B)} (8.0 wt%)."
 
@@ -246,7 +246,7 @@ def test_weak_phase_rules_and_expert_overall():
     block = _evaluate(bound, [])
     assert block["phases"][A]["level"] == "weak"
     assert block["phases"][A]["evidence"]["lattice_at_bound"] is True
-    assert block["phases"][A]["reasons"][0] == "A lattice parameter ended at its refinement limit."
+    assert block["phases"][A]["reasons"][0] == "Lattice parameter at refinement limit."
 
 
 def test_overall_expert_criteria():
@@ -480,7 +480,7 @@ def test_setting_and_subgroup_variants_do_not_make_a_phase_ambiguous():
     model = block["phases"][Y_IA3]["evidence"]["structure_model_alternative"]
     assert model["spacegroup_number"] == 199 and model["own_spacegroup_number"] == 206
     assert model["polymorph"] is False and model["candidate_number"] == 2
-    assert any("different structure model" in r and "present in both" in r
+    assert any("another structure model" in r and "SG 199 vs 206" in r
                for r in block["phases"][Y_IA3]["reasons"])
     hematite = block["phases"][FE_167]["evidence"]["structure_model_alternative"]
     assert hematite["spacegroup_number"] == 166
@@ -504,7 +504,7 @@ def test_different_crystal_family_is_a_polymorph_ambiguity():
     assert phase["evidence"]["structure_model_alternative"]["polymorph"] is True
     assert phase["level"] == "ambiguous"
     assert phase["evidence"]["alternative"] is None  # TiO2 is still present in the alternative
-    assert any("different polymorph" in reason for reason in phase["reasons"])
+    assert any("another polymorph" in reason for reason in phase["reasons"])
     assert not any("without this phase" in reason for reason in phase["reasons"])
 
 
@@ -828,7 +828,7 @@ def test_ambiguous_major_phase_is_uncertain_and_asks_for_a_check():
     phase = block["phases"][A]
     assert phase["level"] == "ambiguous"
     assert phase["weight_flag"] == "uncertain"
-    assert any("carries 29.0 wt% but its identification is ambiguous" in r for r in phase["reasons"])
+    assert any("(29.0 wt%): identification ambiguous" in r for r in phase["reasons"])
     assert block["overall"]["level"] != "high"
     small = _evidence("final", {A: (10.0, 0.5), B: (90.0, 0.5)}, 7.0)
     assert _evaluate(small, [small, other])["phases"][A]["weight_flag"] is None

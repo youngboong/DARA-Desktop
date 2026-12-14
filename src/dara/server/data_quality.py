@@ -55,8 +55,7 @@ def pattern_quality(
         add(
             "negative_or_nan",
             "warning",
-            f"{bad} point(s) have negative or non-finite intensity; "
-            "they may distort background and Rexp.",
+            f"{bad} point(s) with negative or non-finite intensity; affects background and Rexp.",
         )
 
     steps = np.diff(finite_angles)
@@ -65,7 +64,7 @@ def pattern_quality(
         add(
             "nonmonotonic",
             "warning",
-            f"2θ values are not strictly increasing ({non_increasing} step(s) ≤ 0).",
+            f"Non-monotonic 2θ axis ({non_increasing} step(s) ≤ 0).",
         )
 
     positive_steps = steps[steps > 0]
@@ -74,8 +73,7 @@ def pattern_quality(
         add(
             "coarse_step",
             "warning",
-            f"Median 2θ step is {median_step:.3f}° (> 0.05°); "
-            "narrow peaks may be under-sampled.",
+            f"Coarse 2θ step ({median_step:.3f}° > 0.05°); narrow peaks under-sampled.",
         )
 
     span = float(finite_angles.max() - finite_angles.min()) if finite_angles.size else None
@@ -83,7 +81,7 @@ def pattern_quality(
         add(
             "short_range",
             "warning",
-            f"Measured 2θ span is only {span:.1f}°; phase identification may be ambiguous.",
+            f"Short 2θ span ({span:.1f}° < 25°); limits phase discrimination.",
         )
 
     snr_db = None
@@ -99,15 +97,14 @@ def pattern_quality(
         add(
             "low_snr",
             "warning",
-            f"Estimated signal-to-noise is low ({snr_db:.0f} dB); weak phases may be missed.",
+            f"Low SNR ({snr_db:.0f} dB); minor phases below detection threshold.",
         )
 
     if not intensities_look_like_counts(intensities, intensity_unit):
         add(
             "not_counts",
             "info",
-            "Intensities look like count rates or normalized values, not raw counts; "
-            "Rexp/GOF assume counting statistics and may be misleading.",
+            "Non-count intensity scale (cps or normalized); Rexp and GOF require raw counts.",
         )
 
     stats = {

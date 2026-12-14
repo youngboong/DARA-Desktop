@@ -1227,10 +1227,7 @@ def _wavelength_mismatch(pattern, pattern_path: Path, wavelength: str) -> dict |
         return None
     return {
         "code": "wavelength_mismatch",
-        "message": (
-            f"The file records a wavelength of {recorded:.4f} Å, but {selected:.4f} Å "
-            "is selected. A mismatch shifts all calculated peak positions."
-        ),
+        "message": f"Wavelength mismatch: file records {recorded:.4f} Å, selected {selected:.4f} Å.",
         "recorded_angstrom": recorded,
         "selected_angstrom": selected,
     }

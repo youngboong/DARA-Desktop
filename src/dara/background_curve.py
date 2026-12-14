@@ -140,8 +140,8 @@ def shift_caution(shift, two_theta=None) -> str | None:
         return None
     where = f" (largest at {float(two_theta):.2f}°)" if two_theta is not None else ""
     return (
-        f"The fitted background differs from the user-defined curve by up to {float(shift):.0%}"
-        f"{where}; the curve is probably too high or too low there. Check it against the data."
+        f"Fitted background deviates from manual curve by {float(shift):.0%}{where}; "
+        "inspect anchor points."
     )
 
 

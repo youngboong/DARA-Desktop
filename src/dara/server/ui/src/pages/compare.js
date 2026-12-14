@@ -19,7 +19,7 @@ const Plotly = Loadable({
   // RefinementPlotly registers scatter only; the map adds the heatmap trace to the same Plotly core here.
   loader: () => Promise.all([import('../components/RefinementPlotly'), import('plotly.js/lib/core'), import('plotly.js/lib/heatmap')])
     .then(([component, core, heatmap]) => { (core.default || core).register([heatmap.default || heatmap]); return component; }),
-  loading: ({ timedOut }) => timedOut ? <Alert type="error" message="Could not load the plot. Refresh to retry." /> : <Spin />,
+  loading: ({ timedOut }) => timedOut ? <Alert type="error" message="Plot failed to load. Refresh to retry." /> : <Spin />,
   timeout: 20000,
 });
 
@@ -203,7 +203,7 @@ function MeasuredComparePage({ location }) {
     } };
   }
   const overlapNote = view === 'map' && map?.grid.differs
-    ? `The measured 2θ ranges differ: the map shows only their common range ${map.grid.range[0].toFixed(2)}–${map.grid.range[1].toFixed(2)}°.`
+    ? `2θ ranges differ; showing common range ${map.grid.range[0].toFixed(2)}–${map.grid.range[1].toFixed(2)}°.`
     : null;
 
   const crumb = seriesId ? { href: `/series/?id=${encodeURIComponent(seriesId)}`, text: 'Series' }
@@ -217,18 +217,18 @@ function MeasuredComparePage({ location }) {
         </Tooltip> : null}</Space>
       {loading ? <Spin /> : null}
       {!loading && patterns.length < 2 ? (errors.length ? <div className="dara-empty" role="alert">
-        <h3>The patterns could not be loaded</h3>
+        <h3>Failed to load patterns</h3>
         <ul className="dara-error-list">{errors.map(error => <li key={error}>{error}</li>)}</ul>
         <div className="dara-empty-actions"><Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry</Button>
           <Button href={crumb.href}>{`Back to ${crumb.text}`}</Button></div>
       </div> : <div className="dara-empty">
-        <h3>Nothing to compare yet</h3>
-        <p>Select at least two completed tasks in Results to compare their measured patterns.</p>
-        <div className="dara-empty-actions"><Button type="primary" href={crumb.href}>{`Go to ${crumb.text}`}</Button><Button href="/">Submit a pattern</Button></div>
+        <h3>No patterns selected</h3>
+        <p>Select 2–20 completed tasks in Results.</p>
+        <div className="dara-empty-actions"><Button type="primary" href={crumb.href}>{`Go to ${crumb.text}`}</Button><Button href="/">Submit pattern</Button></div>
       </div>) : null}
       {ready ? errors.map(error => <Alert key={error} type="error" message={error} showIcon />) : null}
-      {ready && (wavelengths.size > 1 || missingRadiation) && patterns.length > 1 && <Alert type="warning" showIcon message="Check the radiation before comparing peak positions." description="The saved analysis wavelengths differ or are not recorded for every sample." />}
-      {ready && patterns.some(pattern => pattern.dropped_points > 0) && <Alert type="warning" showIcon message="Non-finite points were omitted from the comparison view." />}
+      {ready && (wavelengths.size > 1 || missingRadiation) && patterns.length > 1 && <Alert type="warning" showIcon message="Wavelength mismatch or missing" description="Saved wavelengths differ or are missing across selected patterns." />}
+      {ready && patterns.some(pattern => pattern.dropped_points > 0) && <Alert type="warning" showIcon message="Non-finite intensity points omitted." />}
       {ready && <div className="dara-toolbar" style={{ marginBottom: 0 }}>
         {patterns.length > 1 ? <div className="dara-toolbar-group">
           <Radio.Group size="small" optionType="button" aria-label="Comparison view" value={view} options={VIEWS}
@@ -248,7 +248,7 @@ function MeasuredComparePage({ location }) {
             <Select size="small" aria-label={`Pattern ${name}`} value={pair[index]} style={{ width: 220 }} dropdownMatchSelectWidth={false}
               onChange={value => setPair(previous => (index ? [previous[0], value] : [value, previous[1]]))}
               options={patterns.map(pattern => ({ value: pattern.task_id, label: shortName(pattern) }))} /></label>)}
-          <label className="dara-toolbar-item"><Tooltip title="Difference = A − k·B. Auto: the k that minimises Σ(A − k·B)²."><span>k</span></Tooltip>
+          <label className="dara-toolbar-item"><Tooltip title="A − k·B (Auto minimizes Σ(A − k·B)²)"><span>k</span></Tooltip>
             <InputNumber size="small" aria-label="Scale factor of B" min={0} step={0.05} value={difference ? Number(difference.k.toPrecision(5)) : null}
               disabled={scale === 'auto'} onChange={value => setScale(Number.isFinite(value) ? value : 1)} style={{ width: 96 }} /></label>
           <Checkbox checked={scale === 'auto'} onChange={event => setScale(event.target.checked ? 'auto' : Number((difference?.k ?? 1).toPrecision(5)))}>Auto</Checkbox>
@@ -266,9 +266,9 @@ function MeasuredComparePage({ location }) {
         </div>
       </div>}
       {overlapNote ? <Typography.Text className="dara-footnote">{overlapNote}</Typography.Text> : null}
-      {view === 'map' && patterns.length > 1 && !map ? <Alert type="warning" showIcon message="The measured 2θ ranges do not overlap: there is no common range to map." /> : null}
-      {ready && view === 'difference' && pair[0] === pair[1] ? <Alert type="info" showIcon message="Choose two different patterns for A and B." /> : null}
-      {view === 'difference' && difference && !difference.x.length ? <Alert type="warning" showIcon message="A and B do not overlap in 2θ." /> : null}
+      {view === 'map' && patterns.length > 1 && !map ? <Alert type="warning" showIcon message="No overlapping 2θ range to map." /> : null}
+      {ready && view === 'difference' && pair[0] === pair[1] ? <Alert type="info" showIcon message="Select two distinct patterns for A and B." /> : null}
+      {view === 'difference' && difference && !difference.x.length ? <Alert type="warning" showIcon message="No 2θ overlap between A and B." /> : null}
       {ready && plot && <Plotly
         data={plot.data}
         layout={{

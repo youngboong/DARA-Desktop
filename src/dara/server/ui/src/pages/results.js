@@ -34,7 +34,7 @@ const tagSummary = word => omitted => `${word} (${omitted.length})`;
 
 async function fetchList(query, signal) {
   const response = await fetch(`${URL}/tasks?${query}`, { signal });
-  if (!response.ok) throw await responseError(response, 'The task list could not be loaded');
+  if (!response.ok) throw await responseError(response, 'Failed to load task list');
   return response.json();
 }
 
@@ -174,7 +174,7 @@ function ResultsPage({ location }) {
   const deleteTask = async taskId => {
     try {
       const response = await fetch(`${URL}/task/${taskId}`, { method: 'DELETE' });
-      if (!response.ok) throw await responseError(response, 'The task could not be deleted');
+      if (!response.ok) throw await responseError(response, 'Failed to delete task');
       message.success(`Task ${taskId} deleted.`);
       setSelected(view.selected.filter(id => id !== taskId));
       reload();
@@ -185,7 +185,7 @@ function ResultsPage({ location }) {
   const stopTask = async entry => {
     try {
       await postJson(`/task/${entry.fw_id}/cancel`, {});
-      message.success(entry.state === 'READY' ? `Task ${entry.fw_id} removed from the queue.` : `Task ${entry.fw_id} is stopping.`);
+      message.success(entry.state === 'READY' ? `Task ${entry.fw_id} removed from queue.` : `Stopping task ${entry.fw_id}.`);
       reload();
     } catch (error) {
       message.error(errorText(error));
@@ -197,8 +197,8 @@ function ResultsPage({ location }) {
     const remedy = entry.state === 'FIZZLED' ? entry.error_summary?.remedy?.label : null;
     return {
       items: [
-        ...(active ? [] : [{ key: 'rerun', label: <a href={`/?clone_task=${entry.fw_id}`}>Rerun with these settings…</a> }]),
-        ...(retryable(entry) ? [{ key: 'retry', icon: <ReloadOutlined />, label: 'Retry with the same settings' }] : []),
+        ...(active ? [] : [{ key: 'rerun', label: <a href={`/?clone_task=${entry.fw_id}`}>Rerun with settings…</a> }]),
+        ...(retryable(entry) ? [{ key: 'retry', icon: <ReloadOutlined />, label: 'Retry (same settings)' }] : []),
         ...(remedy ? [{ key: 'retry-fix', label: `Retry with fix (${remedy})` }] : []),
         ...(entry.state === 'READY' ? [{ key: 'stop', icon: <StopOutlined />, label: 'Remove from queue' }] : []),
         ...(entry.state === 'RUNNING' ? [{ key: 'stop', icon: <StopOutlined />, label: 'Stop' }] : []),
@@ -208,17 +208,17 @@ function ResultsPage({ location }) {
       onClick: ({ key }) => {
         if (key === 'retry') retryTask(entry.fw_id, false);
         if (key === 'retry-fix') Modal.confirm({
-          title: `Retry task ${entry.fw_id} with the suggested fix (${remedy})?`,
+          title: `Retry task ${entry.fw_id} with fix (${remedy})?`,
           okText: 'Retry with fix', cancelText: 'Cancel',
           onOk: () => retryTask(entry.fw_id, true),
         });
         if (key === 'stop') Modal.confirm({
-          title: entry.state === 'READY' ? `Remove task ${entry.fw_id} from the queue?` : `Stop task ${entry.fw_id}?`,
-          okText: entry.state === 'READY' ? 'Remove from queue' : 'Stop', okButtonProps: { danger: true }, cancelText: 'Keep running',
+          title: entry.state === 'READY' ? `Remove task ${entry.fw_id} from queue?` : `Stop task ${entry.fw_id}?`,
+          okText: entry.state === 'READY' ? 'Remove from queue' : 'Stop', okButtonProps: { danger: true }, cancelText: 'Cancel',
           onOk: () => stopTask(entry),
         });
         if (key === 'delete') Modal.confirm({
-          title: `Delete task ${entry.fw_id}?`, content: 'This permanently removes the stored result.',
+          title: `Delete task ${entry.fw_id}?`, content: 'Permanently deletes stored results.',
           okText: 'Delete', okButtonProps: { danger: true }, cancelText: 'Cancel',
           onOk: () => deleteTask(entry.fw_id),
         });
@@ -233,8 +233,8 @@ function ResultsPage({ location }) {
       title: <span className="dara-sr-only">Actions</span>, key: 'actions', width: 68, fixed: 'right',
       render: (_, entry) => (
         <span className="dara-row-actions">
-          <Tooltip title={isIdentificationEntry(entry) ? 'An identification has no fit files: open the task for its downloads'
-            : entry.state === 'COMPLETED' ? 'Download results (ZIP)' : 'No results to download yet'}>
+          <Tooltip title={isIdentificationEntry(entry) ? 'No fit files for identification tasks; open task for exports'
+            : entry.state === 'COMPLETED' ? 'Download results (ZIP)' : 'Not completed'}>
             <Button type="text" size="small" icon={<DownloadOutlined />} aria-label={`Download results of task ${entry.fw_id} (ZIP)`}
               href={entry.state === 'COMPLETED' && !isIdentificationEntry(entry) ? `${URL}/task/${entry.fw_id}/download` : undefined}
               disabled={entry.state !== 'COMPLETED' || isIdentificationEntry(entry)} />
@@ -255,16 +255,16 @@ function ResultsPage({ location }) {
   const removable = partitionSelected(selected, rowsById.current, entry => deletable(entry) && (!view.exact || sameUser(entry.user, view.user)));
   const hiddenSelected = selected.filter(id => !pageIds.includes(id)).length;
   const retryIds = selected.filter(id => retryable(rowsById.current.get(id)));
-  const compareTip = compare.ids.length < 2 ? 'Tick 2–20 completed tasks to compare their patterns'
-    : compare.ids.length > MAX_COMPARE ? `Compare takes at most ${MAX_COMPARE} patterns: ${compare.ids.length} completed tasks are selected`
-      : compare.skipped.length ? `${plural(compare.skipped.length, 'unfinished task')} left out` : null;
+  const compareTip = compare.ids.length < 2 ? 'Select 2–20 completed tasks to compare'
+    : compare.ids.length > MAX_COMPARE ? `Max ${MAX_COMPARE} patterns (${compare.ids.length} selected)`
+      : compare.skipped.length ? `${plural(compare.skipped.length, 'unfinished task')} excluded` : null;
 
   const exportIds = async (ids, skipped) => {
-    if (!ids.length) { message.info('No task with a fit to export.'); return; }
+    if (!ids.length) { message.info('No tasks with fit data to export.'); return; }
     setExporting({ done: 0, total: ids.length });
     try {
       const filename = await downloadTable(ids, done => setExporting(previous => ({ ...previous, done })));
-      message.success(`${plural(ids.length, 'task')} exported to ${filename}${skipped ? ` (${plural(skipped, 'identification task')} without a fit left out)` : ''}.`);
+      message.success(`Exported ${plural(ids.length, 'task')} to ${filename}${skipped ? ` (${skipped} identification skipped)` : ''}.`);
     } catch (error) {
       message.error(errorText(error));
     } finally {
@@ -294,7 +294,7 @@ function ResultsPage({ location }) {
     if ((total || 0) <= 200) { exportAll(); return; }
     Modal.confirm({
       title: `Export all ${total} matching tasks?`,
-      content: `A first export takes about ${Math.ceil(total / 50 * 15 / 60)} min.`,
+      content: `Estimated time: ~${Math.ceil(total / 50 * 15 / 60)} min.`,
       okText: 'Export', cancelText: 'Cancel', onOk: () => { exportAll(); },
     });
   };
@@ -318,9 +318,9 @@ function ResultsPage({ location }) {
   };
   const bulkDelete = () => Modal.confirm({
     title: `Delete ${plural(removable.ids.length, 'task')}?`,
-    content: <>This permanently removes the stored results.{hiddenSelected
-      ? ` ${plural(hiddenSelected, 'selected task')} ${hiddenSelected === 1 ? 'is' : 'are'} not on this page.` : ''}{removable.skipped.length
-      ? ` ${plural(removable.skipped.length, 'task')} ${removable.skipped.length === 1 ? 'is' : 'are'} skipped (queued, running${view.exact ? ', or another user\'s' : ''}).` : ''}</>,
+    content: <>Permanently deletes stored results.{hiddenSelected
+      ? ` ${hiddenSelected} not on this page.` : ''}{removable.skipped.length
+      ? ` ${removable.skipped.length} skipped (active${view.exact ? ' or other user' : ''}).` : ''}</>,
     okText: `Delete ${removable.ids.length}`, okButtonProps: { danger: true }, cancelText: 'Cancel',
     onOk: () => runBulk(removable.ids, async id => {
       const response = await fetch(`${URL}/task/${id}`, { method: 'DELETE' });
@@ -332,8 +332,8 @@ function ResultsPage({ location }) {
     }),
   });
   const bulkRetry = () => Modal.confirm({
-    title: `Retry ${plural(retryIds.length, 'failed task')} with the same settings?`,
-    content: 'Their failures are usually temporary (memory, start-up). New tasks are queued; the failed tasks are kept.',
+    title: `Retry ${plural(retryIds.length, 'failed task')}?`,
+    content: 'Queues new tasks with identical settings. Failed tasks are kept.',
     okText: 'Retry', cancelText: 'Cancel',
     onOk: () => runBulk(retryIds, id => postJson(`/task/${id}/retry`, { apply_remedy: false }), (count, failed) => {
       if (count) message.success(`${count} ${count === 1 ? 'retry' : 'retries'} queued.`);
@@ -342,14 +342,14 @@ function ResultsPage({ location }) {
   });
   // The ZIP goes to the server with every selected id: tasks without fit files are named in its SKIPPED.txt.
   const zipReady = partitionSelected(selected, rowsById.current, entry => entry.state === 'COMPLETED' && !isIdentificationEntry(entry));
-  const zipLabel = selected.length > MAX_ZIP ? `Download results (ZIP): at most ${MAX_ZIP} tasks`
+  const zipLabel = selected.length > MAX_ZIP ? `Download results (ZIP) (max ${MAX_ZIP})`
     : `Download results (ZIP) (${zipReady.ids.length})`;
   const downloadZip = async () => {
     setZipping(true);
     try {
       const filename = await downloadResults(selected);
       const left = selected.length - zipReady.ids.length;
-      message.success(`Saved ${filename}${left ? ` (${plural(left, 'task')} without fit files, listed in SKIPPED.txt)` : ''}.`);
+      message.success(`Saved ${filename}${left ? ` (${left} without fit files; see SKIPPED.txt)` : ''}.`);
     } catch (error) {
       message.error(errorText(error));
     } finally {
@@ -379,21 +379,21 @@ function ResultsPage({ location }) {
   let body;
   if (loadError) {
     body = <div className="dara-empty" role="alert">
-      <h3>Results could not be loaded</h3>
+      <h3>Failed to load results</h3>
       <p>{loadError}</p>
       <Button type="primary" icon={<ReloadOutlined />} onClick={reload}>Retry</Button>
     </div>;
   } else if (tasks && total === 0) {
     body = anyFilter || view.user ? <div className="dara-empty">
-      <h3>{anyFilter ? 'No tasks match these filters' : `No tasks by ${view.user}`}</h3>
+      <h3>{anyFilter ? 'No matching tasks' : `No tasks for ${view.user}`}</h3>
       <div className="dara-empty-actions">
         {anyFilter ? <Button type="primary" onClick={clearFilters}>Clear filters</Button>
           : <Button type="primary" onClick={() => { setUserText(''); update({ user: '', exact: false }); }}>Show all users</Button>}
-        <Button href="/">Submit a pattern</Button>
+        <Button href="/">Submit pattern</Button>
       </div>
     </div> : <div className="dara-empty">
-      <h3>No analyses yet</h3>
-      <div className="dara-empty-actions"><Button type="primary" href="/">Submit a pattern</Button><a href="/tutorial/">Read the tutorial</a></div>
+      <h3>No analyses</h3>
+      <div className="dara-empty-actions"><Button type="primary" href="/">Submit pattern</Button></div>
     </div>;
   } else {
     body = <Table
@@ -445,7 +445,7 @@ function ResultsPage({ location }) {
             </Tooltip>
             <Dropdown.Button icon={<DownOutlined />} menu={exportMenu} loading={Boolean(exporting)} disabled={!total && !fit.ids.length}
               buttonsRender={([left, right]) => [
-                <Tooltip key="left" title={fit.skipped.length ? `${plural(fit.skipped.length, 'identification task')} (no fit) left out of the table` : null}>{left}</Tooltip>,
+                <Tooltip key="left" title={fit.skipped.length ? `${plural(fit.skipped.length, 'identification task')} excluded (no fit)` : null}>{left}</Tooltip>,
                 React.cloneElement(right, { 'aria-label': 'Export options' }),
               ]}
               onClick={() => (fit.ids.length ? exportIds(fit.ids, fit.skipped.length) : confirmExportAll())}>
@@ -454,7 +454,7 @@ function ResultsPage({ location }) {
                 : fit.ids.length ? `Export ${plural(fit.ids.length, 'task')} (CSV)` : 'Export table (CSV)'}
             </Dropdown.Button>
             <Dropdown menu={bulkMenu} disabled={!selected.length || busy || zipping} trigger={['click']}>
-              <Button loading={busy || zipping} title={hiddenSelected ? 'Selected tasks outside this page or filter are included in the actions' : undefined}>
+              <Button loading={busy || zipping} title={hiddenSelected ? 'Includes selected tasks outside current page/filter' : undefined}>
                 {zipping ? 'Preparing ZIP…' : `${selected.length} selected${hiddenSelected ? ` (${hiddenSelected} not shown)` : ''}`} <DownOutlined /></Button>
             </Dropdown>
           </div>

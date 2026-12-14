@@ -321,8 +321,8 @@ assert.equal(refineAllRequest(2).label, 'All phases refined');
 }
 
 // duplicate requests reuse a version
-assert.equal(versionReadyText(4, { reused: true }), 'Same fit as v4 — opened it');
-assert.equal(versionReadyText(1, { reused: true }), 'Same fit as the best fit — opened it');
+assert.equal(versionReadyText(4, { reused: true }), 'Identical to v4; opened existing version.');
+assert.equal(versionReadyText(1, { reused: true }), 'Identical to v1; opened existing version.');
 assert.equal(versionReadyText(5, {}, 6.123), 'Version v5 ready (Rwp 6.12 %)');
 assert.equal(versionReadyText(5, null, null), 'Version v5 ready');
 

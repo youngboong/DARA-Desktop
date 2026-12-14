@@ -122,8 +122,8 @@ export function useQuickRanking(buildRequest) {
       }
       if (sequence !== run.current) return;
       job.current = null;
-      if (!response.ok) throw new Error(data.detail || 'The search-match failed.');
-      if (data.status === 'error') throw new Error(data.error || 'The search-match failed.');
+      if (!response.ok) throw new Error(data.detail || 'Search-match failed.');
+      if (data.status === 'error') throw new Error(data.error || 'Search-match failed.');
       setState({ status: 'done', key, data });
       const asked = preselect.current || [];
       const wanted = asked.filter(source => (data.ranking || []).some(row => row.source === source));
@@ -186,8 +186,8 @@ export function useQuickRanking(buildRequest) {
         });
         const body = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(response.status === 404 ? 'This search-match has expired: run it again to see what is left.'
-            : response.status === 409 ? 'The search-match is still running.' : body.detail || 'What is left could not be calculated.');
+          throw new Error(response.status === 404 ? 'Search-match session expired; re-run.'
+            : response.status === 409 ? 'Search-match still running.' : body.detail || 'Residual calculation failed');
         }
         if (current) setResidual({ key, data: body });
       } catch (error) {
@@ -305,10 +305,10 @@ async function backgroundView(jobId, settings) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
     });
   } catch (error) {
-    throw new Error('The DARA server did not answer.');
+    throw new Error('Server unreachable');
   }
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(response.status === 404 ? 'This search-match has expired: run it again.' : body.detail || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(response.status === 404 ? 'Search-match session expired; re-run.' : body.detail || `HTTP ${response.status}`);
   return body;
 }
 
@@ -375,8 +375,8 @@ function BackgroundForm({ initial, jobId, open, onAccept, onPreview, onShow, onM
     {previewError && !manual ? <p className="dara-qr-bg-error" role="alert">{`Curve preview unavailable: ${previewError}`}</p> : null}
     {points && !manual ? <p className="dara-qr-bg-note">{`Replaces the ${points} manual points.`}</p> : null}
     <div className="dara-qr-bg-actions">
-      {manual ? <Button type="primary" size="small" onClick={onManual}>Edit points on the plot</Button>
-        : <Button type="primary" size="small" onClick={() => onAccept(chosen)}>Accept and rank again</Button>}
+      {manual ? <Button type="primary" size="small" onClick={onManual}>Edit points</Button>
+        : <Button type="primary" size="small" onClick={() => onAccept(chosen)}>Apply &amp; re-rank</Button>}
       {tuned ? <Button type="link" size="small" onClick={() => setSettings(previous => ({
         ...previous, granularity: GRANULARITY.initial, bending_factor: BENDING.initial }))}>{`Default (${GRANULARITY.initial}, ${BENDING.initial})`}</Button> : null}
     </div>
@@ -385,14 +385,14 @@ function BackgroundForm({ initial, jobId, open, onAccept, onPreview, onShow, onM
 
 // Column definitions, shared by the candidate table and the side lists (one term per thing).
 const HELP = {
-  explains: 'Share of the measured net intensity this structure explains on its own. Not an amount: refine for wt%.',
-  rest: 'Share of the intensity the selected phases leave unexplained that this structure explains',
-  peaks: 'Strong calculated peaks found in the pattern / strong peaks in range',
-  peaksRest: 'Strong calculated peaks found in what the selected phases leave / strong peaks in range (peaks they cover do not count)',
-  lattice: 'Lattice change that fits best (d scale − 1)',
-  line: 'Relative intensity of this structure\'s line at the peak (% of its strongest line)',
-  height: 'Net intensity left at the peak after the selected phases (counts)',
-  flags: 'picked: in the suggestion; weak: small share of the pattern; polymorph: other structures of the formula ranked; theoretical: computed only (MP); variant of: same structure as a higher row',
+  explains: 'Independent net intensity fraction explained (not wt%; refine to quantify)',
+  rest: 'Residual net intensity fraction explained by this structure',
+  peaks: 'Matched / total strong calculated peaks in range',
+  peaksRest: 'Matched / total strong calculated peaks in residual',
+  lattice: 'Best-fit lattice shift (d scale − 1)',
+  line: 'Relative line intensity at this peak (% of phase max)',
+  height: 'Residual net intensity at this peak (counts)',
+  flags: 'picked: suggested; weak: minor share; polymorph: other polymorphs ranked; theoretical: computed (MP); variant of: same structure as higher row',
 };
 
 /** "Ia-3 (206)" with the symbol set as a space group; a bare number when there is no symbol. */
@@ -445,20 +445,20 @@ function PeakCandidates({ peak, lookup, rows, selected, onAdd, onPreview, onClos
   useEffect(() => { panel.current?.scrollIntoView({ block: 'nearest' }); }, [lookup]);
   const found = lookup?.data ? peakCandidateRows(lookup.data, rows) : [];
   let content;
-  if (!lookup) content = <p className="dara-qr-empty is-stale">Looking up candidates…</p>;
+  if (!lookup) content = <p className="dara-qr-empty is-stale">Searching candidates…</p>;
   else if (lookup.error) content = <p className="dara-qr-empty" role="alert">{lookup.error}</p>;
   else if (!found.length) {
-    content = <p className="dara-qr-peak-none">No candidate in the pool has a line here</p>;
+    content = <p className="dara-qr-peak-none">No matching candidates at this peak</p>;
   } else {
     content = <ul onMouseLeave={() => onPreview(null)}>
       <li className="dara-qr-list-head"><span>Phase</span>
         <Tooltip title={HELP.line}><span className="dara-num">Line</span></Tooltip>
         <Tooltip title={HELP.peaksRest}><span className="dara-num">Peaks</span></Tooltip>
-        <Tooltip title={HELP.rest}><span className="dara-num">Of rest</span></Tooltip><span /></li>
+        <Tooltip title={HELP.rest}><span className="dara-num">Residual</span></Tooltip><span /></li>
       {found.map(row => <AddRow key={row.source} row={row} selected={selected} onAdd={onAdd} onPreview={onPreview}>
         <span className="dara-num" aria-label={`Line ${row.lineText} at ${row.line?.two_theta}°`}>{row.lineText}</span>
         <span className="dara-num" aria-label={`Peaks ${row.peaksText}`}>{row.peaksText}</span>
-        <span className="dara-num" aria-label={`Explains ${row.scoreText} of the rest`}>{row.scoreText}</span>
+        <span className="dara-num" aria-label={`Explains ${row.scoreText} of residual`}>{row.scoreText}</span>
       </AddRow>)}
     </ul>;
   }
@@ -477,14 +477,14 @@ function PeakCandidates({ peak, lookup, rows, selected, onAdd, onPreview, onClos
  * peak that stays unexplained after the phase added for it.
  */
 function ResidualPanel({ residual, rows, selected, onAdd, onPreview, peak, onPeak, peakLookup, lastAdd }) {
-  if (!residual) return <section className="dara-qr-left" aria-label="What is left"><p className="dara-qr-left-status is-stale">Checking what is left…</p></section>;
-  if (residual.error) return <section className="dara-qr-left" aria-label="What is left"><p className="dara-qr-empty">{residual.error}</p></section>;
+  if (!residual) return <section className="dara-qr-left" aria-label="Residual peaks"><p className="dara-qr-left-status is-stale">Computing residual…</p></section>;
+  if (residual.error) return <section className="dara-qr-left" aria-label="Residual peaks"><p className="dara-qr-empty">{residual.error}</p></section>;
   const left = residual.data;
   const peaks = unexplainedRows(left);
   const open = peaks.length > 0;
   const next = nextMatches(left, rows);
   const stayed = !residual.stale && lastAdd?.peak && lastAdd.selection === selected.join('|') ? lastAdd : null;
-  return <section className="dara-qr-left" aria-label="What is left" aria-busy={residual.stale || undefined}>
+  return <section className="dara-qr-left" aria-label="Residual peaks" aria-busy={residual.stale || undefined}>
     <p className={`dara-qr-left-status${open ? ' is-open' : ''}${residual.stale ? ' is-stale' : ''}`} role="status">{unexplainedStatus(left, next)}</p>
     {open ? <ul className="dara-qr-peaks">
       <li className="dara-qr-list-head"><span className="dara-num">2θ (°)</span><span className="dara-num">d (Å)</span>
@@ -509,10 +509,10 @@ function ResidualPanel({ residual, rows, selected, onAdd, onPreview, peak, onPea
     {next.length ? <>
       <ul className="dara-qr-next" onMouseLeave={() => onPreview(null)}>
         <li className="dara-qr-list-head"><span>Next best match</span><Tooltip title={HELP.peaksRest}><span className="dara-num">Peaks</span></Tooltip>
-          <Tooltip title={HELP.rest}><span className="dara-num">Of rest</span></Tooltip><span /></li>
+          <Tooltip title={HELP.rest}><span className="dara-num">Residual</span></Tooltip><span /></li>
         {next.map(row => <AddRow key={row.source} row={row} selected={selected} onAdd={onAdd} onPreview={onPreview}>
           <span className="dara-num" aria-label={`Peaks ${row.peaksText}`}>{row.peaksText}</span>
-          <span className="dara-num" aria-label={`Explains ${row.scoreText} of the rest`}>{row.scoreText}</span>
+          <span className="dara-num" aria-label={`Explains ${row.scoreText} of residual`}>{row.scoreText}</span>
         </AddRow>)}</ul>
     </> : null}
   </section>;
@@ -887,7 +887,7 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ two_theta: peak.x, selected }),
         });
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(response.status === 404 ? 'This search-match has expired: run it again.' : body.detail || `HTTP ${response.status}`);
+        if (!response.ok) throw new Error(response.status === 404 ? 'Search-match session expired; re-run.' : body.detail || `HTTP ${response.status}`);
         if (current) setPeakLookup({ key: peak.key, data: body });
       } catch (error) {
         if (current) setPeakLookup({ key: peak.key, error: String(error.message || error) });
@@ -957,7 +957,7 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
   const seedPoints = () => startingPoints({ ...(backgroundPreview || bgView), settings: bgView?.settings?.anchors?.length && !backgroundPreview ? bgView.settings : {} });
   const curveEdit = latentGrid && !points ? {
     anchors: [], moveX: [latentGrid[0], latentGrid[latentGrid.length - 1]],
-    hint: 'Drag the background curve to edit it',
+    hint: 'Drag background curve to edit',
     curveOf: (anchors, xs) => (anchors.length ? pchip(anchors, xs || latentGrid) : (xs || latentGrid).map(x => curveAt(stickBase, x))),
     seed: seedPoints,
     blocked: x => !(x >= latentGrid[0] && x <= latentGrid[latentGrid.length - 1]),
@@ -1034,7 +1034,7 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
     </div>;
   } else if (state.status === 'error') {
     body = <div className="dara-failure" role="alert">
-      <h3>The search-match failed</h3>
+      <h3>Search-match failed</h3>
       <p>{state.error}</p>
       <Button type="primary" onClick={() => quick.close()}>{quick.backLabel}</Button>{' '}
       <Button onClick={() => quick.start()}>Retry</Button>
@@ -1072,9 +1072,9 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
                   <Radio.Group size="small" optionType="button" aria-label="Plot view" value={plotView}
                     onChange={event => showView(event.target.value)}
                     options={[
-                      ...(backgroundTraces(data.background) ? [{ value: 'measured', label: <Tooltip title="With the background curve: drag the curve to edit it">Measured</Tooltip> }] : []),
-                      { value: 'net', label: <Tooltip title="Background removed">Net</Tooltip> },
-                      { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'What the selected phases leave' : 'Select phases first'}>Residual</Tooltip> }]} />
+                      ...(backgroundTraces(data.background) ? [{ value: 'measured', label: <Tooltip title="Measured intensity + background (drag curve to edit)">Measured</Tooltip> }] : []),
+                      { value: 'net', label: <Tooltip title="Background-subtracted net intensity">Net</Tooltip> },
+                      { value: 'residual', disabled: !left, label: <Tooltip title={left ? 'Residual intensity after selected phases' : 'Select phases first'}>Residual</Tooltip> }]} />
                   {ka2Offered ? <Tooltip title={plotView === 'residual' ? 'Display only (Measured / Net views)' : 'Rachinger Kα2 stripping (display only)'}>
                     <Checkbox checked={stripKa2} disabled={plotView === 'residual'} onChange={event => setStripKa2(event.target.checked)}>Strip Kα2</Checkbox>
                   </Tooltip> : null}
@@ -1134,12 +1134,12 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
             <Table size="small" columns={unrankedColumns} dataSource={unranked} pagination={false} tableLayout="auto" />
           </section> : null}
           {rows.length ? null : !data.profile ? <div className="dara-empty">
-            <h3>This pattern cannot be ranked</h3>
-            <p>Check the file and the 2θ range in the setup: the search-match needs a measured pattern with peaks.</p>
+            <h3>Pattern cannot be ranked</h3>
+            <p>No peaks detected in selected 2θ range.</p>
           </div> : <div className="dara-empty">
-            <h3>No candidate could be ranked</h3>
-            <p>{caveats.length ? 'See the notes above.' : 'No reference structure matched the elements in this 2θ range.'}
-              {' '}Check the elements and databases in the setup{quick.theoretical ? '.' : ', or include theoretical structures.'}</p>
+            <h3>No candidates ranked</h3>
+            <p>{caveats.length ? 'See caveats above.' : 'No reference matched elements in this 2θ range.'}
+              {' '}Adjust elements or databases{quick.theoretical ? '.' : ', or enable theoretical structures.'}</p>
           </div>}
         </div>
         {rows.length ? <aside className="dara-qr-panel dara-qr-selected" aria-label="Selected phases">
@@ -1160,10 +1160,10 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
             {groups[row.key].map((other, index) => <React.Fragment key={other.key}>{index ? ', ' : ''}
               <ChemicalFormula formula={other.formula} />{` ${other.sourceLabel}`}</React.Fragment>)}
             <div><Tooltip title={selected.length + groups[row.key].length > MAX_REFINE
-              ? `${selected.length} selected + ${groups[row.key].length} alternatives exceed ${MAX_REFINE} phases: remove ${selected.length + groups[row.key].length - MAX_REFINE} selected phase${selected.length + groups[row.key].length - MAX_REFINE === 1 ? '' : 's'} first`
+              ? `${selected.length + groups[row.key].length} phases exceed limit (${MAX_REFINE}); deselect ${selected.length + groups[row.key].length - MAX_REFINE} first.`
               : null}>
               <Button size="small" loading={quick.refining} disabled={quick.identifying || selected.length + groups[row.key].length > MAX_REFINE}
-                onClick={() => quick.refine(onRefine, groups[row.key].map(other => other.key))}>Tell apart with Rietveld</Button>
+                onClick={() => quick.refine(onRefine, groups[row.key].map(other => other.key))}>Resolve via Rietveld</Button>
             </Tooltip></div>
           </li> : null])}</ul>
             : <p className="dara-qr-empty">No phase selected</p>}
@@ -1201,15 +1201,15 @@ export default function QuickRankingWorkspace({ quick, context, wavelength, onRe
           {`Refine with Rietveld (${selected.length})`}
         </Button>
       </Tooltip>
-      <Tooltip title={over ? `At most ${MAX_REFINE} phases` : 'Save the selected phases as the result, without refinement'}>
+      <Tooltip title={over ? `At most ${MAX_REFINE} phases` : 'Save selected phases without refinement'}>
         <Button type="primary" onClick={() => quick.identify(onIdentify)} loading={quick.identifying} disabled={!canRefine || quick.refining}>
           Save identification
         </Button>
       </Tooltip>
     </header>
     {mismatch?.recorded ? <Alert className="dara-qr-mismatch" type="warning" showIcon role="alert"
-      message={`The file was recorded with ${mismatch.recorded} radiation; this search-match uses ${mismatch.chosen}.`}      action={onUseRecorded && /^[A-Z][a-z]?$/.test(mismatch.recorded)
-        ? <Button type="primary" onClick={() => onUseRecorded(mismatch.recorded)}>{`Use ${mismatch.recorded} and rank again`}</Button> : null} /> : null}
+      message={`Wavelength mismatch: file ${mismatch.recorded}, selected ${mismatch.chosen}.`}      action={onUseRecorded && /^[A-Z][a-z]?$/.test(mismatch.recorded)
+        ? <Button type="primary" onClick={() => onUseRecorded(mismatch.recorded)}>{`Use ${mismatch.recorded} & re-rank`}</Button> : null} /> : null}
     {alert}
     {body}
   </Workspace>;

@@ -13,11 +13,11 @@ import {
 const { Text } = Typography;
 const EMPTY = { positions: [], thermal: 'fixed', occupancy: [] };
 const KIND_OPTIONS = [
-  { value: 'exchange', label: 'Exchange (two sites swap elements)' },
-  { value: 'substitution', label: 'Substitution (dopant on a site)' },
-  { value: 'vacancy', label: 'Vacancy (empty part of a site)' },
+  { value: 'exchange', label: 'Site exchange' },
+  { value: 'substitution', label: 'Substitution' },
+  { value: 'vacancy', label: 'Vacancy' },
 ];
-const NO_FREE = 'This site is on a special position: all its coordinates are fixed by symmetry.';
+const NO_FREE = 'Special position: coordinates fixed by symmetry.';
 
 function elementsOf(site) {
   return (site?.species || []).map(item => ({ value: item.element, label: item.element }));
@@ -70,7 +70,7 @@ function ConstraintRow({ item, sites, onChange, onRemove }) {
  * parameter limit come from GET /task/{id}/structure-sites; the server checks every rule again on submit.
  */
 // A Le Bail phase has free reflection intensities: there is no structure model to refine.
-const LE_BAIL_REFUSAL = { code: 'le_bail', message: 'Fitted by Le Bail: no structure model to refine. Return it to Rietveld first (Refine › Le Bail fit of a phase…).' };
+const LE_BAIL_REFUSAL = { code: 'le_bail', message: 'Le Bail phase has no structure model; switch to Rietveld first.' };
 
 export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase, open, onClose, busy, onSubmit, leBail = [] }) {
   const [info, setInfo] = React.useState({});
@@ -110,13 +110,13 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
   const count = countParameters(draft, sites);
   const tooMany = Number.isFinite(maxParameters) && count > maxParameters;
   const incomplete = draft.occupancy.some(item => !constraintComplete(item));
-  const tooManyRefusal = tooMany ? { code: 'too_many_parameters', message: `Too many structure parameters for the data: ${count} requested, at most ${maxParameters} allowed.` } : null;
-  const blocked = !current ? 'Choose a phase.'
+  const tooManyRefusal = tooMany ? { code: 'too_many_parameters', message: `Parameter limit exceeded: ${count} / ${maxParameters}.` } : null;
+  const blocked = !current ? 'Select a phase.'
     : !current.eligible ? refusalLine(current.refusals?.[0])
-      : isEmptyDraft(draft) ? 'Choose positions, a thermal model or an occupancy constraint to refine.'
-        : incomplete ? 'Complete or remove the occupancy constraint rows.'
+      : isEmptyDraft(draft) ? 'Select positions, thermal model, or occupancy constraint.'
+        : incomplete ? 'Complete or remove incomplete occupancy constraints.'
           : tooMany ? refusalLine(tooManyRefusal)
-            : busy ? 'A re-refinement is already running.' : null;
+            : busy ? 'Refinement already running.' : null;
 
   const setPositions = (index, checked) => setDraft(previous => ({
     ...previous, positions: checked ? [...previous.positions, index] : previous.positions.filter(item => item !== index),
@@ -136,7 +136,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
       title: axis, key: axis, className: 'dara-num', width: 64,
       render: (_, site) => Number(site.xyz[index]).toFixed(4),
     })),
-    { title: <Tooltip title="Coordinates the Wyckoff position leaves free; the others follow from symmetry."><span>Free</span></Tooltip>, key: 'free',
+    { title: <Tooltip title="Symmetry-free Wyckoff coordinates"><span>Free</span></Tooltip>, key: 'free',
       render: (_, site) => (site.free?.length ? site.free.join(', ') : 'none') },
   ];
 
@@ -155,7 +155,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
         };
       })} />}
     {!loading && !phases.some(name => info[name]?.eligible) ? <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-      message="No phase of this fit can be refined structurally."
+      message="No phase eligible for structure refinement."
       description={<Space direction="vertical" size={2}>{phases.map(name => <span key={name}>
         {renderPhase ? renderPhase(name) : name}: {refusalLine(info[name]?.refusals?.[0])}</span>)}</Space>} /> : null}
     {current?.eligible ? <>
@@ -165,8 +165,8 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
       <Radio.Group value={draft.thermal} onChange={event => setDraft(previous => ({ ...previous, thermal: event.target.value }))} style={{ marginBottom: 16 }}>
         <Space direction="vertical" size={4}>
           <Radio value="fixed">Fixed at 1.0 Å²</Radio>
-          <Radio value="overall">One B for the phase</Radio>
-          <Radio value="per_element">One B per element</Radio>
+          <Radio value="overall">Overall B (phase)</Radio>
+          <Radio value="per_element">Per-element B</Radio>
         </Space>
       </Radio.Group>
       <Typography.Title level={5}>Occupancy</Typography.Title>
@@ -187,7 +187,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
           <Tooltip title={blocked}>
             <span><Button type="primary" disabled={Boolean(blocked)} onClick={run}>Refine as new version</Button></span>
           </Tooltip>
-          <StatusTag kind="indicative" tooltip="Atomic positions, occupancies and B from laboratory X-ray data are indicative only." style={{ marginInlineStart: 0 }} />
+          <StatusTag kind="indicative" tooltip="Indicative parameters from laboratory powder XRD." style={{ marginInlineStart: 0 }} />
         </Space>
         {blocked && !isEmptyDraft(draft) ? <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>{blocked}</Text> : null}
       </div>
@@ -196,8 +196,8 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
 }
 
 const VALUE_TIPS = {
-  at_limit: 'The value reached the edge of its refinement window and has no e.s.d.',
-  fixed: 'Held at the database value (fixed by symmetry or not selected); not refined.',
+  at_limit: 'Parameter hit refinement bound (no e.s.d.).',
+  fixed: 'Fixed at database value (not refined).',
 };
 
 function ValueCell({ item, hideLimit = false }) {
@@ -217,7 +217,7 @@ export function StructureResults({ details, renderPhase }) {
   const phases = structurePhases(details);
   return <div>
     <Alert type="info" showIcon style={{ marginBottom: 12 }}
-      message="Structure results are indicative: laboratory X-ray data fix atomic positions and occupancies only roughly; do not report them as a structure determination." />
+      message="Indicative parameters from laboratory powder XRD." />
     {phases.map(([phase, result]) => {
       const bFloor = allBAtFloor(result);
       // Every value tagged "at limit" in the table, plus the occupancy parameters (same list as the caution).
@@ -235,10 +235,10 @@ export function StructureResults({ details, renderPhase }) {
             <span key={item.element} className="dara-num">{`${item.element} ${item.text}`}</span>)}</Space> },
           { title: 'B (Å²)', key: 'b', render: (_, row) => (row.b ? <ValueCell item={row.b} hideLimit={bFloor} /> : '—') },
         ]} />
-      {bFloor ? <Text type="secondary" style={{ display: 'block', marginTop: 4 }}>B reached the lower limit (0.1 Å²) on all sites; thermal parameters are not determined by these data.</Text> : null}
+      {bFloor ? <Text type="secondary" style={{ display: 'block', marginTop: 4 }}>B reached lower bound (0.1 Å²) on all sites; thermal parameters unresolved.</Text> : null}
       {limited.length
         ? <Text type="secondary" style={{ display: 'block', marginTop: 4 }}>
-          {`At limit: ${limited.map(item => item.label || parameterLabel(item.name)).join(', ')}. These values hit the edge of their window; treat them as unresolved.`}</Text> : null}
+          {`At refinement bound (unresolved): ${limited.map(item => item.label || parameterLabel(item.name)).join(', ')}.`}</Text> : null}
     </div>;
     })}
   </div>;

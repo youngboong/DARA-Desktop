@@ -433,8 +433,8 @@ def build_version_summary(task: dict, document, record: dict, *, extra_uploaded=
             fit_cautions._caution(
                 "background_model_changed",
                 "info",
-                "Background model or excluded ranges changed from the original analysis; "
-                "compare Rwp only with fits that use the same ranges.",
+                "Background model or excluded ranges changed; "
+                "compare Rwp only across identical ranges.",
                 None,
             )
         ]
@@ -446,7 +446,10 @@ def build_version_summary(task: dict, document, record: dict, *, extra_uploaded=
     return encode_json(summary)
 
 
-_REASON_START = {"alternative": "{} without this phase", "structure_model_alternative": "{} fits almost"}
+_REASON_START = {
+    "alternative": ("{} without this phase",),
+    "structure_model_alternative": ("{} gives comparable fit", "{} fits almost"),
+}
 
 
 def renumber_version_confidence(document, summary):
@@ -467,7 +470,7 @@ def renumber_version_confidence(document, summary):
     block = deepcopy(block)
     for phase in (block.get("phases") or {}).values():
         evidence = phase.get("evidence") if isinstance(phase, dict) else None
-        for field, start in _REASON_START.items():
+        for field, starts in _REASON_START.items():
             ref = (evidence or {}).get(field)
             if not isinstance(ref, dict) or not isinstance(ref.get("source_index"), int):
                 continue
@@ -483,12 +486,19 @@ def renumber_version_confidence(document, summary):
             old, new = ref.get("candidate_number"), displayed_number_of(document, index)
             ref.update(source_index=index, candidate_number=new)
             if new is not None and old != new:
-                prefix, fresh = start.format(f"Candidate {old}"), start.format(f"Candidate {new}")
-                phase["reasons"] = [
-                    fresh + text[len(prefix):] if isinstance(text, str) and text.startswith(prefix)
-                    else text
-                    for text in phase.get("reasons") or []
+                replacements = [
+                    (start.format(f"Candidate {old}"), start.format(f"Candidate {new}"))
+                    for start in starts
                 ]
+                updated = []
+                for text in phase.get("reasons") or []:
+                    if isinstance(text, str):
+                        for prefix, fresh in replacements:
+                            if text.startswith(prefix):
+                                text = fresh + text[len(prefix):]
+                                break
+                    updated.append(text)
+                phase["reasons"] = updated
     block["numbering"] = "task"
     return {**summary, "confidence": block}
 

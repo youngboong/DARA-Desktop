@@ -155,8 +155,8 @@ export const hasActiveRows = tasks => (tasks || []).some(isActive);
 
 const VERDICT_VIEW = {
   high: { text: 'High', tone: 'ok', title: 'High confidence' },
-  check: { text: 'Check', tone: 'review', title: 'Check recommended' },
-  expert: { text: 'Expert review', tone: 'escalate', title: 'Expert review recommended' },
+  check: { text: 'Check', tone: 'review', title: 'Review needed' },
+  expert: { text: 'Expert review', tone: 'escalate', title: 'Expert review' },
 };
 /** Verdict of a completed list row: `{text, tone, title}` (High · Check · Expert review · No fit), or null. */
 export function verdictView(entry) {
@@ -164,7 +164,7 @@ export function verdictView(entry) {
   const summary = entry.summary;
   if (VERDICT_VIEW[summary?.confidence_overall]) return VERDICT_VIEW[summary.confidence_overall];
   if (summary?.schema != null && summary.final_rwp == null && !(summary.final_phases || []).length) {
-    return { text: 'No fit', tone: 'review', title: 'The search finished without a fit. Open the task for the settings to widen.' };
+    return { text: 'No fit', tone: 'review', title: 'No fit found; widen search settings.' };
   }
   return null;
 }
@@ -282,20 +282,20 @@ export function noFitHints(settings = {}, data = {}) {
   const screened = data?.candidate_summary?.after;
   const retained = data?.search_summary?.screening_results_retained;
   if (Number.isFinite(Number(screened)) && Number(retained) === 0) {
-    hints.push(`None of the ${screened} candidate references fitted well enough during screening.`);
+    hints.push(`None of the ${screened} candidate references passed screening.`);
   }
   const elements = settings?.elements || [];
   if (settings?.analysis_mode === 'elemental' && elements.length && !elements.includes('O')) {
-    hints.push('The element list has no O: add it if the sample may contain oxides (surface oxidation, calcination in air).');
+    hints.push('Element list has no O; add O if oxides are possible.');
   }
   if (settings?.candidate_prefilter) {
-    hints.push('The candidate pre-filter was on: it skips references whose strongest lines are not found. Turn it off to screen every reference.');
+    hints.push('Candidate pre-filter enabled; disable to screen all references.');
   }
   if (settings?.use_mp && Number(settings?.mp_e_hull_cutoff) <= 0.05) {
-    hints.push(`Materials Project entries were limited to E_hull ≤ ${settings.mp_e_hull_cutoff} eV/atom; raise it (for example 0.1) to include metastable phases.`);
+    hints.push(`MP E_hull ≤ ${settings.mp_e_hull_cutoff} eV/atom; increase (e.g., 0.1) for metastable phases.`);
   }
-  if (!settings?.use_cod) hints.push('COD was not searched; add it for experimental structures.');
-  hints.push('Very few or very sharp peaks can come from a single crystal, a textured film or the sample holder; those cannot be fitted by a powder phase search.');
+  if (!settings?.use_cod) hints.push('COD disabled; enable for experimental structures.');
+  hints.push('Sparse or sharp reflections (single crystal, textured film, holder) are unsuitable for powder phase search.');
   return hints;
 }
 
