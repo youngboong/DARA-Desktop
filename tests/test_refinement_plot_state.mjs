@@ -191,3 +191,57 @@ import { withTreatedObserved } from '../src/dara/server/ui/src/components/refine
   assert.equal(withTreatedObserved(traces, null, 'x'), traces);
   console.log('treated observed trace ok');
 }
+
+// --- sqrt Y-scale and clamped log floor ---
+{
+  const multi = {
+    layout: { xaxis: { range: [10, 80] }, yaxis: {}, xaxis2: { range: [10, 80], matches: 'x' }, yaxis2: {} },
+    data: [
+      { name: 'Observed', x: [20, 30, 40, 50], y: [-16, 0, 100, 25000] },
+      { name: 'Calculated', x: [20, 30, 40, 50], y: [0, 4, 100, 24900] },
+      { name: 'Background', x: [20, 30, 40, 50], y: [4, 4, 4, 4] },
+      { name: 'Difference', meta: 'difference', xaxis: 'x2', yaxis: 'y2', x: [20, 30, 40, 50], y: [-16, -4, 0, 100] },
+      { name: 'Missing peaks', meta: 'diagnostic', x: [35], y: [0], mode: 'markers' },
+      { name: 'A (80 wt%)', meta: 'phase-profile', legendgroup: 'A', x: [20, 30, 40, 50], y: [0, null, 81, 22500], visible: 'legendonly' },
+      { name: 'A (80 wt%)', meta: 'reflection', legendgroup: 'A', x: [40, 50], y: [-10, -10], marker: { color: '#c00' }, visible: 'legendonly' },
+    ],
+  };
+  const view = buildRefinementView(multi, { scale: 'sqrt', selection: { A: true } });
+  assert.equal(view.layout.yaxis.type, 'linear', 'sqrt renders on a linear Plotly axis');
+  assert.equal(view.layout.yaxis.tickmode, 'array');
+  assert.deepEqual(view.data[0].y, [-4, 0, 10, Math.sqrt(25000)], 'signed sqrt on Observed');
+  assert.deepEqual(view.data[2].y, [2, 2, 2, 2], 'sqrt on Background');
+  assert.deepEqual(view.data[3].y, [-16, -4, 0, 100], 'difference trace on yaxis2 stays untouched');
+  assert.deepEqual(view.data[5].y, [0, null, 9, 150], 'phase-profile transforms finite values and preserves nulls');
+  assert.deepEqual(multi.data[0].y, [-16, 0, 100, 25000], 'source data is never mutated');
+  assert.equal(view.layout.yaxis.tickvals.length, view.layout.yaxis.ticktext.length);
+  assert.ok(view.layout.yaxis.tickvals.length >= 4, 'readable sqrt ticks generated');
+  assert.ok(view.layout.yaxis.ticktext.includes('0') && view.layout.yaxis.ticktext.includes('1k') && view.layout.yaxis.ticktext.includes('20k'),
+    `unexpected sqrt ticktext: ${view.layout.yaxis.ticktext.join(', ')}`);
+  // Tick positions are sqrt of their labeled original intensities.
+  const idx1k = view.layout.yaxis.ticktext.indexOf('1k');
+  assert.ok(Math.abs(view.layout.yaxis.tickvals[idx1k] - Math.sqrt(1000)) < 1e-9);
+  const [lo, hi] = view.layout.yaxis.range;
+  const markerY = view.data.find(trace => trace.meta === 'diagnostic').y[0];
+  const braggY = view.data.find(trace => trace.meta === 'reflection').y[0];
+  assert.ok(braggY > lo && braggY < markerY && markerY < -4, 'markers and Bragg rows sit cleanly below data in sqrt space');
+  assert.equal(view.layout.annotations[0].y, braggY, 'Bragg row label aligns with row in sqrt space');
+  // User zoom in sqrt space preserves bounds and puts markers/Bragg rows underneath.
+  const zoomed = buildRefinementView(multi, { scale: 'sqrt', selection: { A: true }, yRange: [10, 120] });
+  assert.equal(zoomed.layout.yaxis.range[1], 120);
+  assert.ok(zoomed.data.find(trace => trace.meta === 'reflection').y[0] > zoomed.layout.yaxis.range[0]);
+
+  // Log scale floor clamp: a single tiny positive point (1e-4) next to 50000 must not stretch 8+ decades.
+  const tinyLog = {
+    layout: { xaxis: { range: [10, 80] }, yaxis: {} },
+    data: [
+      { name: 'Observed', x: [20, 30, 40], y: [1e-4, 500, 50000] },
+      { name: 'A', meta: 'reflection', legendgroup: 'A', x: [30], y: [0], marker: { color: '#000' } },
+    ],
+  };
+  const logClamped = buildRefinementView(tinyLog, { scale: 'log', selection: { A: true } });
+  const [logLo, logHi] = logClamped.layout.yaxis.range;
+  assert.ok(logHi - logLo < 6, `log floor should be clamped (got span ${(logHi - logLo).toFixed(2)} decades)`);
+  assert.ok(logClamped.data[1].y[0] >= (50000 * 1e-4) / 4 - 1e-9, 'Bragg row positioned from clamped log floor');
+  console.log('sqrt scale and clamped log floor ok');
+}

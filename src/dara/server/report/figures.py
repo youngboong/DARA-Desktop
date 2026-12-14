@@ -106,6 +106,79 @@ def _hkl_text(indices: list[int]) -> str:
     return f"$({body})$" if "\\" in body else f"({body})"
 
 
+def _crop_window(data_low: float, data_high: float, two_theta_min: float | None,
+                 two_theta_max: float | None) -> tuple[float, float]:
+    """Effective ``(low, high)`` 2θ window clamped to ``[data_low, data_high]``."""
+    low = data_low if two_theta_min is None or not np.isfinite(two_theta_min) else max(data_low, float(two_theta_min))
+    high = data_high if two_theta_max is None or not np.isfinite(two_theta_max) else min(data_high, float(two_theta_max))
+    if not high > low:
+        raise ValueError("The requested 2θ window has no usable range to plot")
+    return low, high
+
+
+def _peak_anchor(x, y, position: float, half_window: float = 0.15) -> tuple[float, float]:
+    """Anchor ``(px, py)`` directly on the highest true local maximum of ``(x, y)`` within
+    ``|x - position| <= half_window``. When no local maximum exists (e.g. a reflection sitting on
+    the steep shoulder of a taller neighbouring peak), anchor on the curve at ``position`` instead
+    of grabbing the neighbour's flank."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    n = min(x.size, y.size)
+    x, y = x[:n], y[:n]
+    ok = np.isfinite(x) & np.isfinite(y)
+    if not ok.any():
+        return float(position), 0.0
+    x, y = x[ok], y[ok]
+    if x.size == 1:
+        return float(position), float(y[0])
+    idx = np.flatnonzero(np.abs(x - position) <= half_window)
+    if idx.size == 0:
+        return float(position), float(np.interp(position, x, y))
+    interior = idx[1:-1] if idx.size >= 3 else np.array([], dtype=int)
+    local_max = [
+        int(i) for i in interior
+        if y[i] >= y[i - 1] and y[i] >= y[i + 1] and (y[i] > y[i - 1] or y[i] > y[i + 1])
+    ]
+    if not local_max:
+        for b in (int(idx[0]), int(idx[-1])):
+            if 0 < b < x.size - 1 and y[b] >= y[b - 1] and y[b] >= y[b + 1] and (y[b] > y[b - 1] or y[b] > y[b + 1]):
+                local_max.append(b)
+    if local_max:
+        best = max(local_max, key=lambda i: (float(y[i]), -abs(float(x[i]) - position)))
+        return float(x[best]), float(y[best])
+    return float(position), float(np.interp(position, x, y))
+
+
+def _hkl_candidates_by_phase(refinement, names: list[str], low: float, high: float) -> list[tuple[float, str, int]]:
+    """Round-robin ``(2θ, "(hkl)", phase index)`` candidates of all refined phases inside ``low``–``high``."""
+    try:
+        import pandas as pd
+
+        frame = pd.DataFrame(refinement.peak_data)
+        if not {"2theta", "intensity", "h", "k", "l"}.issubset(frame.columns):
+            return []
+        frame = frame[(frame["2theta"] >= low) & (frame["2theta"] <= high)]
+        if frame.empty:
+            return []
+        usual = usual_hkl_lookup(refinement)
+        per_phase: list[list[tuple[float, str]]] = []
+        for phase_idx, name in enumerate(names):
+            if "phase" in frame:
+                sub = frame[frame["phase"] == name]
+            elif "phase_idx" in frame:
+                sub = frame[frame["phase_idx"] == phase_idx]
+            else:
+                sub = frame if phase_idx == 0 else frame.iloc[0:0]
+            sub = sub.sort_values("intensity", ascending=False)
+            per_phase.append([
+                (float(pos), _hkl_text(list(usual(name, (int(h), int(k), int(l))))))
+                for pos, h, k, l in zip(sub["2theta"], sub["h"], sub["k"], sub["l"])
+            ])
+        return interleaved_hkl(per_phase)
+    except Exception:
+        return []
+
+
 def _hkl_labels(refinement, names: list[str], low: float, high: float, min_gap: float) -> list[tuple[float, str]]:
     """(2θ, "(hkl)") of the strongest reflections of all phases, strongest first, at least
     ``min_gap`` degrees apart, so that no two labels overlap."""
@@ -347,6 +420,8 @@ def pattern_figure(
     symbols: bool = False,
     names: str = "legend",
     bars: bool = True,
+    two_theta_min: float | None = None,
+    two_theta_max: float | None = None,
 ) -> bytes:
     """Phase-identification figure as PNG, SVG or PDF bytes (deterministic for equal input).
 
@@ -377,10 +452,20 @@ def pattern_figure(
             curves.append((x[:n][ok][order], y[:n][ok][order], pattern))
     if not curves:
         raise ValueError("No pattern has a usable 2θ range to plot")
-    low = min(float(x[0]) for x, _, _ in curves)
-    high = max(float(x[-1]) for x, _, _ in curves)
-    if not high > low:
+    data_low = min(float(x[0]) for x, _, _ in curves)
+    data_high = max(float(x[-1]) for x, _, _ in curves)
+    if not data_high > data_low:
         raise ValueError("No pattern has a usable 2θ range to plot")
+    low, high = _crop_window(data_low, data_high, two_theta_min, two_theta_max)
+    if two_theta_min is not None or two_theta_max is not None:
+        sliced = []
+        for x, y, pattern in curves:
+            keep = (x >= low) & (x <= high)
+            if keep.sum() >= 2:
+                sliced.append((x[keep], y[keep], pattern))
+        if not sliced:
+            raise ValueError("No pattern has a usable 2θ range to plot")
+        curves = sliced
     common = max(float(y.max() - y.min()) for _, y, _ in curves) or 1.0
     shown = []
     for index, (x, y, pattern) in enumerate(curves):
@@ -438,12 +523,13 @@ def pattern_figure(
                         near = np.abs(x - position) <= 0.15
                         if not near.any() or not low <= position <= high:
                             continue
-                        level = float(y[near].max()) + units(1.3)
+                        px, py = _peak_anchor(x, y, float(position), half_window=0.15)
+                        level = py + units(1.3)
                         for other_x, other_y in placed:  # a mark of another phase at the same peak: above it
-                            if abs(other_x - position) < 1.6 * deg_per_mm and level < other_y + units(1.6):
+                            if abs(other_x - px) < 1.6 * deg_per_mm and level < other_y + units(1.6):
                                 level = other_y + units(1.6)
-                        placed.append((float(position), level))
-                        xs.append(position)
+                        placed.append((px, level))
+                        xs.append(px)
                         ys.append(level)
                     ax.plot(xs, ys, linestyle="none", marker=markers[phase_index], markersize=3.2,
                             markeredgewidth=0, color=colors[phase_index], zorder=4)
@@ -493,7 +579,10 @@ def pattern_figure(
             for note in annotations or ():
                 try:  # stored task data: a damaged entry is left out, never fails the figure
                     text = str(note["text"])[:120]
-                    position = (float(note["two_theta"]), (float(note["intensity"]) - minimum) / scale)
+                    note_x = float(note["two_theta"])
+                    if not low <= note_x <= high:
+                        continue
+                    position = (note_x, (float(note["intensity"]) - minimum) / scale)
                 except (KeyError, TypeError, ValueError):
                     continue
                 texts.append(ax.annotate(
@@ -508,7 +597,7 @@ def pattern_figure(
         ax.set_yticks([])  # arbitrary units: no intensity numbers
         ax.xaxis.set_minor_locator(AutoMinorLocator())
         ax.set_ylabel("Intensity (a.u.)")
-        ax.set_xlabel(f"2θ (°, {radiation})" if radiation else "2θ (°)")
+        ax.set_xlabel("2θ (°)")
         if hkl:
             top, written = _pattern_hkl(figure, ax, shown[-1], hkl, colors, (low, high), deg_per_mm, bottom, top,
                                         HKL_PATTERN_MAX if width_mm >= 120 else HKL_PATTERN_MAX // 2,
@@ -537,16 +626,17 @@ def _pattern_hkl(figure, ax, curve, candidates, colors, window, deg_per_mm, bott
     for position, text, phase in candidates:
         if not low <= position <= high or counts.get(phase, 0) >= per_phase_cap:
             continue
-        if any(abs(position - other) < same for other, _, _, _ in picked):
+        px, height = _peak_anchor(x, y, position, half_window=0.15)
+        if not low <= px <= high:
             continue
-        near = np.abs(x - position) <= 0.15
-        height = float(y[near].max()) if near.any() else float(np.interp(position, x, y))
-        picked.append((position, height, text, phase))
+        if any(abs(px - other) < same for other, _, _, _ in picked):
+            continue
+        picked.append((px, height, text, phase))
         counts[phase] = counts.get(phase, 0) + 1
-    artists = [(ax.annotate(text, (position, height), xytext=(0, 3), textcoords="offset points", rotation=90,
-                            ha="center", va="bottom", fontsize=label_size, zorder=5,
+    artists = [(ax.annotate(text, (px, height), xytext=(0, 3), textcoords="offset points", rotation=90,
+                            rotation_mode="anchor", ha="left", va="center", fontsize=label_size, zorder=5,
                             color=colors[phase % len(colors)]), phase)
-               for position, height, text, phase in picked]
+               for px, height, text, phase in picked]
     renderer = figure.canvas.get_renderer()
 
     def settle(top, items):
@@ -646,13 +736,15 @@ def fit_figure(
     peaks: str = "hkl",
     names: str = "legend",
     bars: bool = True,
+    two_theta_min: float | None = None,
+    two_theta_max: float | None = None,
 ) -> bytes:
     """Render the refinement fit as PNG, SVG or PDF bytes (deterministic for equal input).
 
     ``width_mm``: about 85 for a single journal column, 170 for a double one (the text stays
     7-8 pt). ``hkl_labels`` writes the Miller indices on the strongest reflections; a label that
-    would cross the legend or a stronger label is left out. ``radiation`` ("Cu Kα") is named in
-    the 2θ axis title. ``annotations``: the analyst's plot labels (``{two_theta, intensity,
+    would cross the legend, a curve or a stronger label is left out. ``radiation`` is kept for
+    caller compatibility. ``annotations``: the analyst's plot labels (``{two_theta, intensity,
     text}``), written as plain text. An identification (no calculated curve) is drawn as a
     phase-identification figure (:func:`identification_figure`); ``references`` ``{phase: (2θ,
     relative intensity)}`` are its reference strips and ``peaks``, ``names``, ``bars`` its style
@@ -663,6 +755,7 @@ def fit_figure(
             refinement, fmt=fmt, dpi=dpi, width_mm=width_mm, excluded_ranges=excluded_ranges,
             phase_labels=phase_labels, annotations=annotations, radiation=radiation,
             references=references, peaks=peaks, names=names, bars=bars,
+            two_theta_min=two_theta_min, two_theta_max=two_theta_max,
         )
     if fmt not in {"png", "svg", "pdf"}:
         raise ValueError(f"Unsupported figure format: {fmt}")
@@ -677,11 +770,23 @@ def fit_figure(
     finite_x = x[np.isfinite(x)]
     if finite_x.size < 2 or float(finite_x.max()) <= float(finite_x.min()):
         raise ValueError("The refinement has no usable 2θ range to plot")
-    low, high = float(finite_x.min()), float(finite_x.max())
+    low, high = _crop_window(float(finite_x.min()), float(finite_x.max()), two_theta_min, two_theta_max)
+    if two_theta_min is not None or two_theta_max is not None:
+        in_window = (x >= low) & (x <= high)
+        if int(np.count_nonzero(in_window)) < 2:
+            raise ValueError("The refinement has no usable 2θ range to plot")
+        x = x[in_window]
+        observed = observed[in_window]
+        calculated = calculated[in_window]
+        background = background[in_window]
 
     names = list(refinement.lst_data.phases_results)
     labels = {name: str((phase_labels or {}).get(name) or '').replace('$', r'\$') or _default_label(name) for name in names}
     reflections = _reflection_positions(refinement, names)
+    if two_theta_min is not None or two_theta_max is not None:
+        reflections = {
+            name: pos[(pos >= low) & (pos <= high)] for name, pos in reflections.items()
+        }
     spans = _clean_ranges(excluded_ranges, low, high)
 
     import matplotlib
@@ -745,7 +850,7 @@ def fit_figure(
                        if base - 1e-9 <= tick <= data_top])
         ax.xaxis.set_minor_locator(AutoMinorLocator())
         ax.set_ylabel("Intensity (counts)" if counts_like is not False else "Intensity (a.u.)")
-        ax.set_xlabel(f"2θ (°, {radiation})" if radiation else "2θ (°)")
+        ax.set_xlabel("2θ (°)")
 
         handles = [Line2D([], [], linestyle="none", marker="o", markersize=3, markeredgewidth=0.5,
                           markerfacecolor="none", markeredgecolor=OBSERVED_COLOR),
@@ -766,66 +871,127 @@ def fit_figure(
             ncols=2 if width_mm < 120 and len(handles) > 5 else 1,
         )
 
-        if hkl_labels:
-            _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calculated,
-                             (low, high), width_in, bottom, top_limit, label_size=label_size)
-
+        annotation_artists = []
         for note in annotations or ():
             try:  # stored task data: a damaged entry is left out, never fails the figure
-                text, position = str(note["text"])[:120], (float(note["two_theta"]), float(note["intensity"]))
+                note_x = float(note["two_theta"])
+                if not low <= note_x <= high:
+                    continue
+                text, position = str(note["text"])[:120], (note_x, float(note["intensity"]))
             except (KeyError, TypeError, ValueError):
                 continue
             # Plain text: a "$" would start matplotlib mathtext.
-            ax.annotate(
+            annotation_artists.append(ax.annotate(
                 text.replace("$", r"\$"), position,
                 xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
                 fontsize=label_size, color="black", annotation_clip=True,
                 # as on the web plot: a light label box keeps the text readable over the curves
                 bbox={"boxstyle": "square,pad=0.2", "fc": "white", "ec": "#c9cdc6", "lw": 0.4, "alpha": 0.85}, zorder=6,
-            )
+            ))
+
+        if hkl_labels:
+            _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calculated,
+                             (low, high), width_in, bottom, top_limit, label_size=label_size,
+                             colors=colors, obstacles=annotation_artists)
 
         return _save(figure, fmt, dpi)
 
 
 def _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calculated,
-                     window, width_in, bottom, top_limit, label_size: float = FONT_SIZE - 1) -> None:
-    """Miller indices above the strongest reflections. Each label stands on the highest curve
-    under it, the axis top is raised until every label fits inside the frame, and
-    a label that would cross the legend or a stronger label is left out (strongest first)."""
+                     window, width_in, bottom, top_limit, label_size: float = FONT_SIZE - 1,
+                     colors=None, obstacles=()) -> None:
+    """Miller indices above the strongest reflections, round-robin by phase and coloured by phase.
+    Each label anchors directly on its peak tip, the axis top is raised until kept labels fit
+    inside the frame, and any label crossing a curve, the legend, an annotation or an earlier
+    label is left out."""
     low, high = window
-    # A vertical label is about one line wide: keep label centres that far apart.
-    min_gap = (high - low) * label_size * 1.3 / (width_in * 72 * 0.86)
+    colors = colors or [PHASE_COLORS[i % len(PHASE_COLORS)] for i in range(max(len(names), 1))]
+    deg_per_mm = (high - low) / max(width_in * 25.4 - 14.0 * (label_size + 1.0) / FONT_SIZE, 10.0)
+    same = 0.8 * deg_per_mm
     top = np.fmax(observed, calculated)
-    picked = []
-    for position, text in _hkl_labels(refinement, names, low, high, min_gap):
-        near = np.abs(x - position) <= min_gap / 2
-        height = float(np.nanmax(top[near])) if near.any() else float(np.interp(position, x, top))
-        picked.append((position, height, text))
+    per_phase_cap = max(HKL_MAX_LABELS, 8)
+    counts: dict[int, int] = {}
+    picked: list[tuple[float, float, str, int]] = []
+    for position, text, phase in _hkl_candidates_by_phase(refinement, names, low, high):
+        if counts.get(phase, 0) >= per_phase_cap:
+            continue
+        px, height = _peak_anchor(x, top, position, half_window=0.15)
+        if not low <= px <= high:
+            continue
+        if any(abs(px - other) < same for other, _, _, _ in picked):
+            continue
+        picked.append((px, height, text, phase))
+        counts[phase] = counts.get(phase, 0) + 1
     if not picked:
         return
-    artists = [ax.annotate(text, (position, height), xytext=(0, 2), textcoords="offset points", rotation=90,
-                           ha="center", va="bottom", fontsize=label_size, color="black", zorder=5)
-               for position, height, text in picked]
+    artists = [
+        (ax.annotate(
+            text, (px, height), xytext=(0, 2), textcoords="offset points",
+            rotation=90, rotation_mode="anchor", ha="left", va="center",
+            fontsize=label_size, color=colors[phase % len(colors)], zorder=5,
+        ), phase)
+        for px, height, text, phase in picked
+    ]
     renderer = figure.canvas.get_renderer()
-    for _ in range(2):  # the axes height settles with the layout: measure, raise the top, measure again
+    ok = np.isfinite(x) & np.isfinite(top)
+    x_fin, top_fin = x[ok], top[ok]
+
+    def settle(limit, items):
+        for _ in range(3):
+            figure.canvas.draw()
+            inverse = ax.transData.inverted()
+            needed = max([limit] + [inverse.transform((0, label.get_window_extent(renderer).y1))[1] for label, _ in items])
+            if needed <= limit * 1.0001:
+                break
+            limit = needed + (needed - bottom) * 0.01
+            ax.set_ylim(bottom, limit)
+        return limit
+
+    def prune(items):
         figure.canvas.draw()
-        area = ax.get_window_extent(renderer).height
-        needed = top_limit
-        for artist, (_, height, _) in zip(artists, picked):
-            px = artist.get_window_extent(renderer).height + 3 * figure.dpi / 72
-            if area > 2 * px:
-                needed = max(needed, (height * area - px * bottom) / (area - px))
-        ax.set_ylim(bottom, needed)
-        top_limit = needed
-    figure.canvas.draw()
-    frame = ax.get_window_extent(renderer)
-    taken = [legend.get_window_extent(renderer)]
-    for artist in artists:  # strongest first
-        box = artist.get_window_extent(renderer)
-        if box.y1 > frame.y1 + 0.5 or any(box.overlaps(other) for other in taken):
-            artist.remove()
-            continue
-        taken.append(box)
+        frame = ax.get_window_extent(renderer)
+        taken = [legend.get_window_extent(renderer)] + [obs.get_window_extent(renderer) for obs in obstacles]
+        curve_pts = ax.transData.transform(np.column_stack([x_fin, top_fin])) if x_fin.size else np.empty((0, 2))
+        queues: dict[int, list] = {}
+        for label, phase in items:
+            queues.setdefault(phase, []).append(label)
+        order = sorted(queues)
+        kept: list[tuple] = []
+        while len(kept) < HKL_MAX_LABELS and any(queues.values()):
+            progressed = False
+            for phase in order:
+                if len(kept) >= HKL_MAX_LABELS:
+                    break
+                queue = queues[phase]
+                while queue:
+                    label = queue.pop(0)
+                    raw_box = label.get_window_extent(renderer)
+                    box = raw_box.padded(1.0)
+                    crossed = (
+                        ((curve_pts[:, 0] > raw_box.x0) & (curve_pts[:, 0] < raw_box.x1)
+                         & (curve_pts[:, 1] > raw_box.y0) & (curve_pts[:, 1] < raw_box.y1)).any()
+                        if curve_pts.size else False
+                    )
+                    if raw_box.y1 <= frame.y1 + 0.5 and not crossed and not any(box.overlaps(other) for other in taken):
+                        kept.append((label, phase))
+                        taken.append(box)
+                        progressed = True
+                        break
+                    label.remove()
+            if not progressed:
+                break
+        for queue in queues.values():
+            for label in queue:
+                label.remove()
+        return kept
+
+    start = top_limit
+    settle(start, artists)
+    artists = prune(artists)
+    ax.set_ylim(bottom, start)
+    if artists:
+        settle(start, artists)
+        prune(artists)
 
 
 def identification_figure(
@@ -842,6 +1008,8 @@ def identification_figure(
     peaks: str = "hkl",
     names: str = "legend",
     bars: bool = True,
+    two_theta_min: float | None = None,
+    two_theta_max: float | None = None,
 ) -> bytes:
     """Phase-identification figure of one result: the measured pattern (raw), one reference strip per
     phase (``references`` ``{phase: (2θ, relative intensity)}``; without one, the phase's reflections
@@ -853,7 +1021,7 @@ def identification_figure(
     finite_x = x[np.isfinite(x)]
     if finite_x.size < 2 or float(finite_x.max()) <= float(finite_x.min()):
         raise ValueError("The refinement has no usable 2θ range to plot")
-    low, high = float(finite_x.min()), float(finite_x.max())
+    low, high = _crop_window(float(finite_x.min()), float(finite_x.max()), two_theta_min, two_theta_max)
     phase_names = list(refinement.lst_data.phases_results)
     phases = []
     for name in phase_names:
@@ -867,4 +1035,5 @@ def identification_figure(
         [{"x": x, "y": data.y_obs, "label": None, "marks": marks}], phases, fmt=fmt, dpi=dpi,
         width_mm=width_mm, radiation=radiation, hkl=hkl, excluded_ranges=excluded_ranges,
         annotations=annotations, symbols=peaks == "symbols", names=names, bars=bars,
+        two_theta_min=low, two_theta_max=high,
     )

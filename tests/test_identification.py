@@ -95,6 +95,9 @@ def test_identification_task_and_its_result_tools(server):
         assert zno["rir_weight_percent"] == pytest.approx(30, abs=4)
         assert rutile["rir_weight_percent"] == pytest.approx(70, abs=4)
         assert payload["peak_counts"]["unexplained"] == 0 and payload["explained"] > 0.5
+        assert payload["instrument_corrected"] is False
+        assert set(payload["scherrer_by_phase"]) == {zno["name"], rutile["name"]}
+        assert all(entry["median"] > 0 and entry["n"] > 0 for entry in payload["scherrer_by_phase"].values())
         assert payload["capabilities"]["report"] and payload["capabilities"]["figure"]
         assert payload["capabilities"]["table_csv"] is False
 
@@ -562,3 +565,79 @@ def test_alternatives_are_stored_refined_together_and_phase_sets_compared(server
     assert not same_phase(("Fe3O4", 227), ("Fe2O3", 167))
     only_here, only_there = phase_set_differences(["ZnO_186_(cod_1)", "TiO2_136_(cod_2)"], ["ZnO_186_(cod_9)", "Fe2O3_167_(cod_3)"])
     assert only_here == ["TiO2_136_(cod_2)"] and only_there == ["Fe2O3_167_(cod_3)"]
+
+
+def test_identify_passes_background_and_document_persists_unexplained_peaks(server, monkeypatch):
+    from monty.json import MontyDecoder
+
+    from dara.identification import IdentificationDocument, identify
+    from dara.search.quick_rank import reference_cifs
+    from dara.xrd import XRDData
+
+    data = np.loadtxt(io.BytesIO(server))
+    angles, intensities = data[:, 0], data[:, 1]
+    cifs = reference_cifs(IDS)
+    custom_bg = {"method": "rolling_minimum"}
+    seen_bg = []
+    orig_residual = qr.residual_step
+
+    def spy_residual(*args, **kwargs):
+        seen_bg.append(kwargs.get("background"))
+        return orig_residual(*args, **kwargs)
+
+    monkeypatch.setattr(qr, "residual_step", spy_residual)
+    phases, explained, open_peaks = identify(
+        angles, intensities, cifs, IDS, wavelength="Cu", background=custom_bg, include_unexplained=True
+    )
+    assert seen_bg == [custom_bg] and explained > 0.5 and isinstance(open_peaks, list)
+
+    # Persisted unexplained_peaks survives as_dict -> MontyDecoder without re-running simulate_sticks
+    xrd = XRDData(angles, intensities)
+    doc = IdentificationDocument(
+        xrd, {"wavelength": "Cu", "refinement_params": {}, "background": custom_bg},
+        cifs, phases, explained, ["Zn", "Ti", "O"], [], unexplained_peaks=[[40.0, 50.0, 2.25]],
+    )
+    raw = doc.as_dict()
+    assert raw["unexplained_peaks"] == [[40.0, 50.0, 2.25]]
+    monkeypatch.setattr(qr, "simulate_sticks", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not recompute")))
+    restored = MontyDecoder().process_decoded(raw)
+    assert restored.unexplained_peaks == [[40.0, 50.0, 2.25]]
+
+    # Backward compatibility: legacy dict without unexplained_peaks falls back to computing it
+    legacy = {k: v for k, v in raw.items() if k != "unexplained_peaks"}
+    monkeypatch.setattr(qr, "simulate_sticks", lambda *a, **k: (np.array([30.0]), np.array([100.0]), np.array([2.97])))
+    monkeypatch.setattr(qr, "residual_step", lambda *a, **k: {"unexplained_peaks": [[42.0, 80.0, 2.15]]})
+    legacy_doc = MontyDecoder().process_decoded(legacy)
+    assert legacy_doc.unexplained_peaks == [[42.0, 80.0, 2.15]]
+
+
+def test_quick_refine_single_flight_deduplicates_concurrent_cache_misses(tmp_path, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from uuid import uuid4
+
+    from dara.export import peak_profile
+    from dara.server import quick_refine
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+    task_uuid = str(uuid4())
+    calls = []
+    lock = threading.Lock()
+
+    def slow_fit(*args, **kwargs):
+        with lock:
+            calls.append(1)
+        time.sleep(0.05)
+        return [{"two_theta_fit": 30.0, "fwhm_deg": 0.1, "fit_note": None}]
+
+    monkeypatch.setattr(peak_profile, "fit_peak_profiles", slow_fit)
+    x = np.linspace(20.0, 40.0, 100)
+    y = np.ones_like(x)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(
+            lambda _: quick_refine.task_profile_fits(task_uuid, x, y, y, [30.0], "Cu"),
+            range(4),
+        ))
+    assert len(calls) == 1
+    assert all(r == results[0] for r in results)

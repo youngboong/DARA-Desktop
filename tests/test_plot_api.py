@@ -63,3 +63,31 @@ def test_plot_endpoint_returns_direct_cacheable_json(monkeypatch):
     assert response.body.startswith(b"{")
     assert response.media_type == "application/json"
     assert response.headers["cache-control"] == "private, max-age=3600"
+
+
+def test_version_plot_json_sets_counts_meta_from_document(monkeypatch):
+    from dara.server import quick_refine, versions
+
+    captured = {}
+
+    class FakeFigure:
+        def update_layout(self, **kwargs):
+            captured.update(kwargs)
+
+        def to_json(self):
+            return json.dumps({"meta": captured.get("meta")})
+
+    monkeypatch.setattr(versions, "load_version", lambda uuid, num: {"version": num})
+    monkeypatch.setattr(versions, "version_refinement", lambda rec: SimpleNamespace(visualize=lambda: FakeFigure()))
+    normalized_doc = SimpleNamespace(
+        search_kwargs={"wavelength": "Cu"},
+        xrd_data=SimpleNamespace(intensities=[0.0, 0.25, 0.5, 1.0, 0.12], intensity_unit=None),
+    )
+    monkeypatch.setattr(quick_refine._DOCUMENTS, "peek", lambda uuid: normalized_doc)
+    api_router._version_plot_json.cache_clear()
+    try:
+        payload = json.loads(api_router._version_plot_json("norm-uuid", 2))
+    finally:
+        api_router._version_plot_json.cache_clear()
+    assert payload["meta"]["counts"] is False
+    assert payload["meta"]["wavelength"] == "Cu"

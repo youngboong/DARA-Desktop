@@ -18,8 +18,14 @@ const ORIGIN_LABEL = {
 
 export const VERSIONS_POLL_MS = 15000;
 
-/** Versions of one task. `available` is false when the server has no versions endpoint (404/405). */
-export function useVersions(taskId) {
+const savedHkl = () => { try { return window.localStorage.getItem('dara-figure-hkl') === '1'; } catch (e) { return false; } };
+
+/**
+ * Versions of one task. `available` is false when the server has no versions endpoint (404/405).
+ * Refetches on window focus / visibility, and polls every 15 s only while `polling` is true
+ * (i.e. while a quick-refine job is active).
+ */
+export function useVersions(taskId, { polling = false } = {}) {
   const [versions, setVersions] = React.useState([]);
   const [available, setAvailable] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
@@ -52,19 +58,22 @@ export function useVersions(taskId) {
     refresh();
     return () => { mounted.current = false; };
   }, [refresh]);
-  // Versions are also created from other tabs and by jobs that finish while the page is open:
-  // refetch on window focus and every 15 s (a cheap endpoint) while the page is visible.
+  // Refetch on window focus / visibility so versions created in other tabs appear when returning.
   React.useEffect(() => {
     const quiet = () => { if (!document.hidden) refresh({ silent: true }); };
-    const handle = setInterval(quiet, VERSIONS_POLL_MS);
     window.addEventListener('focus', quiet);
     document.addEventListener('visibilitychange', quiet);
     return () => {
-      clearInterval(handle);
       window.removeEventListener('focus', quiet);
       document.removeEventListener('visibilitychange', quiet);
     };
   }, [refresh]);
+  // Periodic polling runs only while a quick-refine job is active/in-progress.
+  React.useEffect(() => {
+    if (!polling) return undefined;
+    const handle = setInterval(() => { if (!document.hidden) refresh({ silent: true }); }, VERSIONS_POLL_MS);
+    return () => clearInterval(handle);
+  }, [refresh, polling]);
   const remove = React.useCallback(async n => {
     await requestJson(`/task/${taskId}/versions/${n}`, { method: 'DELETE' });
     return refresh();
@@ -155,8 +164,8 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
       ];
       const onMenu = ({ key }) => {
         if (key === 'compare') onCompare(compareWith, sel);
-        if (key === 'report') downloadReport(taskId, exportSel);
-        if (key === 'report-html') downloadReport(taskId, exportSel, 'html');
+        if (key === 'report') downloadReport(taskId, exportSel, 'bundle', savedHkl());
+        if (key === 'report-html') downloadReport(taskId, exportSel, 'html', savedHkl());
         if (key === 'delete') confirmDelete(row);
       };
       return <Space size="small">

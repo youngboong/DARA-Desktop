@@ -81,8 +81,7 @@ export function publicationFigure(data, layout, { widthMm = FIGURE_WIDTHS.double
   const axisPt = baseFontPt(widthMm);
   const labelPt = axisPt - 1;
   const counts = layout?.meta?.counts;
-  const radiation = radiationLabel(layout?.meta);
-  const twoTheta = radiation ? `2θ (°, ${radiation})` : '2θ (°)';
+  const twoTheta = '2θ (°)';
   const lower = layout?.xaxis2 ? 'xaxis2' : 'xaxis';
   const { title, template, ...rest } = layout || {};
   const rowNames = (layout?.annotations || []).filter(item => item.xref === 'paper').map(item => String(item.text || '').replace(/<[^>]*>/g, ''));
@@ -125,12 +124,13 @@ export function exportOptions(figure, format, filename) {
 }
 
 /**
- * Look of a saved phase-identification figure (the server's `peaks`, `names`, `bars`) with its file
+ * Look of a saved figure (the server's `peaks`, `names`, `bars`, `dpi`, `range`) with its file
  * (`widthMm`, `format`); the defaults are the report figure's.
  */
-export const FIGURE_STYLE_DEFAULT = { peaks: 'hkl', names: 'legend', bars: true, widthMm: 170, format: 'png' };
+export const FIGURE_STYLE_DEFAULT = { peaks: 'hkl', names: 'legend', bars: true, widthMm: 170, format: 'png', dpi: 600, range: 'full' };
 const FIGURE_STYLE_CHOICES = {
   peaks: ['hkl', 'symbols', 'none'], names: ['legend', 'strips'], bars: [true, false], widthMm: [170, 85], format: ['png', 'svg', 'pdf'],
+  dpi: [300, 600], range: ['full', 'zoom'],
 };
 export const FIGURE_STYLE_KEY = 'dara-figure-style';
 
@@ -160,6 +160,27 @@ export function writeFigureStyle(storage, style) {
 
 /** `[name, value]` query pairs of the look, only where it differs from the server default. */
 export function figureStylePairs(style) {
-  const { peaks, names, bars } = figureStyle(style);
-  return [...(peaks !== 'hkl' ? [['peaks', peaks]] : []), ...(names !== 'legend' ? [['names', names]] : []), ...(bars ? [] : [['bars', '0']])];
+  const { peaks, names, bars, format, dpi } = figureStyle(style);
+  return [
+    ...(peaks !== 'hkl' ? [['peaks', peaks]] : []),
+    ...(names !== 'legend' ? [['names', names]] : []),
+    ...(bars ? [] : [['bars', '0']]),
+    ...(format === 'png' && dpi !== 600 ? [['dpi', String(dpi)]] : []),
+  ];
+}
+
+/** Append figure `dpi` (PNG only, when not 600) and zoomed 2θ bounds to a figure URL. */
+export function withFigureParams(url, style, zoomRange = null) {
+  const { format, dpi, range } = figureStyle(style);
+  const pairs = [];
+  if (format === 'png' && dpi !== 600 && !/[?&]dpi=/.test(url)) pairs.push(['dpi', String(dpi)]);
+  if (range === 'zoom' && Array.isArray(zoomRange) && zoomRange.length === 2) {
+    const [a, b] = [Number(zoomRange[0]), Number(zoomRange[1])];
+    if (Number.isFinite(a) && Number.isFinite(b) && b > a) {
+      pairs.push(['two_theta_min', a.toFixed(2)], ['two_theta_max', b.toFixed(2)]);
+    }
+  }
+  if (!pairs.length) return url;
+  const query = pairs.map(([name, value]) => `${name}=${value}`).join('&');
+  return `${url}${url.includes('?') ? '&' : '?'}${query}`;
 }

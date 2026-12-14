@@ -11,7 +11,7 @@ const { Text } = Typography;
 const phaseText = (row, labelOf = null) => { const own = labelOf?.(row.phase); if (own) return own; const label = row.phase_label || row.phase; const sg = spacegroupOfPhase(row.phase); return sg ? `${label} (SG ${sg})` : label; };
 const angle = (value, digits = 4) => (value == null ? '—' : Number(value).toFixed(digits).replace(/^-(?=0\.?0*$)/, '').replace(/^-/, '−'));
 const signed = (value, digits) => `${value < 0 ? '−' : '+'}${Math.abs(value).toFixed(digits)}`;
-const esd = (item, digits, unit) => (item?.value == null ? null : `${signed(Number(item.value), digits)}${item.esd != null ? ` ± ${Number(item.esd).toFixed(digits)}` : ''} ${unit}`);
+const esd = (item, digits, unit = '') => (item?.value == null ? null : `${signed(Number(item.value), digits)}${item.esd != null ? ` ± ${Number(item.esd).toFixed(digits)}` : ''}${unit ? ` ${unit}` : ''}`);
 // A difference of 3 combined e.s.d. or more is more than counting statistics: it stands out.
 const SIGNIFICANT = 3;
 
@@ -35,17 +35,19 @@ const PEAK_COLUMNS = [
 ];
 
 /** One phase: the refined cell beside the Rietveld cell, the shift, r.m.s. Δ2θ and the per-peak table. */
-function PhaseCell({ phase, labelOf = null }) {
+function PhaseCell({ phase, labelOf = null, identification = false }) {
   const counts = peakCounts(phase);
   const shift = shiftText(phase);
   const facts = [phase.crystal_system, `${counts.used} of ${counts.total} peaks used`,
     phase.rms_deg != null ? `r.m.s. Δ2θ ${Number(phase.rms_deg).toFixed(4)}°` : null, shift].filter(Boolean);
+  // An identification has no Rietveld fit to compare with.
+  const columns = identification ? PARAMETER_COLUMNS.filter(column => !['rietveld', 'z'].includes(column.key)) : PARAMETER_COLUMNS;
   return <section className="dara-cell-phase" aria-label={`Unit cell of ${phase.phase_label || phase.phase}`}>
     <div className="dara-cell-head">
       <strong><ChemicalFormula formula={phaseText(phase, labelOf)} /></strong>
       <span className="dara-footnote" style={{ display: 'inline' }}>{facts.join(', ')}</span>
     </div>
-    {phase.parameters ? <Table size="small" rowKey="key" pagination={false} columns={PARAMETER_COLUMNS} dataSource={parameterRows(phase)} />
+    {phase.parameters ? <Table size="small" rowKey="key" pagination={false} columns={columns} dataSource={parameterRows(phase)} />
       : <Text type="secondary"><FormulaText text={phase.note || 'The cell could not be refined from the peaks of this phase.'} /></Text>}
     {phase.parameters && phase.note ? <div className="dara-footnote" style={{ marginTop: 4 }}><FormulaText text={phase.note} /></div> : null}
     {counts.total ? <details className="dara-footnote" style={{ marginTop: 6 }}>
@@ -60,17 +62,19 @@ function PhaseCell({ phase, labelOf = null }) {
  * positions of the observed peaks (GET /task/{id}/cell-refinement) with the shift `model`.
  * `onPhases(list)` hands the fit's phases to the shift-model select (internal-standard choices).
  */
-export default function CellRefinementView({ taskId, sel, model, active, onPhases, phaseLabel = null }) {
+export default function CellRefinementView({ taskId, sel, model, active, onPhases, phaseLabel = null, identification = false }) {
   const [body, setBody] = React.useState(null);
+  const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const query = `sel=${encodeURIComponent(sel)}&${cellQuery(model)}`;
   React.useEffect(() => {
-    setBody(null); setError('');
+    setError('');
     if (!active) return undefined;
     let current = true;
+    setLoading(true);
     requestJson(`/task/${taskId}/cell-refinement?${query}`)
-      .then(data => { if (current) { setBody(data); onPhases?.(data.phases || [], data.correction); } })
-      .catch(failure => { if (current) setError(failure.missing ? NOT_AVAILABLE : failure.message); });
+      .then(data => { if (current) { setBody(data); setLoading(false); onPhases?.(data.phases || [], data.correction); } })
+      .catch(failure => { if (current) { setLoading(false); setError(failure.missing ? NOT_AVAILABLE : failure.message); } });
     return () => { current = false; };
   }, [taskId, query, active, onPhases]);
   if (error) return <Alert type="error" showIcon message="The unit cell could not be refined." description={error} />;
@@ -80,7 +84,12 @@ export default function CellRefinementView({ taskId, sel, model, active, onPhase
     rietveld.zero_deg?.value ? `zero ${esd(rietveld.zero_deg, 3, '°')}` : null].filter(Boolean).join(', ');
   const correction = body.correction;
   const notCertified = /not a certified/i.test(correction?.certified_cell_source || '');
-  return <>
+  const correctionDisp = esd(correction?.model?.displacement_mm, 3, 'mm')
+    ? `displacement ${esd(correction.model.displacement_mm, 3, 'mm')}`
+    : esd(correction?.model?.displacement_s_over_r, 4)
+      ? `s/R = ${esd(correction.model.displacement_s_over_r, 4)}`
+      : null;
+  return <Spin spinning={loading}>
     <div className="dara-toolbar">
       <Button size="small" icon={<DownloadOutlined />} href={`${API}/task/${taskId}/cell-refinement.csv?${query}`}>Download CSV</Button>
       {rietveldShift ? <Text type="secondary" className="dara-num" style={{ fontSize: 12 }}>{`Rietveld fit: ${rietveldShift}`}</Text> : null}
@@ -88,12 +97,12 @@ export default function CellRefinementView({ taskId, sel, model, active, onPhase
     {correction ? <div className="dara-footnote" style={{ marginBottom: 8 }}>
       {'2θ corrected with the internal standard '}<ChemicalFormula formula={correction.phase_label || correction.standard} />
       {': '}{[esd(correction.model?.zero_deg, 3, '°') && `zero ${esd(correction.model.zero_deg, 3, '°')}`,
-        esd(correction.model?.displacement_mm, 3, 'mm') && `displacement ${esd(correction.model.displacement_mm, 3, 'mm')}`,
+        correctionDisp,
         correction.rms_deg != null ? `r.m.s. ${Number(correction.rms_deg).toFixed(4)}°` : null].filter(Boolean).join(', ')}
       {'. Cell: '}<span style={notCertified ? { color: 'var(--dara-review)' } : undefined}>{correction.certified_cell_source}</span>.
       {correction.note ? ` ${correction.note}` : ''}
     </div> : null}
-    {(body.phases || []).length ? <div className="dara-cell-grid">{body.phases.map(phase => <PhaseCell key={phase.phase} phase={phase} labelOf={phaseLabel} />)}</div>
+    {(body.phases || []).length ? <div className="dara-cell-grid">{body.phases.map(phase => <PhaseCell key={phase.phase} phase={phase} labelOf={phaseLabel} identification={identification} />)}</div>
       : <Alert type="info" showIcon message="No phase of this fit has assigned peaks to refine." />}
-  </>;
+  </Spin>;
 }

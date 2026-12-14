@@ -20,7 +20,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
+import statistics
 import weakref
 from datetime import datetime, timezone
 from traceback import format_exc
@@ -349,17 +351,30 @@ def _compute(pattern, ids, search_kwargs):
     cifs = reference_cifs(ids)
     return (cifs, *identify(pattern.angles, pattern.intensities, cifs, ids, wavelength=search_kwargs["wavelength"],
                             wmin=rng.get("wmin"), wmax=rng.get("wmax"), excluded_ranges=rng.get("excluded_ranges"),
-                            background=search_kwargs.get("background")))
+                            background=search_kwargs.get("background"), include_unexplained=True))
+
+
+async def _warm_identification(job: dict, document) -> None:
+    try:  # observed peaks, profile fits and RIR are cached on disk: the first page view is instant
+        await identification_payload(job, document)
+    except asyncio.CancelledError:
+        return
+    except Exception:  # noqa: BLE001 - the result stays; its tools report their own errors
+        logger.warning("Warming identification task %s failed", job.get("index"), exc_info=True)
 
 
 async def _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors) -> None:
     from dara.identification import IdentificationDocument
+    from dara.server import quick_refine
     from dara.server.task_summary import identification_summary
 
     started = datetime.now(timezone.utc)
     try:
-        cifs, phases, explained = await asyncio.to_thread(_compute, pattern, ids, search_kwargs)
-        document = IdentificationDocument(pattern, search_kwargs, cifs, phases, explained, elements, precursors)
+        cifs, phases, explained, unexplained_peaks = await asyncio.to_thread(_compute, pattern, ids, search_kwargs)
+        document = IdentificationDocument(
+            pattern, search_kwargs, cifs, phases, explained, elements, precursors,
+            unexplained_peaks=unexplained_peaks,
+        )
         with get_result_store() as store:
             store.update({"uuid": uuid, "index": 1, "output": document.as_dict()})
         end = datetime.now(timezone.utc)
@@ -372,12 +387,13 @@ async def _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors
         return
     if status != "COMPLETED":
         return
-    try:  # observed peaks, profile fits and RIR are cached on disk: the first page view is instant
-        with get_worker_store() as store:
-            job = store.query_one({"index": index})
-        await identification_payload(job, document)
-    except Exception:  # noqa: BLE001 - the result stays; its tools report their own errors
-        logger.warning("Warming identification task %s failed", index, exc_info=True)
+    quick_refine._DOCUMENTS.get(uuid, None, ready=document)
+    with get_worker_store() as store:
+        job = store.query_one({"index": index})
+    if job is not None:
+        warmer = asyncio.create_task(_warm_identification(job, document))
+        _FINISHING.add(warmer)
+        warmer.add_done_callback(_FINISHING.discard)
 
 
 async def identification_payload(job: dict, document) -> dict:
@@ -390,18 +406,38 @@ async def identification_payload(job: dict, document) -> dict:
     Rietveld fit). ``peak_counts`` / ``unexplained_peaks`` come from the observed-peak list.
     """
     from dara.export.peak_list import _label
-    from dara.server.api_router import _measured_peak_rows_of, _rir_of, _spacegroup_symbol
+    from dara.server.api_router import _measured_peak_rows_of, _peak_rows_of, _rir_of, _spacegroup_symbol
     from dara.server.display_formula import cif_display_formulas
     from dara.server.task_summary import runtime_seconds
 
     index = job["index"]
-    rows = rir = None
+    rows = rir = settings = doc = None
     try:
-        rows = (await _measured_peak_rows_of(index, None))[1]
-        rir = (await _rir_of(index, None))[3]
+        peak_rows = await _peak_rows_of(index, None)
+        _, rows, _, _, doc, _, settings = await _measured_peak_rows_of(index, None, peak_rows=peak_rows)
+        rir = (await _rir_of(index, None, observed=rows, peak_rows=peak_rows))[3]
     except HTTPException:
         logger.warning("Observed peaks / RIR of identification task %s unavailable", index, exc_info=True)
     by_phase = {row["phase"]: row for row in (rir or {}).get("phases", [])}
+    scherrer_by_phase: dict[str, dict] | None = None
+    if rows is not None:
+        sizes_by_phase: dict[str, list[float]] = {}
+        for row in rows:
+            phase_name, size = row.get("phase"), row.get("size_nm")
+            if phase_name and size is not None:
+                try:
+                    value = float(size)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(value):
+                    sizes_by_phase.setdefault(phase_name, []).append(value)
+        scherrer_by_phase = {
+            phase_name: {"median": round(float(statistics.median(values)), 2), "n": len(values)}
+            for phase_name, values in sizes_by_phase.items()
+        }
+    instrument_corrected = bool(
+        settings and ((settings.get("instrument") or {}).get("mode") or "none") != "none"
+    )
     alternates = ((job["job"].get("metadata") or {}).get("submission_settings") or {}).get("alternatives") or []
     phases = []
     for phase in document.phases:
@@ -421,7 +457,13 @@ async def identification_payload(job: dict, document) -> dict:
     unassigned = [row for row in rows or [] if row["phase"] is None]
     # The Search-match workspace's rule (quick_rank.residual_maxima) for the same selection, so the
     # page counts the peaks the workspace reported; the bare assignment only when it cannot be rerun.
-    open_peaks = await asyncio.to_thread(lambda: document.unexplained_peaks)
+    if "unexplained_peaks" in document.__dict__:
+        open_peaks = document.__dict__["unexplained_peaks"]
+    elif doc is not None and "unexplained_peaks" in doc.__dict__:
+        open_peaks = doc.__dict__["unexplained_peaks"]
+        document.__dict__["unexplained_peaks"] = open_peaks
+    else:
+        open_peaks = await asyncio.to_thread(lambda: document.unexplained_peaks)
     unexplained = ([[peak[0], peak[1]] for peak in open_peaks] if open_peaks is not None
                    else [[row["two_theta_deg"], row["intensity"]] for row in unassigned])
 
@@ -436,6 +478,8 @@ async def identification_payload(job: dict, document) -> dict:
             "observed": len(rows), "assigned": len(rows) - len(unassigned), "unexplained": len(unexplained)},
         "unexplained_peaks": unexplained,
         "rir_complete": None if rir is None else rir["complete"],
+        "scherrer_by_phase": scherrer_by_phase,
+        "instrument_corrected": instrument_corrected,
         "best_rwp": None, "final_result": None, "all_results": [],
         "reference_ids": (metadata.get("submission_settings") or {}).get("reference_ids"),
         "refined_as": job.get("refined_as") or [],

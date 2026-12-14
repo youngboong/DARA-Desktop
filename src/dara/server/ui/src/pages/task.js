@@ -2,7 +2,7 @@ import React from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
 import { Alert, Badge, Button, Checkbox, Col, Descriptions, Divider, Dropdown, Grid, Input, List, message, Modal, Popover, Row, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, EllipsisOutlined, InfoCircleOutlined, LeftOutlined, LineChartOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, EllipsisOutlined, InfoCircleOutlined, LeftOutlined, LineChartOutlined, RightOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons';
 import Loadable from 'react-loadable'
 import parse from 'html-react-parser';
 import { gofTone, peakCountTone, toneColor } from '../components/statusTone.mjs';
@@ -18,6 +18,7 @@ import { PhaseSelectionButton, RefinementControlsDialog, ReviewPanel, TaskFailur
 import { TaskProgress } from '../components/PracticalControls';
 import ChemicalFormula, { SpaceGroupSymbol } from '../components/ChemicalFormula';
 import FigureExportDialog, { useFigureStyle } from '../components/FigureExportDialog';
+import { withFigureParams } from '../components/figureExport.mjs';
 import FitCautions from '../components/FitCautionsPanel';
 import { cautionDisplay, cautionRemedies, cautionSortValue, cautionTagColor, cautionTooltip, countCautions } from '../components/fitCautions.mjs';
 import { listContext, positionText, resultsHref, seriesOf, taskHref } from '../components/sampleNav.mjs';
@@ -53,7 +54,7 @@ import {
   formulaOfPhase, isQuickCheck, canonicalSelection, knownDisplayFormula, needsBaseline, parseSelection, plotQuery, refineAllRequest, relabelPhaseTraces,
   rememberDisplayFormulas, removeManyRequest,
   referenceVariants, replacementOf, runText, selectOptionGroups, selectionLabel, spacegroupOfPhase, versionGone, versionPhaseOptions, versionReadyText,
-  weightSpread, weightText, NEAR_RWP_RATIO, phaseRecordLine, displayFormula, distinctPhaseLabel, formatSelection, formatSpaceGroup, phaseTableTsv } from '../components/versions.mjs';
+  weightSpread, weightText, NEAR_RWP_RATIO, phaseRecordLine, displayFormula, distinctPhaseLabel, formatSelection, formatSpaceGroup, phaseTableTsv, plainSpaceGroup } from '../components/versions.mjs';
 
 const { Text } = Typography;
 const HINT_POLL_MS = 3000;
@@ -239,6 +240,11 @@ function PlotSwitch({ label, ariaLabel = label, help, checked, onChange }) {
 }
 
 const ANNOTATING_HINT = 'Click pattern to add label · drag to move · click label to edit/delete';
+const SCALE_OPTIONS = [
+  { value: 'linear', label: 'Linear' },
+  { value: 'sqrt', label: '√I' },
+  { value: 'log', label: 'Log' },
+];
 
 /** Inline text field of a plot label at (px, py) of the plot: Enter or leaving the field saves, Esc cancels. */
 function AnnotationEditor({ editor, onCommit, onCancel, onDelete }) {
@@ -321,6 +327,13 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   React.useImperativeHandle(ref, () => ({
     reset: () => { setXRange(null); setYRange(null); setResetKey(value => value + 1); },
     toggleFitY: () => { setFitY(value => !value); setYRange(null); },
+    zoomTo: (lo, hi) => {
+      const a = Number(lo);
+      const b = Number(hi);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return;
+      setXRange([Math.min(a, b), Math.max(a, b)]);
+      setYRange(null);
+    },
     togglePhase: name => {
       const current = latest.current.plot;
       const index = (current?.data || []).findIndex(trace => trace.legendgroup === name && trace.meta === 'phase-profile');
@@ -332,6 +345,19 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     },
     // Only a real zoom: the unzoomed range would exclude the whole pattern.
     getViewRange: () => exclusionViewRange(latest.current.xRange, latest.current.plot?.layout?.xaxis?.range),
+    // Current 2θ zoom window for figure cropping, or null when viewing the full pattern.
+    getZoomRange: () => {
+      const current = latest.current.xRange;
+      if (!Array.isArray(current) || current.length !== 2) return null;
+      const [a, b] = [Math.min(Number(current[0]), Number(current[1])), Math.max(Number(current[0]), Number(current[1]))];
+      if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) return null;
+      const full = latest.current.plot?.layout?.xaxis?.range;
+      if (Array.isArray(full) && full.length === 2) {
+        const span = Math.abs(Number(full[1]) - Number(full[0]));
+        if (Number.isFinite(span) && span > 0 && b - a >= span * 0.999) return null;
+      }
+      return [a, b];
+    },
   }), []);
   React.useEffect(() => {
     setPlot(undefined);
@@ -395,7 +421,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   const anchorKey = editing ? JSON.stringify([anchorEdit.anchors, anchorEdit.selected]) : '';
   const data = React.useMemo(() => {
     let traces = view && previewSticks?.length
-      ? [...view.data, previewTrace(previewSticks, observedPeak(plot) * 0.8, { floor: scale === 'log' ? 1 : 0 })]
+      ? [...view.data, previewTrace(previewSticks, scale === 'sqrt' ? Math.sqrt(Math.max(observedPeak(plot) * 0.8, 0)) : observedPeak(plot) * 0.8, { floor: scale === 'log' ? 1 : 0 })]
       : view?.data;
     if (traces && editing && grid) {
       const { anchors, selected } = anchorEdit;
@@ -510,8 +536,11 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
       .replace(/&lt;(\/?)(sub|i)&gt;/g, '<$1$2>');
     const cell = element.querySelector('[data-k="n"]');
     if (cell) cell.innerHTML = name;
-    // A stick strip's y is its row, not an intensity.
-    set('i', point.data?.yaxis !== 'y2' && Number.isFinite(Number(point.y)) ? Math.round(Number(point.y)).toLocaleString('en-US') : '');
+    // A stick strip's y is its row, not an intensity; sqrt scale plots signedSqrt(I).
+    const rawY = Number(point.y);
+    const displayY = scale === 'sqrt' && !['reflection', 'difference', 'diagnostic'].includes(point.data?.meta)
+      ? Math.sign(rawY) * rawY * rawY : rawY;
+    set('i', point.data?.yaxis !== 'y2' && Number.isFinite(displayY) ? Math.round(displayY).toLocaleString('en-US') : '');
   };
   handlers.current = {
     onLegendClick: toggleLegend,
@@ -526,15 +555,28 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
       if ('yRange' in change) setYRange(change.yRange);
     },
   };
+  const hasDiagnosticMarkers = Boolean(plot?.data?.some(trace => trace?.meta === 'diagnostic'
+    && (Array.isArray(trace.x) ? trace.x.some(Number.isFinite) : Boolean(trace.x?.bdata))));
   return <>
-    {/* The page preview draws the fit only; the workspace has the controls. */}
-    {compact ? null : <div className="dara-toolbar dara-plot-toolbar">
+    {/* The page preview keeps lightweight Scale + Reset zoom controls; the workspace adds full tools. */}
+    {compact ? <div className="dara-toolbar dara-plot-toolbar">
+      <div className="dara-toolbar-group" aria-label="Axes">
+        <label className="dara-toolbar-item">
+          <span>Scale</span>
+          <Select size="small" aria-label="Intensity scale" value={scale} onChange={value => { setScale(value); setYRange(null); }} style={{ width: 80 }}
+            options={SCALE_OPTIONS} />
+        </label>
+      </div>
+      <div className="dara-toolbar-group">
+        <Button size="small" onClick={resetView}>Reset zoom</Button>
+      </div>
+    </div> : <div className="dara-toolbar dara-plot-toolbar">
       {/* Axes | what is drawn | display treatment of the observed trace | view */}
       <div className="dara-toolbar-group" aria-label="Axes">
         <label className="dara-toolbar-item">
           <span>Scale</span>
           <Select size="small" value={scale} onChange={value => { setScale(value); setYRange(null); }} style={{ width: 80 }}
-            options={[{ value: 'linear', label: 'Linear' }, { value: 'log', label: 'Log' }]} />
+            options={SCALE_OPTIONS} />
         </label>
         <PlotSwitch label="Auto-Y" help="Auto-fit Y axis to visible 2θ range (F)" checked={fitY} onChange={value => { setFitY(value); setYRange(null); }} />
         {wavelength > 0 ? <PlotSwitch label="d axis" help="Top d-spacing axis (Å, Kα1)" checked={dAxis} onChange={setDAxis} /> : null}
@@ -545,7 +587,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
           <PlotSwitch label="Bragg" ariaLabel="Bragg positions" help="Bragg positions" checked={showReflections} onChange={value => { setShowReflections(value); setYRange(null); }} />
         </>}
         <PlotSwitch label="hkl labels" help="Miller indices (hkl) of strongest visible reflections" checked={hklLabels} onChange={value => { setHklLabels(value); setYRange(null); }} />
-        {identification ? null : <PlotSwitch label="Markers" ariaLabel="Peak markers" help="Unexplained-peak and diagnostic markers" checked={showDiagnostics} onChange={setShowDiagnostics} />}
+        {!identification || hasDiagnosticMarkers ? <PlotSwitch label="Markers" ariaLabel="Peak markers" help="Unexplained-peak and diagnostic markers" checked={showDiagnostics} onChange={setShowDiagnostics} /> : null}
         {annotations.length ? <PlotSwitch label="Labels" ariaLabel="Show annotations" help="Show plot annotations" checked={labelsShown}
           onChange={value => { setShowAnnotations(value); if (!value) { setAnnotating(false); setLabelEditor(null); } }} /> : null}
         {anchorEdit ? null : <Tooltip title="Add/edit plot annotations">
@@ -1036,7 +1078,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const [previewSel, setPreviewSel] = React.useState(undefined); // fit drawn on the page (undefined: the adopted one)
   const [display, setDisplay] = React.useState({ kalpha2: false, smooth: 0 }); // display treatment of the fit plot's observed trace
   const [phaseSignal, setPhaseSignal] = React.useState(0); // opens Select phases… from the Refine menu
-  const store = useVersions(task_id);
+  const [figureStyle, setFigureStyle] = useFigureStyle();
+  const [figureTarget, setFigureTarget] = React.useState(null); // null | { selection, zoomRange }
   const columns = useDescriptionColumns();
   const savedReview = useTaskReview(task_id);
   const summaryShown = React.useRef(false); // later reloads (after an edit) keep the page in place
@@ -1097,15 +1140,16 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [phaseGroups, setPhaseGroups] = React.useState([]);
   const plotRef = React.useRef(null);
+  const inlinePlotRef = React.useRef(null);
   const plotIdRef = React.useRef(plot_id);
   plotIdRef.current = plot_id;
   const shownSelRef = React.useRef(null); // the fit the page shows (set below, once it is known)
   const peaksRef = React.useRef(peaks);
   peaksRef.current = peaks;
-  const refreshVersions = store.refresh;
+  const refreshVersionsRef = React.useRef(async () => []);
 
   const handleVersion = React.useCallback(async (n, job, meta = {}) => {
-    const list = await refreshVersions();
+    const list = await refreshVersionsRef.current();
     const item = list.find(entry => entry.version === n);
     const text = versionReadyText(n, job, item?.rwp);
     const sel = n === 1 ? null : `version:${n}`;
@@ -1132,8 +1176,11 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         message.success({ content: <span>{`${text} `}<a onClick={view}>{`View v${n}`}</a></span>, duration: 8 });
       }
     }
-  }, [refreshVersions, setPlotId]);
+  }, [setPlotId]);
   const quick = useQuickRefine(task_id, { onVersion: handleVersion });
+  const store = useVersions(task_id, { polling: quick.busy });
+  const refreshVersions = store.refresh;
+  refreshVersionsRef.current = refreshVersions;
   const quickShown = quick.available !== false && store.available !== false;
 
   // A version can disappear (deleted, or a quick check replaced by its full fit): move the fit
@@ -1473,6 +1520,11 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // Everything under the trays (verdict, phases, cautions, details) describes the fit picked
   // above, the adopted one by default; adopting stays a separate, explicit step.
   const summary = findSummary(shownSel ?? 'best') || adoptedSummary || data.final_result;
+  const shownParsed = shownSel === null ? null : parseSelection(shownSel);
+  const shownVersionNumber = shownParsed && typeof shownParsed === 'object' ? shownParsed.version : null;
+  const shownStandard = shownVersionNumber
+    ? versionDetails[shownVersionNumber]?.internal_standard
+    : (shownSel === null ? (bestStandard !== undefined ? bestStandard : data.internal_standard) : (summary?.internal_standard ?? null));
   const shownLabel = selectionLabel(shownSel ?? 'best', { versions: store.versions, all_results: data.all_results }).split(' — ')[0];
   const shownIsAdopted = adoptedSel !== null && (shownSel === adoptedSel || (shownSel === null && adoptedSel === 'best'));
   const summaryHeading = `Phases (${shownLabel}${shownIsAdopted ? ', adopted' : ''})`;
@@ -1538,7 +1590,9 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     <>
       <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}>
         <Tooltip title="Uses adopted fit (or best fit)" placement="left">
-          <span><DownloadMenu taskId={task_id} reportBlocked={reportBlocked} extraItems={[
+          <span><DownloadMenu taskId={task_id} reportBlocked={reportBlocked}
+            onFigure={() => setFigureTarget({ selection: undefined, zoomRange: inlinePlotRef.current?.getZoomRange?.() ?? null })}
+            extraItems={[
             { key: 'csv', label: <a href={`${URL}/task/${task_id}/table.csv`}>Table (CSV)</a> },
             { key: 'zip', label: 'All results (ZIP)', onClick: downloadZip },
           ]} /></span>
@@ -1674,7 +1728,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           </Text> : null}
           <Button type="primary" icon={<LineChartOutlined />} onClick={() => setPlotId(shownSel)}>Open fit workspace</Button>
         </div>
-        <RefinementPlot task_id={task_id} plot_id={shownSel} excludedRanges={excludedRanges} height={420} compact phaseColor={phaseColor} phaseLegend={phaseLegend}
+        <RefinementPlot ref={inlinePlotRef} task_id={task_id} plot_id={shownSel} excludedRanges={excludedRanges} height={420} compact phaseColor={phaseColor} phaseLegend={phaseLegend}
           unexplained={countedUnexplained(summary?.peak_diagnostics)} />
       </section> : null}
       {/* Choosing and annotating the fit sits with the versions it chooses from. */}
@@ -1690,10 +1744,10 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       </div>
       <PhaseRefinementTable phases={shownPhases} metadata={summary.phase_metadata} details={summary.phase_details} confidence={summary.confidence}
         spread={spreadShown ? weightSpread(data.all_results) : null} weightsRelative={Boolean(summary.weights_relative)} format={summaryFormat} />
-      {/* The known-phase outcomes describe the automatic fit, not an adopted re-refinement. */}
-      <KnownPhaseNotes data={data} style={adoptedVersionNumber ? { display: 'none' } : undefined} />
+      {/* The known-phase outcomes describe the automatic fit (v1), not a previewed/adopted candidate or version. */}
+      <KnownPhaseNotes data={data} style={shownSel !== null ? { display: 'none' } : undefined} />
       <InternalStandardCard taskId={task_id} renderPhase={renderReference}
-        block={adoptedVersionNumber ? versionDetails[adoptedVersionNumber]?.internal_standard : (bestStandard !== undefined ? bestStandard : data.internal_standard)}
+        block={shownStandard}
         onSaved={next => { setBestStandard(next); setVersionDetails({}); }} />
       <FitCautions cautions={summary.cautions} besideBanner={hasBanner} bannerReasons={reasonsText(summary?.confidence?.overall)} showHidden
         fit={fitContext(summary)} remedies={remediesOf(summary)} onRemove={removeFrom(shownSel, shownPhases)} removeBlocked={removeBlocked}
@@ -1804,6 +1858,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               onSubmit={request => { setControlsOpen(false); runQuick(request); }} />
           </> : null}
           {displayedResult ? <DownloadMenu taskId={task_id} selection={currentSel} label="Download this fit" treatment={display}
+            onFigure={() => setFigureTarget({ selection: currentSel, zoomRange: plotRef.current?.getZoomRange?.() ?? null })}
             blocked={quickCheck ? REFINE_ALL_FIRST : null} reportBlocked={reportBlocked} /> : null}
           {compareFromFit ? <Tooltip title="Compare this fit with its base">
             <Button onClick={() => setCompare(compareFromFit)}>Compare…</Button>
@@ -1853,7 +1908,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             onCancel={() => setCurveEdit(null)} /> : null}
         </div>
         {displayedResult ? <>
-          <Tabs activeKey={fitTab === 'structure' && !structurePhases(displayedResult.phase_details).length ? 'phases' : fitTab} onChange={setFitTab} destroyInactiveTabPane
+          <Tabs activeKey={fitTab === 'structure' && !structurePhases(displayedResult.phase_details).length ? 'phases' : fitTab} onChange={setFitTab}
             items={[
               { key: 'phases', label: 'Phases', children: <>
                 <div className="dara-section-head">
@@ -1872,7 +1927,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                 {advanced ? <RirSemiQuant taskId={task_id} sel={currentSel} phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)} /> : null}
               </> },
               { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel={currentSel} active={fitTab === 'peaks' && !versionPending}
-                phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)} /> },
+                phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)}
+                onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)} /> },
               ...(structurePhases(displayedResult.phase_details).length ? [{ key: 'structure', label: 'Structure',
                 children: <StructureResults details={displayedResult.phase_details} renderPhase={renderReference} /> }] : []),
             ]} />
@@ -1892,6 +1948,13 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         adopting={review.saving} allResults={data.all_results} versions={store.versions} onSelect={(a, b) => setCompare({ a, b })}
         onAdoptB={async sel => { if (await review.save(sel)) setCompare(null); }}
         onViewB={sel => { setCompare(null); setPlotId(sel); }} />
+      <FigureExportDialog open={Boolean(figureTarget)} onClose={() => setFigureTarget(null)} mode="rietveld"
+        zoomRange={figureTarget?.zoomRange ?? null} style={figureStyle} onStyle={setFigureStyle}
+        hrefOf={style => withFigureParams(
+          figureHref(URL, task_id, style.format, figureTarget?.selection, style.peaks !== 'none', style.widthMm),
+          style,
+          figureTarget?.zoomRange ?? null,
+        )} />
       <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
   )
@@ -1950,7 +2013,7 @@ function MeasuredPattern({ taskId }) {
   }, [taskId]);
   if (!pattern?.angles?.length) return null;
   return <Plotly
-    data={[{ x: pattern.angles, y: pattern.intensities, type: 'scattergl', mode: 'lines', name: 'Observed', line: { color: '#000', width: 1 } }]}
+    data={[{ x: pattern.angles, y: pattern.intensities, type: 'scatter', mode: 'lines', name: 'Observed', line: { color: '#000', width: 1 } }]}
     layout={{ autosize: true, height: 320, margin: { t: 16, l: 70, r: 20, b: 50 }, showlegend: false,
       xaxis: { title: '2θ (°)', showline: true, mirror: true, ticks: 'outside', zeroline: false },
       yaxis: { title: 'Intensity', showline: true, ticks: 'outside', zeroline: false } }}
@@ -2084,6 +2147,31 @@ function IdentificationPhaseTable({ phases, sizes, rirComplete, onTellApart, bus
     ]} />;
 }
 
+function normalizedScherrer(data) {
+  const raw = data?.scherrer_by_phase;
+  if (raw == null || typeof raw !== 'object') return null;
+  if ('by_phase' in raw || 'byPhase' in raw) {
+    return { byPhase: raw.by_phase || raw.byPhase || {}, corrected: Boolean(raw.corrected ?? data.instrument_corrected) };
+  }
+  return { byPhase: raw, corrected: Boolean(data.instrument_corrected ?? data.scherrer_corrected) };
+}
+
+function identificationPhaseTableTsv(phases = [], sizes = null) {
+  const header = ['Phase', 'Space group', 'Reference', 'Peaks', 'Lattice', 'RIR (wt%)',
+    sizes?.corrected ? 'Crystallite size (nm)' : 'Crystallite size (nm) ≥'];
+  const rows = (phases || []).map(row => {
+    const sg = plainSpaceGroup(row.spacegroup_symbol, row.spacegroup);
+    const ref = sourceInfo(row.source).label || '';
+    const peaks = row.matched != null && row.expected != null ? `${row.matched}/${row.expected}` : '';
+    const lattice = row.lattice_scale != null ? latticePercent(row.lattice_scale) : '';
+    const rir = rirText(row.rir_weight_percent) ?? '';
+    const entry = sizes?.byPhase?.[row.name];
+    const size = entry && Number.isFinite(Number(entry.median)) ? String(Math.round(Number(entry.median))) : '';
+    return [row.formula || row.name || '', sg === '?' ? '' : sg, ref, peaks, lattice, rir, size];
+  });
+  return [header, ...rows].map(cells => cells.join('\t')).join('\n');
+}
+
 /**
  * Result page of an identification (search-match phases accepted without refinement). Same frame
  * as a Rietveld result: title row with the actions, one summary line, the pattern with the
@@ -2094,17 +2182,34 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   const [advanced] = useAdvancedTools();
   const [display, setDisplay] = React.useState({ kalpha2: false, smooth: 0 });
   const [tab, setTab] = React.useState('phases');
-  const [sizes, setSizes] = React.useState(null); // {byPhase, corrected}
+  const precomputedSizes = React.useMemo(() => normalizedScherrer(data), [data]);
+  const [fetchedSizes, setFetchedSizes] = React.useState(null); // {byPhase, corrected}
   const [refining, setRefining] = React.useState(false);
   const [figureOpen, setFigureOpen] = React.useState(false);
+  const [figureZoom, setFigureZoom] = React.useState(null);
   const [figureStyle, setFigureStyle] = useFigureStyle();
+  const [helpOpen, setHelpOpen] = React.useState(false);
+  const plotRef = React.useRef(null);
+  const columns = useDescriptionColumns();
+  const review = useTaskReview(task_id);
   React.useEffect(() => {
+    if (precomputedSizes !== null) return undefined;
     let current = true;
+    setFetchedSizes(null);
     requestJson(`/task/${task_id}/observed-peaks?sel=best`)
-      .then(body => { if (current) setSizes({ byPhase: scherrerByPhase(body.rows), corrected: (body.instrument?.mode ?? 'none') !== 'none' }); })
-      .catch(() => { if (current) setSizes({ byPhase: {}, corrected: false }); });
+      .then(body => { if (current) setFetchedSizes({ byPhase: scherrerByPhase(body.rows), corrected: (body.instrument?.mode ?? 'none') !== 'none' }); })
+      .catch(() => { if (current) setFetchedSizes({ byPhase: {}, corrected: false }); });
     return () => { current = false; };
-  }, [task_id]);
+  }, [task_id, precomputedSizes]);
+  const sizes = precomputedSizes ?? fetchedSizes;
+  const keyContext = React.useRef({});
+  keyContext.current = { helpOpen };
+  useKeyboardShortcuts(!figureOpen, keyContext, {
+    reset: () => plotRef.current?.reset(),
+    'fit-y': () => plotRef.current?.toggleFitY(),
+    help: () => setHelpOpen(true),
+    'close-help': () => setHelpOpen(false),
+  });
   const refine = async (extra = []) => {
     setRefining(true);
     try {
@@ -2121,12 +2226,24 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   const status = peakStatusText(data.peak_counts);
   const open = data.unexplained_peaks || [];
   const refined = refinedTasks(data);
+  const searchOpts = data.additional_search_options || {};
+  const rangeParams = searchOpts.refinement_params || {};
+  const excludedRanges = rangeParams.excluded_ranges || [];
+  const twoThetaRange = rangeParams.wmin != null || rangeParams.wmax != null
+    ? `${rangeParams.wmin ?? 'start'}–${rangeParams.wmax ?? 'end'}°` : 'Whole pattern';
+  const copyIdentPhaseTable = async () => {
+    const done = await copyText(identificationPhaseTableTsv(phases, sizes));
+    if (done) message.success('Phase table copied (TSV).');
+    else message.error('Failed to copy phase table.');
+  };
   const downloads = [
     // Always offered: rendering a whole figure only to decide whether to show the item cost a render per visit.
     { key: 'report-formats', label: 'Report', children: [{ key: 'report', label: 'PDF + Word' }, { key: 'report-html', label: 'HTML' }] },
     { key: 'figure', label: 'Figure…' },
     { key: 'pattern', label: 'Pattern data', children: patternFiles(display).map(file => ({
-      key: `pattern:${file.key}`, label: <a href={patternHref(URL, task_id, file.path, 'best')}>{file.label}</a> })) },
+      key: `pattern:${file.key}`,
+      label: <a href={patternHref(URL, task_id, file.path, 'best')}>{file.key === 'fit' ? 'Pattern & background (CSV)' : file.label}</a>,
+    })) },
     { key: 'peaks', label: <a href={`${URL}/task/${task_id}/peaks.csv?sel=best`}>Reference reflections (CSV)</a> },
     { key: 'observed', label: <a href={`${URL}/task/${task_id}/observed-peaks.csv?sel=best`}>Observed peaks (CSV)</a> },
     { key: 'rir', label: <a href={`${URL}/task/${task_id}/rir.csv?sel=best`}>RIR amounts (CSV)</a> },
@@ -2134,11 +2251,16 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   const onDownload = ({ key }) => {
     if (key === 'report') downloadReport(task_id, undefined, 'bundle');
     if (key === 'report-html') downloadReport(task_id, undefined, 'html');
-    if (key === 'figure') setFigureOpen(true);
+    if (key === 'figure') {
+      setFigureZoom(plotRef.current?.getZoomRange?.() ?? null);
+      setFigureOpen(true);
+    }
   };
   return <>
-    <FigureExportDialog open={figureOpen} onClose={() => setFigureOpen(false)} style={figureStyle} onStyle={setFigureStyle}
-      hrefOf={style => figureHref(URL, task_id, style.format, undefined, false, style.widthMm, style)} />
+    <FigureExportDialog open={figureOpen} onClose={() => setFigureOpen(false)} mode="identification" zoomRange={figureZoom}
+      style={figureStyle} onStyle={setFigureStyle}
+      hrefOf={style => withFigureParams(figureHref(URL, task_id, style.format, undefined, false, style.widthMm, style), style, figureZoom)} />
+    <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
     <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}>
       <Dropdown trigger={['click']} menu={{ items: downloads, onClick: onDownload }}>
         <Button icon={<DownloadOutlined />}>Download <DownOutlined /></Button>
@@ -2165,19 +2287,57 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
       {refined.length ? <span>{'Refined with Rietveld: '}{refined.map((id, index) => <React.Fragment key={id}>{index ? ', ' : ''}<a href={`/task/?id=${id}`}>{`Task ${id}`}</a></React.Fragment>)}</span> : null}
     </div>
     <section aria-label="Pattern and reference sticks" style={{ marginTop: 12 }}>
-      <RefinementPlot task_id={task_id} plot_id={null} title={data.task_label} identification display={display} onDisplayChange={setDisplay} />
+      <RefinementPlot ref={plotRef} task_id={task_id} plot_id={null} title={data.task_label} excludedRanges={excludedRanges}
+        identification display={display} onDisplayChange={setDisplay} />
     </section>
-    <Tabs activeKey={tab} onChange={setTab} destroyInactiveTabPane items={[
+    <Tabs activeKey={tab} onChange={setTab} items={[
       { key: 'phases', label: 'Phases', children: <>
         {refined.length ? <p className="dara-ident-summary dara-ident-status">
           <PhaseAgreement taskId={task_id} otherKind="Rietveld" deps={refined.join()} />
         </p> : null}
+        <div className="dara-section-head">
+          <span />
+          <Tooltip title="Copy as TSV (phase, space group, RIR wt%, crystallite size)">
+            <Button size="small" icon={<CopyOutlined />} onClick={copyIdentPhaseTable}>Copy phase table</Button>
+          </Tooltip>
+        </div>
         <div className="dara-fit-table"><IdentificationPhaseTable phases={phases} sizes={sizes} rirComplete={data.rir_complete} onTellApart={refine} busy={refining} /></div>
         {advanced ? <RirSemiQuant taskId={task_id} sel="best" identification phaseLabel={identLabel} /> : null}
       </> },
       { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel="best" active={tab === 'peaks'} identification
-        phaseLabel={identLabel} /> },
+        phaseLabel={identLabel} onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)} /> },
     ]} />
+    <section aria-label="Lab notes" className="dara-panel" style={{ marginTop: 16, padding: 16, border: '1px solid var(--dara-border)', borderRadius: 'var(--dara-radius)', background: 'var(--dara-surface)' }}>
+      <h3>Lab notes</h3>
+      {review.error ? <Alert type="error" showIcon message={review.error} style={{ marginBottom: 8 }} /> : null}
+      <Input.TextArea aria-label="Lab notes" value={review.notes} maxLength={10000} showCount rows={3}
+        disabled={review.loading || !!review.error || review.saving} onChange={event => review.setNotes(event.target.value)}
+        placeholder="Sample treatment, phase identification notes, remaining unexplained peaks…" />
+      <Space wrap style={{ marginTop: 12 }}>
+        <Tooltip title="Included in downloaded reports">
+          <Button type="primary" icon={<SaveOutlined />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty}
+            onClick={() => review.save(review.saved.selection ?? null)}>Save notes</Button>
+        </Tooltip>
+        {review.dirty ? <Text type="warning">Unsaved changes</Text> : null}
+      </Space>
+    </section>
+    <details style={{ marginTop: 12 }}>
+      <summary>Analysis settings</summary>
+      <Descriptions bordered column={columns} size="small" style={{ marginTop: 8 }}>
+        <Descriptions.Item label="Radiation">{searchOpts.wavelength || data.instrument_profile_details?.radiation || '—'}</Descriptions.Item>
+        <Descriptions.Item label="Instrument">
+          {data.instrument_profile_details ? <InstrumentText details={data.instrument_profile_details} /> : (searchOpts.instrument_profile || '—')}
+        </Descriptions.Item>
+        <Descriptions.Item label="Elements">{(data.elements || []).join(', ') || 'None'}</Descriptions.Item>
+        <Descriptions.Item label="2θ range">{twoThetaRange}</Descriptions.Item>
+        {excludedRanges.length ? <Descriptions.Item label="Excluded 2θ">
+          <Tooltip title="Shaded in the plot; omitted from peak matching">
+            <span>{excludedRanges.map(([lo, hi]) => `${lo}–${hi}°`).join(', ')}</span>
+          </Tooltip>
+        </Descriptions.Item> : null}
+        {data.start_time ? <Descriptions.Item label="Run">{runText(data.start_time, data.runtime)}</Descriptions.Item> : null}
+      </Descriptions>
+    </details>
   </>;
 }
 

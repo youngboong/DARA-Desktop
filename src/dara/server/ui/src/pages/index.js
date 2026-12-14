@@ -626,11 +626,19 @@ function Submission() {
 
   const inspectPattern = info => {
     const fileValue = info?.fileList?.length ? info.file : null;
+    const hadPattern = Boolean(watchedPattern);
+    const differentFile = fileKey(fileValue) !== fileKey(watchedPattern);
     form.setFieldValue('pattern_file', fileValue);
+    if (hadPattern && differentFile) {
+      form.setFieldValue('precursor_formulas', '');
+      autoFormulas.current = null;
+    }
     return inspectFile(uploadFile(fileValue));
   };
   const removePattern = () => {
     form.setFieldValue('pattern_file', null);
+    form.setFieldValue('precursor_formulas', '');
+    autoFormulas.current = null;
     inspectFile(null);
   };
 
@@ -1289,7 +1297,7 @@ function Submission() {
           ['Radiation', wavelengthSummary], rangeSummary]} /> : null}
       <Container hidden={quick.shown}>
         <h1 className="dara-sr-only">New analysis</h1>
-        <Form className="dara-submit-layout" layout="vertical" form={form}
+        <Form className="dara-submit-layout" layout="vertical" form={form} autoComplete="off"
           initialValues={{
             analysis_mode: DEFAULT_MODE, temperature: 800, atmosphere: 'air', use_cod: true,
             use_mp: true, mp_e_hull_cutoff: 0.05, max_mp_structures: 100,
@@ -1331,7 +1339,7 @@ function Submission() {
                 </Form.Item>
                 {/* Not remembered between submissions: each pattern is its own sample. */}
                 <Form.Item label="Sample name" name="sample">
-                  <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} />
+                  <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} autoComplete="off" />
                 </Form.Item>
                 {!cloneSource && !loadingClone ? (
                   <Form.Item label="Series" tooltip="Group files varying one condition (e.g., T, t) into a plotted series.">
@@ -1492,7 +1500,7 @@ function Submission() {
                       autoElements.current = null;
                       form.validateFields(['elements']).catch(() => {});
                     }}>{set.join(', ')}</Button>))}</span> : null}>
-                  <Input placeholder="In, La, Ti, O" onBlur={() => {
+                  <Input placeholder="In, La, Ti, O" autoComplete="off" onBlur={() => {
                     const value = form.getFieldValue('elements') || '';
                     const { text } = checkElements(value);
                     if (value.trim() && text !== value) form.setFieldValue('elements', text);
@@ -1515,7 +1523,7 @@ function Submission() {
                         form.setFieldsValue({ precursor_formulas: offeredFormulas.join(', ') });
                         form.validateFields(['precursor_formulas', 'elements']).catch(() => {});
                       }}>{`Use ${offeredFormulas.join(', ')}`}</Button></span> : null}>
-                    <Input placeholder="In2O3, La(OH)3, TiO2" />
+                    <Input placeholder="In2O3, La(OH)3, TiO2" autoComplete="off" />
                   </Form.Item>
                 )}
               </div>

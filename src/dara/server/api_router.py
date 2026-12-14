@@ -3597,7 +3597,9 @@ def unassign_unexplained(rows: list[dict], diagnostics) -> list[dict]:
     return out
 
 
-async def _measured_peak_rows_of(task_id: int, sel: str | None, k=0.89, instrument_fwhm=None, instrument=None):
+async def _measured_peak_rows_of(
+    task_id: int, sel: str | None, k=0.89, instrument_fwhm=None, instrument=None, *, peak_rows=None
+):
     """``(task, rows, wavelength, selection, document, refinement, settings)``: EFLECH peaks of the
     measured pattern (the cached peaks of quick-refine diagnostics) with the Kα1 FWHM of a
     pseudo-Voigt fit of each (cached per fit), each assigned to the nearest reflection of ``sel``,
@@ -3606,7 +3608,9 @@ async def _measured_peak_rows_of(task_id: int, sel: str | None, k=0.89, instrume
     instrument_profile and the ``instrument`` block."""
     k = k if isinstance(k, (int, float)) else 0.89  # direct calls leave the Query default objects
     instrument_fwhm = instrument_fwhm if isinstance(instrument_fwhm, (int, float)) else None
-    task, reflections, wavelength, selection, document, refinement, _ = await _peak_rows_of(task_id, sel)
+    task, reflections, wavelength, selection, document, refinement, _ = (
+        peak_rows if peak_rows is not None else await _peak_rows_of(task_id, sel)
+    )
     correction, applied = _instrument_correction(document, instrument, instrument_fwhm)
     rows = await _observed_rows(task, document, refinement, reflections, wavelength, k, correction)
     try:
@@ -3686,14 +3690,17 @@ async def task_peaks_measured_csv(
     return _csv_response(peak_csv_bytes(rows, OBSERVED_COLUMNS), filename)
 
 
-async def _rir_of(task_id: int, sel: str | None):
+async def _rir_of(task_id: int, sel: str | None, *, observed=None, peak_rows=None):
     """``(task, selection, wavelength, result)``: RIR (I/Ic) semi-quantification of ``sel``
     (``dara.rir``) from the refined structures and the profile-fitted measured peaks, cached per fit."""
     from dara.export.peak_list import _label
     from dara.server import quick_refine
 
-    task, reflections, wavelength, selection, document, refinement, meta = await _peak_rows_of(task_id, sel)
-    observed = await _observed_rows(task, document, refinement, reflections, wavelength)
+    task, reflections, wavelength, selection, document, refinement, meta = (
+        peak_rows if peak_rows is not None else await _peak_rows_of(task_id, sel)
+    )
+    if observed is None:
+        observed = await _observed_rows(task, document, refinement, reflections, wavelength)
     from dara.result import le_bail_phases
 
     le_bail = le_bail_phases(refinement.lst_data)
@@ -4049,17 +4056,35 @@ def _plot_json(uuid: str, idx: int | None) -> str:
 @lru_cache(maxsize=24)
 def _version_plot_json(uuid: str, number: int) -> str:
     """Plot of a saved re-refinement version (numbers are never reused, so this is immutable)."""
-    from dara.server import versions
+    from dara.server import quick_refine, versions
 
     record = versions.load_version(uuid, number)
     figure = versions.version_refinement(record).visualize()
     try:
         from dara.search.candidate_cost import wavelength_angstrom
 
-        with get_result_store() as result_store:
-            stored = result_store.query_one({"uuid": uuid})
-        spec = (((stored or {}).get("output") or {}).get("search_kwargs") or {}).get("wavelength", "Cu")
-        figure.update_layout(meta=_plot_meta(wavelength_angstrom(spec), spec))
+        document = quick_refine._DOCUMENTS.peek(uuid)
+        if document is not None:
+            spec = (getattr(document, "search_kwargs", None) or {}).get("wavelength", "Cu")
+            counts = _counts_like(document)
+        else:
+            with get_result_store() as result_store:
+                stored = result_store.query_one({"uuid": uuid})
+            output = (stored or {}).get("output")
+            if isinstance(output, dict):
+                spec = (output.get("search_kwargs") or {}).get("wavelength", "Cu")
+                raw_xrd = output.get("xrd_data")
+                if raw_xrd is not None:
+                    xrd_obj = MontyDecoder().process_decoded(raw_xrd)
+                    counts = intensities_look_like_counts(
+                        xrd_obj.intensities, getattr(xrd_obj, "intensity_unit", None)
+                    )
+                else:
+                    counts = None
+            else:
+                spec = (getattr(output, "search_kwargs", None) or {}).get("wavelength", "Cu")
+                counts = _counts_like(output)
+        figure.update_layout(meta=_plot_meta(wavelength_angstrom(spec), spec, counts))
     except Exception:
         logger.debug("Plot wavelength unavailable", exc_info=True)
     return figure.to_json()
@@ -4079,14 +4104,14 @@ async def plot(task_id: int, idx: int | None = Query(None, ge=0), sel: str | Non
             raise HTTPException(status_code=422, detail="Choose either idx or sel, not both")
         parsed = versions.parse_selection(sel)
         if isinstance(parsed, tuple):
-            payload = _version_plot_json(task["uuid"], parsed[1])
+            payload = await asyncio.to_thread(_version_plot_json, task["uuid"], parsed[1])
             return Response(
                 content=payload,
                 media_type="application/json",
                 headers={"Cache-Control": "private, max-age=3600"},
             )
         idx = None if parsed == "best" else parsed
-    payload = _plot_json(task["uuid"], idx)
+    payload = await asyncio.to_thread(_plot_json, task["uuid"], idx)
     # Returning the serialized figure directly avoids FastAPI JSON-encoding the
     # JSON string a second time (extra copies, escaping and client-side parse).
     return Response(

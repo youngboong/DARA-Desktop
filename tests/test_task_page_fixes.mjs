@@ -69,3 +69,32 @@ import { canonicalSelection } from '../src/dara/server/ui/src/components/version
   assert.ok(ticks.every(d => Math.abs(d * 40 - Math.round(d * 40)) < 1e-6 || d >= 2), ticks.join());
   assert.ok(!ticks.includes(3.42));
 }
+
+// Track 3 regression guards: task page parity, bug fixes, unified FigureExportDialog, VersionsPanel polling/hkl.
+{
+  const { readFileSync } = await import('node:fs');
+  const taskSrc = readFileSync(new URL('../src/dara/server/ui/src/pages/task.js', import.meta.url), 'utf8');
+  const dialogSrc = readFileSync(new URL('../src/dara/server/ui/src/components/FigureExportDialog.js', import.meta.url), 'utf8');
+  const confSrc = readFileSync(new URL('../src/dara/server/ui/src/components/ConfidenceViews.js', import.meta.url), 'utf8');
+  const versionsSrc = readFileSync(new URL('../src/dara/server/ui/src/components/VersionsPanel.js', import.meta.url), 'utf8');
+
+  // Critical #1: KnownPhaseNotes hidden whenever shownSel !== null; InternalStandardCard uses shownStandard (from shownSel).
+  assert.ok(taskSrc.includes('style={shownSel !== null ? { display: \'none\' } : undefined}'), 'KnownPhaseNotes tracks shownSel');
+  assert.ok(taskSrc.includes('block={shownStandard}'), 'InternalStandardCard resolves from shownSel');
+  // Critical #2: MeasuredPattern uses scatter (not scattergl).
+  assert.ok(!taskSrc.includes("type: 'scattergl'"), 'MeasuredPattern does not use scattergl');
+  // High #7: sqrt scale option + compact preview Scale & Reset zoom.
+  assert.ok(taskSrc.includes("{ value: 'sqrt', label: '√I' }"), 'sqrt scale option present');
+  assert.ok(taskSrc.includes('compact ? <div className="dara-toolbar dara-plot-toolbar">'), 'compact plot shows toolbar');
+  // High #8: Identification parity & speed.
+  assert.ok(taskSrc.includes('data?.scherrer_by_phase'), 'IdentificationDetail reads precomputed scherrer_by_phase');
+  assert.ok(taskSrc.includes("'Pattern & background (CSV)'"), 'Identification pattern.csv label fixed');
+  assert.ok(taskSrc.includes('identificationPhaseTableTsv'), 'Identification Copy phase table TSV present');
+  // High #9 & #12: No destroyInactiveTabPane on task Tabs, PeakListTab zoom handler, unified FigureExportDialog.
+  assert.ok(!taskSrc.includes('destroyInactiveTabPane'), 'Tabs preserve state without destroyInactiveTabPane');
+  assert.ok(taskSrc.includes('onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)}'), 'PeakListTab zooms plot');
+  assert.ok(taskSrc.includes('mode="rietveld"'), 'Rietveld wired to FigureExportDialog');
+  assert.ok(dialogSrc.includes("mode === 'rietveld'") && dialogSrc.includes('Current zoom ('), 'FigureExportDialog supports rietveld and zoom bounds');
+  assert.ok(confSrc.includes('onFigure = null') && confSrc.includes("label: 'Figure…'"), 'DownloadMenu supports onFigure dialog callback');
+  assert.ok(versionsSrc.includes('savedHkl()') && versionsSrc.includes('if (!polling) return undefined;'), 'VersionsPanel forwards hkl and gates polling');
+}

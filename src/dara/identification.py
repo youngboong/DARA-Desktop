@@ -81,7 +81,7 @@ class IdentificationDocument(MSONable):
     final_refinement_params = None
 
     def __init__(self, xrd_data, search_kwargs, input_cifs, phases, explained=None, elements=None,
-                 precursors=None):
+                 precursors=None, unexplained_peaks=None):
         self.xrd_data = xrd_data
         self.search_kwargs = search_kwargs
         self.input_cifs = list(input_cifs)
@@ -89,6 +89,17 @@ class IdentificationDocument(MSONable):
         self.explained = explained
         self.elements = elements or []
         self.precursors = precursors or []
+        if unexplained_peaks is not None:
+            self.__dict__["unexplained_peaks"] = unexplained_peaks
+
+    def as_dict(self) -> dict:
+        if "unexplained_peaks" not in self.__dict__:
+            self.__dict__["unexplained_peaks"] = None
+            try:
+                return super().as_dict()
+            finally:
+                self.__dict__.pop("unexplained_peaks", None)
+        return super().as_dict()
 
     def _range(self) -> dict:
         return (self.search_kwargs or {}).get("refinement_params") or {}
@@ -263,7 +274,7 @@ LEGACY_BACKGROUND = {"method": "rolling_minimum"}
 
 
 def identify(angles, intensities, cifs, sources, *, wavelength="Cu", wmin=None, wmax=None,
-             excluded_ranges=None, background=None) -> tuple[list[dict], float]:
+             excluded_ranges=None, background=None, include_unexplained: bool = False):
     """``(phases, explained)`` of the accepted reference structures ``cifs`` (``sources``: their
     ``cod:``/``mp:`` ids, cached, in the same order).
 
@@ -326,7 +337,10 @@ def identify(angles, intensities, cifs, sources, *, wavelength="Cu", wmin=None, 
             },
         })
     combined = qr.residual_step(angles, intensities, candidates, list(sources), wavelength=wavelength,
-                                wmin=wmin, wmax=wmax, excluded_ranges=excluded_ranges, max_rows=0)
+                                wmin=wmin, wmax=wmax, excluded_ranges=excluded_ranges, max_rows=0,
+                                background=background)
     for phase, step in zip(phases, combined["steps"]):
         phase["gain"] = step["gain"]
+    if include_unexplained:
+        return phases, combined["explained"], combined["unexplained_peaks"]
     return phases, combined["explained"]

@@ -95,16 +95,23 @@ export function ScreeningTags({ candidateSummary }) {
  * `blocked` (a reason) disables the whole menu, e.g. for a quick check; `reportBlocked` only the report.
  * `treatment` (`{kalpha2, smooth}` of the fit plot) adds the measured pattern as displayed to Pattern data.
  */
-const HKL_KEY = 'dara-figure-hkl';
+export const HKL_KEY = 'dara-figure-hkl';
 
-export function DownloadMenu({ taskId, selection, size, blocked = null, reportBlocked = null, extraItems = [], label = 'Download', treatment = null }) {
-  const [hkl, setHkl] = React.useState(() => { try { return window.localStorage.getItem(HKL_KEY) === '1'; } catch (e) { return false; } });
+export function readFigureHkl() {
+  try { return window.localStorage.getItem(HKL_KEY) === '1'; } catch (e) { return false; }
+}
+
+export function DownloadMenu({ taskId, selection, size, blocked = null, reportBlocked = null, extraItems = [], label = 'Download', treatment = null, onFigure = null }) {
+  const [hkl, setHkl] = React.useState(readFigureHkl);
   const toggleHkl = () => setHkl(on => { try { window.localStorage.setItem(HKL_KEY, on ? '0' : '1'); } catch (e) { /* private mode */ } return !on; });
+  const figureItem = onFigure
+    ? { key: 'figure', label: 'Figure…' }
+    : { key: 'figure', label: 'Figure', children: FIGURE_FILES.map(file => ({
+      key: file.key, label: <a href={figureHref(API, taskId, file.format, selection, hkl, file.widthMm)}>{file.label}</a> })) };
   const items = [
     { key: 'report-formats', disabled: Boolean(reportBlocked), label: reportBlocked ? `Report (${reportBlocked})` : 'Report',
       children: [{ key: 'report', label: 'PDF + Word' }, { key: 'report-html', label: 'HTML' }] },
-    { key: 'figure', label: 'Figure', children: FIGURE_FILES.map(file => ({
-      key: file.key, label: <a href={figureHref(API, taskId, file.format, selection, hkl, file.widthMm)}>{file.label}</a> })) },
+    figureItem,
     { key: 'export', label: 'Export for…', children: EXPORT_FORMATS.map(format => ({
       key: `export:${format.key}`, label: <a href={exportHref(API, taskId, format.key, selection)}>{format.label}</a> })) },
     { key: 'pattern', label: 'Pattern data', children: patternFiles(treatment).map(file => ({
@@ -119,6 +126,7 @@ export function DownloadMenu({ taskId, selection, size, blocked = null, reportBl
   const onClick = ({ key }) => {
     if (key === 'report') downloadReport(taskId, selection, 'bundle', hkl);
     if (key === 'report-html') downloadReport(taskId, selection, 'html', hkl);
+    if (key === 'figure' && onFigure) onFigure();
     // only the close that this click triggers is ignored; a later outside click closes the menu
     if (key === 'hkl') { keepOpen.current = true; setTimeout(() => { keepOpen.current = false; }, 0); toggleHkl(); }
     extraItems.find(item => item.key === key)?.onClick?.();

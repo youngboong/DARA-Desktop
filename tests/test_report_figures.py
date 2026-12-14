@@ -140,7 +140,7 @@ def test_journal_style_axes_fonts_and_formats():
     assert radiation_text("Cu") == "Cu Kα" and radiation_text("0.07293") == "λ = 0.7293 Å"
     assert radiation_text(None) is None and radiation_text("unknown") is None
     svg = fit_figure(_fit(), fmt="svg", radiation="Cu Kα").decode("utf-8")
-    assert "2θ (°, Cu Kα)" in svg
+    assert "2θ (°)" in svg and "Cu Kα" not in svg
     assert "Arial" in svg or "DejaVu Sans" in svg  # real text with the journal font (or its fallback)
     assert PHASE_COLORS[0].lower() in svg.lower()  # Okabe-Ito tick rows
     assert fit_figure(_fit(), fmt="pdf").startswith(b"%PDF")
@@ -364,3 +364,104 @@ def test_font_size_scales_with_width_and_minor_phase_not_starved_at_85mm():
     assert "(120)" in svg_85 and "(001)" in svg_85
     assert "font: 10px" in svg_170 or "font-size: 10px" in svg_170 or "10px" in svg_170
     assert "font: 8px" in svg_85 or "font-size: 8px" in svg_85 or "8px" in svg_85
+
+
+def test_peak_anchor_snaps_to_local_max_and_avoids_tall_shoulder():
+    from dara.server.report.figures import _peak_anchor
+
+    x = np.linspace(20.0, 40.0, 2001)  # 0.01 deg step
+    # Tall peak at 27.4 deg and isolated peak at 30.04 deg
+    y = 20.0 + 1000.0 * np.exp(-0.5 * ((x - 27.4) / 0.15) ** 2) + 400.0 * np.exp(-0.5 * ((x - 30.04) / 0.1) ** 2)
+
+    # Slightly offset reflection near isolated peak snaps directly to peak apex (30.04)
+    px, py = _peak_anchor(x, y, 30.0, half_window=0.15)
+    assert px == pytest.approx(30.04, abs=0.011)
+    assert py == pytest.approx(420.0, abs=1.0)
+
+    # Reflection on steep falling shoulder of the tall 27.4 deg peak does NOT grab the tall flank
+    px_s, py_s = _peak_anchor(x, y, 27.62, half_window=0.15)
+    assert px_s == pytest.approx(27.62, abs=1e-6)
+    assert py_s == pytest.approx(float(np.interp(27.62, x, y)), abs=1e-6)
+    assert py_s < float(y[np.abs(x - 27.62) <= 0.15].max()) - 100.0
+
+    # Pure flat region anchors at the requested position (no drift to window edge)
+    px_f, py_f = _peak_anchor(x, np.full_like(x, 50.0), 35.0, half_window=0.15)
+    assert px_f == pytest.approx(35.0, abs=1e-6) and py_f == pytest.approx(50.0, abs=1e-6)
+
+
+def test_two_theta_crop_and_endpoint_validation(monkeypatch):
+    x = np.linspace(10, 80, 1400)
+    obs = 20 + 800 * np.exp(-0.5 * ((x - 30) / 0.1) ** 2) + 600 * np.exp(-0.5 * ((x - 70) / 0.1) ** 2)
+    peaks = pd.DataFrame({
+        "2theta": [30.0, 70.0], "phase": [A, B], "intensity": [900.0, 700.0],
+        "h": [1, 2], "k": [0, 1], "l": [1, 0],
+    })
+    refinement = SimpleNamespace(
+        plot_data=SimpleNamespace(x=x, y_obs=obs, y_calc=obs * 0.99, y_bkg=np.full_like(x, 20.0)),
+        lst_data=SimpleNamespace(phases_results={A: object(), B: object()}),
+        peak_data=peaks,
+    )
+    cropped = fit_figure(refinement, fmt="svg", hkl_labels=True, two_theta_min=20.0, two_theta_max=45.0).decode("utf-8")
+    assert "(101)" in cropped and "(210)" not in cropped and "2θ (°)" in cropped
+
+    ident_cropped = fit_figure(
+        _identification(), fmt="svg", two_theta_min=20.0, two_theta_max=40.0
+    ).decode("utf-8")
+    assert "(101)" in ident_cropped and "(311)" not in ident_cropped and "2θ (°)" in ident_cropped
+
+    with pytest.raises(ValueError):
+        fit_figure(refinement, fmt="svg", two_theta_min=60.0, two_theta_max=30.0)
+
+    client, _, _ = _context(monkeypatch, final=_refinement(7.0), results=[_refinement(7.0)])
+    ok = client.get("/api/task/9/figure.svg?two_theta_min=20&two_theta_max=50")
+    assert ok.status_code == 200 and ok.headers.get("Cache-Control") == "private, max-age=60"
+    assert client.get("/api/task/9/figure.svg?two_theta_min=50&two_theta_max=20").status_code == 422
+
+
+def test_rietveld_hkl_phase_colored_centered_and_clears_annotations():
+    from dara.server.report import figures
+
+    x = np.linspace(10, 80, 1400)
+    obs = (
+        20
+        + 800 * np.exp(-0.5 * ((x - 25.0) / 0.1) ** 2)
+        + 500 * np.exp(-0.5 * ((x - 45.0) / 0.1) ** 2)
+        + 350 * np.exp(-0.5 * ((x - 60.0) / 0.1) ** 2)
+    )
+    peaks = pd.DataFrame({
+        "2theta": [25.0, 45.0, 60.0], "phase": [A, B, B],
+        "intensity": [900.0, 500.0, 350.0],
+        "h": [1, 1, 2], "k": [0, 1, 0], "l": [1, 0, 0],
+    })
+    refinement = SimpleNamespace(
+        plot_data=SimpleNamespace(x=x, y_obs=obs, y_calc=obs * 0.99, y_bkg=np.full_like(x, 20.0)),
+        lst_data=SimpleNamespace(phases_results={A: object(), B: object()}),
+        peak_data=peaks,
+    )
+    seen = {}
+    original = figures._draw_hkl_labels
+
+    def spy(figure, ax, legend, *args, **kwargs):
+        original(figure, ax, legend, *args, **kwargs)
+        renderer = figure.canvas.get_renderer()
+        obs_list = list(kwargs.get("obstacles") or ())
+        hkl_texts = [t for t in ax.texts if t not in obs_list]
+        seen["colors"] = {t.get_text(): t.get_color() for t in hkl_texts}
+        seen["align"] = [(t.get_ha(), t.get_va(), t.get_rotation_mode()) for t in hkl_texts]
+        seen["clears_note"] = all(
+            not t.get_window_extent(renderer).overlaps(note.get_window_extent(renderer))
+            for t in hkl_texts for note in obs_list
+        )
+
+    figures._draw_hkl_labels = spy
+    try:
+        fit_figure(
+            refinement, fmt="png", dpi=100, hkl_labels=True,
+            annotations=[{"two_theta": 45.0, "intensity": 520.0, "text": "Overlap note"}],
+        )
+    finally:
+        figures._draw_hkl_labels = original
+    assert seen["colors"].get("(101)") == figures.PHASE_COLORS[0]
+    assert seen["colors"].get("(200)") == figures.PHASE_COLORS[1]
+    assert all(item == ("left", "center", "anchor") for item in seen["align"])
+    assert seen["clears_note"] is True

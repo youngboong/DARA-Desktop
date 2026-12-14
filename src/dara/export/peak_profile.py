@@ -74,7 +74,7 @@ def _fit_cluster(x, net, sigma, peaks, pair, start_fwhm):
         return (model - net) / sigma
 
     try:
-        fit = least_squares(residual,np.array(x0), bounds=(lower, upper), x_scale="jac", max_nfev=4000)
+        fit = least_squares(residual, np.array(x0), bounds=(lower, upper), x_scale="jac", max_nfev=400)
     except Exception:  # noqa: BLE001 - a failed window must not fail the peak list
         return [_empty("fit failed")] * m
     if not fit.success:

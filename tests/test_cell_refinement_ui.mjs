@@ -36,6 +36,9 @@ test('parameter rows: peaks beside Rietveld, difference in combined e.s.d.', () 
 
 test('fitted shift and peak counts', () => {
   assert.equal(shiftText(phase), 'displacement −0.274 ± 0.007 mm');
+  assert.equal(shiftText({ displacement_mm: null, displacement_s_over_r: { value: 0.0012, esd: null } }), 's/R = +0.0012');
+  assert.equal(shiftText({ displacement_mm: null, displacement_s_over_r: { value: -0.00123, esd: 0.00005 } }), 's/R = −0.0012 ± 0.0001');
+  assert.equal(shiftText({ displacement_mm: { value: 0.1, esd: 0.01 }, displacement_s_over_r: { value: 0.0012 } }), 'displacement +0.100 ± 0.010 mm');
   assert.equal(shiftText({ zero_deg: { value: 0.2317, esd: 0.0061 } }), 'zero +0.232 ± 0.006°');
   assert.equal(shiftText({}), null);
   assert.deepEqual(peakCounts(phase), { used: 2, total: 3 });

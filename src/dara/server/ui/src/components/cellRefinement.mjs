@@ -57,10 +57,14 @@ export function sigmaText(z) {
   return `${Number(text) === 0 ? '' : z < 0 ? '−' : '+'}${text}σ`;
 }
 
-/** The fitted shift of a phase: "displacement −0.274 ± 0.007 mm", "zero +0.232 ± 0.006°" or null. */
+/** The fitted shift of a phase: "displacement −0.274 ± 0.007 mm", "s/R = +0.0012", "zero +0.232 ± 0.006°" or null. */
 export function shiftText(phase) {
   const signed = (value, esd, digits) => `${value < 0 ? '−' : '+'}${Math.abs(value).toFixed(digits)}${finite(esd) ? ` ± ${Number(esd).toFixed(digits)}` : ''}`;
   if (finite(phase?.displacement_mm?.value)) return `displacement ${signed(Number(phase.displacement_mm.value), phase.displacement_mm.esd, 3)} mm`;
+  const sor = phase?.displacement_s_over_r;
+  const sorVal = sor && typeof sor === 'object' ? sor.value : sor;
+  const sorEsd = sor && typeof sor === 'object' ? sor.esd : null;
+  if (finite(sorVal)) return `s/R = ${signed(Number(sorVal), sorEsd, 4)}`;
   if (finite(phase?.zero_deg?.value)) return `zero ${signed(Number(phase.zero_deg.value), phase.zero_deg.esd, 3)}°`;
   return null;
 }

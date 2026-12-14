@@ -6,9 +6,12 @@ a chemically plausible candidate never changes the minimum-Rwp result.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
+import threading
+from collections import OrderedDict
 from datetime import datetime, timezone
 from html import escape
 from typing import Annotated, Literal, Optional
@@ -292,12 +295,13 @@ async def _render_report(task_id: int, task: dict, document, selection, review: 
     from dara.server.report.builder import build_report_html
 
     if getattr(document, "analysis_mode", None) == "identification":  # search-match result, no refinement
-        from dara.server.api_router import _measured_peak_rows_of, _rir_of
+        from dara.server.api_router import _measured_peak_rows_of, _peak_rows_of, _rir_of
         from dara.server.report.builder import build_identification_report_html
 
         _resolve(document, selection, task)  # only the result itself ("best") exists
-        _, observed, *_, scherrer = await _measured_peak_rows_of(task_id, None)
-        rir = (await _rir_of(task_id, None))[3]
+        peak_rows = await _peak_rows_of(task_id, None)
+        _, observed, *_, scherrer = await _measured_peak_rows_of(task_id, None, peak_rows=peak_rows)
+        rir = (await _rir_of(task_id, None, observed=observed, peak_rows=peak_rows))[3]
         return build_identification_report_html(
             task_id, task, document, review, observed=observed, scherrer=scherrer, rir=rir, hkl_labels=hkl,
         )
@@ -397,11 +401,13 @@ async def download_report_bundle(
     html = await _render_report(task_id, task, document, selection, review, hkl is True)
     try:
         refinement, meta = _resolve(document, selection, task)
-        figure_png = fit_figure(
+        figure_png = await asyncio.to_thread(
+            fit_figure,
             refinement, fmt="png", dpi=300, width_mm=170,
             excluded_ranges=(meta.get("refinement_params") or {}).get("excluded_ranges"),
             counts_like=_counts_like(document), hkl_labels=hkl is True, annotations=task.get("annotations"),
-            radiation=figure_radiation(document), references=_identification_references(document, refinement),
+            radiation=figure_radiation(document),
+            references=_identification_references(document, refinement, task_uuid=task.get("uuid")),
         )
     except Exception:  # noqa: BLE001 - the Word file is written without the figure
         figure_png = None
@@ -429,6 +435,9 @@ async def download_report_bundle(
 
 
 _FIGURE_MEDIA = {"png": "image/png", "svg": "image/svg+xml", "pdf": "application/pdf"}
+_IDENT_REF_CACHE_LOCK = threading.Lock()
+_IDENT_REF_CACHE: "OrderedDict[tuple[str, float, float], dict]" = OrderedDict()
+_IDENT_REF_CACHE_MAX = 32
 
 
 def figure_radiation(document) -> str | None:
@@ -438,11 +447,33 @@ def figure_radiation(document) -> str | None:
     return radiation_text((getattr(document, "search_kwargs", None) or {}).get("wavelength"))
 
 
-def _identification_references(document, refinement) -> dict | None:
+def _identification_references(document, refinement, *, task_uuid: str | None = None) -> dict | None:
     """Reference strips of an identification's figure; ``None`` for a Rietveld fit."""
     if getattr(refinement.plot_data, "y_calc", None) is not None:
         return None
-    return figure_references(document, refinement)
+    cache_key = None
+    if task_uuid:
+        try:
+            x = np.asarray(refinement.plot_data.x, dtype=float)
+            finite = x[np.isfinite(x)]
+            if finite.size:
+                cache_key = (str(task_uuid), round(float(finite.min()), 2), round(float(finite.max()), 2))
+        except Exception:  # noqa: BLE001
+            cache_key = None
+    if cache_key is not None:
+        with _IDENT_REF_CACHE_LOCK:
+            cached = _IDENT_REF_CACHE.get(cache_key)
+            if cached is not None:
+                _IDENT_REF_CACHE.move_to_end(cache_key)
+                return cached
+    refs = figure_references(document, refinement)
+    if cache_key is not None:
+        with _IDENT_REF_CACHE_LOCK:
+            _IDENT_REF_CACHE[cache_key] = refs
+            _IDENT_REF_CACHE.move_to_end(cache_key)
+            while len(_IDENT_REF_CACHE) > _IDENT_REF_CACHE_MAX:
+                _IDENT_REF_CACHE.popitem(last=False)
+    return refs
 
 
 def figure_references(document, refinement, names=None) -> dict:
@@ -492,6 +523,8 @@ async def download_figure(
     peaks: Literal["hkl", "symbols", "none"] = "hkl",
     names: Literal["legend", "strips"] = "legend",
     bars: bool = True,
+    two_theta_min: float | None = Query(None),
+    two_theta_max: float | None = Query(None),
 ):
     """Publication-style fit figure (PNG, SVG or PDF) of the selected refinement; ``width_mm`` about
     85 for a single journal column, 170 for a double one. An identification's figure takes its style
@@ -501,6 +534,10 @@ async def download_figure(
         raise HTTPException(404, "Unsupported figure format; use png, svg or pdf")
     if idx is not None and best:
         raise HTTPException(422, "Choose either idx or best, not both")
+    lo = float(two_theta_min) if isinstance(two_theta_min, (int, float)) and not isinstance(two_theta_min, bool) else None
+    hi = float(two_theta_max) if isinstance(two_theta_max, (int, float)) and not isinstance(two_theta_max, bool) else None
+    if lo is not None and hi is not None and hi <= lo:
+        raise HTTPException(422, "two_theta_max must be greater than two_theta_min")
     task, document = await _load_completed_task(task_id)
     review = _review_metadata(task)
     selection = _report_selection(idx, best, review, sel)
@@ -509,13 +546,23 @@ async def download_figure(
     from dara.server.report.figures import fit_figure
 
     excluded = (meta.get("refinement_params") or {}).get("excluded_ranges")
-    try:
-        content = fit_figure(
+    counts_like = _counts_like(document)
+    radiation = figure_radiation(document)
+    annotations = task.get("annotations")
+    task_uuid = task.get("uuid")
+
+    def _render() -> bytes:
+        refs = _identification_references(document, refinement, task_uuid=task_uuid)
+        return fit_figure(
             refinement, fmt=fmt, dpi=dpi, width_mm=width_mm, excluded_ranges=excluded,
-            counts_like=_counts_like(document), hkl_labels=hkl is True, annotations=task.get("annotations"),
-            radiation=figure_radiation(document), references=_identification_references(document, refinement),
+            counts_like=counts_like, hkl_labels=hkl is True, annotations=annotations,
+            radiation=radiation, references=refs,
             peaks=peaks, names=names, bars=bars,
+            two_theta_min=lo, two_theta_max=hi,
         )
+
+    try:
+        content = await asyncio.to_thread(_render)
     except Exception as exc:
         raise HTTPException(500, f"Figure rendering failed: {exc}") from exc
     # one file name per column width: the 85 mm and the 170 mm figure no longer overwrite each other
@@ -528,5 +575,6 @@ async def download_figure(
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=60",
         },
     )

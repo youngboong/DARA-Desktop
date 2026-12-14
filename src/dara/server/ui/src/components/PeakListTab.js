@@ -74,7 +74,7 @@ function storeFwhm(profile, value) {
  * (Scherrer per peak, Williamson–Hall per phase) and the unit cell from the peak positions.
  * Loads when the tab is shown.
  */
-export default function PeakListTab({ taskId, sel, active, phaseLabel = null, identification = false }) {
+export default function PeakListTab({ taskId, sel, active, phaseLabel = null, identification = false, onFocusTwoTheta = null }) {
   // A search-match result has no fitted profile: its own peaks come first.
   const [view, setView] = React.useState(identification ? 'observed' : 'calculated');
   const [advanced] = useAdvancedTools();
@@ -82,6 +82,7 @@ export default function PeakListTab({ taskId, sel, active, phaseLabel = null, id
   const shown = shownPeakView(view, advanced);
   const [k, setK] = React.useState(0.89);
   const [instrument, setInstrument] = React.useState(null);
+  const [debouncedInstrument, setDebouncedInstrument] = React.useState(null);
   const [profile, setProfile] = React.useState(null);
   // null: the server's default (the profile's curve, else the constant, else none); or 'curve' | 'constant' | 'none'.
   const [mode, setMode] = React.useState(null);
@@ -96,7 +97,17 @@ export default function PeakListTab({ taskId, sel, active, phaseLabel = null, id
       ...phases.map(entry => ({ phase: entry.phase, label: entry.phase_label || entry.phase }))];
     setCellPhases(previous => [...previous, ...found.filter(entry => !previous.some(known => known.phase === entry.phase))]);
   }, []);
-  React.useEffect(() => { if (profile !== null) setInstrument(storedFwhm(profile)); }, [profile]);
+  React.useEffect(() => {
+    if (profile !== null) {
+      const saved = storedFwhm(profile);
+      setInstrument(saved);
+      setDebouncedInstrument(saved);
+    }
+  }, [profile]);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setDebouncedInstrument(instrument), 300);
+    return () => clearTimeout(timer);
+  }, [instrument]);
   // Another fit or version may have other phases: its standards are listed afresh.
   React.useEffect(() => {
     setCellPhases([]);
@@ -118,7 +129,7 @@ export default function PeakListTab({ taskId, sel, active, phaseLabel = null, id
     setReload(value => value + 1);
   };
   const shownMode = mode ?? applied?.mode ?? (instrument ? 'constant' : 'none');
-  const query = `sel=${encodeURIComponent(sel)}&${instrumentQuery({ k, mode, constant: instrument })}`;
+  const query = `sel=${encodeURIComponent(sel)}&${instrumentQuery({ k, mode, constant: debouncedInstrument })}`;
   const plainQuery = `sel=${encodeURIComponent(sel)}`;
   // Profiles without a file of their own (synchrotron) cannot carry a curve.
   const measurable = Boolean(profile) && profile !== 'synchrotron';
@@ -153,49 +164,73 @@ export default function PeakListTab({ taskId, sel, active, phaseLabel = null, id
         {measurable && applied && !curve ? <Button type="link" size="small" onClick={() => setCurveOpen(true)}>Measure with a standard…</Button> : null}
       </div>}
     </div>
-    {shown === 'observed' ? <ObservedPeaks taskId={taskId} query={plainQuery} onResponse={onResponse} active={active} />
-      : shown === 'size' ? <SizeStrain taskId={taskId} query={query} onResponse={onResponse} active={active} reload={reload} />
-        : shown === 'cell' ? <CellRefinementView taskId={taskId} sel={sel} model={shiftModel} active={active} onPhases={onCellPhases} phaseLabel={phaseLabel} />
-          : <CalculatedReflections taskId={taskId} sel={sel} active={active} widths={!identification} />}
+    {shown === 'observed' ? <ObservedPeaks taskId={taskId} query={plainQuery} onResponse={onResponse} active={active} onFocusTwoTheta={onFocusTwoTheta} />
+      : shown === 'size' ? <SizeStrain taskId={taskId} query={query} onResponse={onResponse} active={active} reload={reload} identification={identification} onFocusTwoTheta={onFocusTwoTheta} />
+        : shown === 'cell' ? <CellRefinementView taskId={taskId} sel={sel} model={shiftModel} active={active} onPhases={onCellPhases} phaseLabel={phaseLabel} identification={identification} />
+          : <CalculatedReflections taskId={taskId} sel={sel} active={active} widths={!identification} onFocusTwoTheta={onFocusTwoTheta} />}
     {measurable && advanced ? <FwhmCurveDialog profile={profile} open={curveOpen} onClose={() => setCurveOpen(false)} onChange={curveChanged} /> : null}
   </PhaseLabels.Provider>;
 }
 
-/** GET `path` while `active` (again when `reload` changes); hands each response to `onResponse`. */
+/** GET `path` while `active` (again when `reload` changes); keeps prior `body` during reloads. */
 function useSizeRequest(path, active, onResponse, reload) {
   const [body, setBody] = React.useState(null);
+  const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   React.useEffect(() => {
-    setBody(null);
     setError('');
     if (!active) return undefined;
     let current = true;
+    setLoading(true);
     requestJson(path)
-      .then(data => { if (current) { setBody(data); onResponse(data); } })
-      .catch(failure => { if (current) setError(failure.missing ? NOT_AVAILABLE : failure.message); });
+      .then(data => { if (current) { setBody(data); setLoading(false); onResponse(data); } })
+      .catch(failure => { if (current) { setLoading(false); setError(failure.missing ? NOT_AVAILABLE : failure.message); } });
     return () => { current = false; };
   }, [path, active, onResponse, reload]);
-  return [body, error];
+  return [body, error, loading];
 }
 
 const withEsd = (value, esd, digits) => (value == null ? '—'
   : `${Number(value).toFixed(digits)}${esd != null && Number.isFinite(esd) ? ` ± ${Number(esd).toFixed(digits)}` : ''}`);
 
+const twoThetaCell = onFocusTwoTheta => value => {
+  const text = fixed(3)(value);
+  if (!onFocusTwoTheta || value == null || !Number.isFinite(Number(value))) return text;
+  return <Tooltip title="Zoom plot to this peak">
+    <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontVariantNumeric: 'tabular-nums' }}
+      onClick={() => onFocusTwoTheta(Number(value))}>{text}</Button>
+  </Tooltip>;
+};
+
+const csvCell = value => {
+  if (value == null) return '';
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
 /** Peaks of the measured pattern (GET /task/{id}/observed-peaks): position, intensity, fitted FWHM and the assignment to the reflections of the fit. */
-function ObservedPeaks({ taskId, query, onResponse, active }) {
+function ObservedPeaks({ taskId, query, onResponse, active, onFocusTwoTheta = null }) {
   const labelOf = React.useContext(PhaseLabels);
   const [filter, setFilter] = React.useState('all');
-  const [body, error] = useSizeRequest(`/task/${taskId}/observed-peaks?${query}`, active, onResponse, 0);
+  const [phase, setPhase] = React.useState(undefined);
+  const [body, error, loading] = useSizeRequest(`/task/${taskId}/observed-peaks?${query}`, active, onResponse, 0);
 
   if (error) return <Alert type="error" showIcon message="Failed to load observed peaks." description={error} />;
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
 
   const rows = (body.rows || []).map((row, index) => ({ ...row, key: index, number: index + 1 }));
   const unassigned = rows.filter(row => !row.phase).length;
-  const shown = filter === 'all' ? rows : rows.filter(row => (filter === 'assigned') === Boolean(row.phase));
+  const phases = [...new Map(rows.filter(row => row.phase).map(row => [row.phase, phaseText(row, labelOf)])).entries()];
+  const activePhase = phase && phases.some(([value]) => value === phase) ? phase : undefined;
+  const shown = rows.filter(row => {
+    if (filter === 'assigned' && !row.phase) return false;
+    if (filter === 'unassigned' && row.phase) return false;
+    if (activePhase && row.phase !== activePhase) return false;
+    return true;
+  });
   const columns = [
     { title: '#', dataIndex: 'number', className: 'dara-num', sorter: byNumber('number') },
-    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: fixed(3) },
+    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
     { title: <Tooltip title={body.wavelength ? `Bragg's law, Kα1 of ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
     { title: <Tooltip title="EFLECH (BGMN) integrated peak intensity"><span>Intensity</span></Tooltip>, dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },
     { title: <Tooltip title="Relative to the strongest observed peak"><span>Rel. I (%)</span></Tooltip>, dataIndex: 'intensity_rel_percent', className: 'dara-num', sorter: byNumber('intensity_rel_percent'), render: fixed(1) },
@@ -214,11 +249,14 @@ function ObservedPeaks({ taskId, query, onResponse, active }) {
     <div className="dara-toolbar">
       <Radio.Group size="small" optionType="button" value={filter} onChange={event => setFilter(event.target.value)} aria-label="Filter by assignment"
         options={[{ value: 'all', label: 'All' }, { value: 'assigned', label: 'Assigned' }, { value: 'unassigned', label: 'Unassigned' }]} />
-      <Text type="secondary" className="dara-num">{`${rows.length} peak${rows.length === 1 ? '' : 's'}, ${unassigned} unassigned`}</Text>
+      <Select size="small" allowClear aria-label="Filter by phase" placeholder="All phases" style={{ minWidth: 200 }} value={activePhase}
+        onChange={value => { setPhase(value); if (value && filter === 'unassigned') setFilter('all'); }}
+        options={phases.map(([value, label]) => ({ value, label }))} />
+      <Text type="secondary" className="dara-num">{`${shown.length}${activePhase || filter !== 'all' ? ` of ${rows.length}` : ''} peak${rows.length === 1 ? '' : 's'}, ${unassigned} unassigned`}</Text>
       <Button size="small" icon={<DownloadOutlined />} href={`${API}/task/${taskId}/observed-peaks.csv?${query}`}>Download CSV</Button>
     </div>
     <div className="dara-fit-table">
-      <Table size="small" rowKey="key" dataSource={shown} columns={columns} scroll={{ x: 'max-content' }}
+      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
   </>;
@@ -233,12 +271,16 @@ function fwhmCell(value, row) {
 }
 
 /** "Size / strain" view: the Scherrer size of each observed peak, then the Williamson–Hall fit per phase. */
-function SizeStrain({ taskId, query, onResponse, active, reload }) {
+function SizeStrain({ taskId, query, onResponse, active, reload, identification = false, onFocusTwoTheta = null }) {
   const labelOf = React.useContext(PhaseLabels);
-  const [body, error] = useSizeRequest(`/task/${taskId}/observed-peaks?${query}`, active, onResponse, reload);
+  const [phase, setPhase] = React.useState(undefined);
+  const [body, error, loading] = useSizeRequest(`/task/${taskId}/observed-peaks?${query}`, active, onResponse, reload);
   if (error) return <Alert type="error" showIcon message="Failed to load observed peaks." description={error} />;
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
   const rows = (body.rows || []).map((row, index) => ({ ...row, key: index }));
+  const phases = [...new Map(rows.filter(row => row.phase).map(row => [row.phase, phaseText(row, labelOf)])).entries()];
+  const activePhase = phase && phases.some(([value]) => value === phase) ? phase : undefined;
+  const shown = activePhase ? rows.filter(row => row.phase === activePhase) : rows;
   const corrected = (body.instrument?.mode ?? 'none') !== 'none';
   const sizeTitle = corrected
     ? <Tooltip title="Scherrer size D = K·λ / (β·cos θ) using instrument-corrected FWHM"><span>Size (nm)</span></Tooltip>
@@ -248,11 +290,11 @@ function SizeStrain({ taskId, query, onResponse, active, reload }) {
       sorter: (a, b) => Number(Boolean(a.phase)) - Number(Boolean(b.phase)) || String(a.phase_label).localeCompare(String(b.phase_label)) },
     { title: <Tooltip title="Nearest reflection (database setting)"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
       render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ?? <Text type="secondary">—</Text>}</span> },
-    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: fixed(3) },
+    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
     { title: <Tooltip title="Pseudo-Voigt Kα1 FWHM (instrument + sample)"><span>FWHM (°)</span></Tooltip>,
       dataIndex: 'fwhm_deg', className: 'dara-num', sorter: byNumber('fwhm_deg'), render: fwhmCell },
     ...(corrected ? [{ title: <Tooltip title="Subtracted instrument FWHM at this 2θ"><span>Instr. (°)</span></Tooltip>,
-      dataIndex: 'instrument_fwhm_deg', className: 'dara-num', render: fixed(3) }] : []),
+      dataIndex: 'instrument_fwhm_deg', className: 'dara-num', sorter: byNumber('instrument_fwhm_deg'), render: fixed(3) }] : []),
     { title: sizeTitle, dataIndex: 'size_nm', className: 'dara-num', sorter: byNumber('size_nm'),
       render: (value, row) => (value != null ? fixed(0)(value)
         : <Text type="secondary">{row.size_note === 'below instrument resolution' ? '> resolution limit' : '—'}</Text>) },
@@ -260,15 +302,17 @@ function SizeStrain({ taskId, query, onResponse, active, reload }) {
   return <>
     <h4 className="dara-section-label">Scherrer size per peak</h4>
     <div className="dara-toolbar">
-      <Text type="secondary" className="dara-num">{`${rows.length} peak${rows.length === 1 ? '' : 's'}`}</Text>
+      <Select size="small" allowClear aria-label="Filter by phase" placeholder="All phases" style={{ minWidth: 200 }} value={activePhase}
+        onChange={setPhase} options={phases.map(([value, label]) => ({ value, label }))} />
+      <Text type="secondary" className="dara-num">{`${shown.length}${activePhase ? ` of ${rows.length}` : ''} peak${rows.length === 1 ? '' : 's'}`}</Text>
       <Button size="small" icon={<DownloadOutlined />} href={`${API}/task/${taskId}/observed-peaks.csv?${query}`}>Download CSV</Button>
     </div>
     <div className="dara-fit-table" style={{ marginBottom: 16 }}>
-      <Table size="small" rowKey="key" dataSource={rows} columns={columns} scroll={{ x: 'max-content' }}
+      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
     <h4 className="dara-section-label"><Tooltip title={WH_HELP}><span>Williamson–Hall per phase</span></Tooltip></h4>
-    <WilliamsonHall taskId={taskId} query={query} onResponse={onResponse} active={active} reload={reload} />
+    <WilliamsonHall taskId={taskId} query={query} onResponse={onResponse} active={active} reload={reload} identification={identification} />
     <Text className="dara-footnote">{QUIET_NOTE} {correctionNote(body.instrument)}</Text>
   </>;
 }
@@ -278,9 +322,9 @@ const gated = (row, detail, text) => (row.reliable === false && row.intercept !=
   ? <Tooltip title={`${row.note}. ${detail}`}><Text type="secondary">Not reliable</Text></Tooltip> : text);
 
 /** Williamson–Hall fit per phase (GET /task/{id}/williamson-hall) beside the Rietveld size and strain. */
-function WilliamsonHall({ taskId, query, onResponse, active, reload }) {
+function WilliamsonHall({ taskId, query, onResponse, active, reload, identification = false }) {
   const labelOf = React.useContext(PhaseLabels);
-  const [body, error] = useSizeRequest(`/task/${taskId}/williamson-hall?${query}`, active, onResponse, reload);
+  const [body, error, loading] = useSizeRequest(`/task/${taskId}/williamson-hall?${query}`, active, onResponse, reload);
 
   if (error) return <Alert type="error" showIcon message="Failed to load size/strain estimates." description={error} />;
   if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
@@ -300,15 +344,54 @@ function WilliamsonHall({ taskId, query, onResponse, active, reload }) {
     { title: 'R²', dataIndex: 'r_squared', className: 'dara-num', render: fixed(3) },
     { title: <Tooltip title="Assigned peaks with FWHM > instrument FWHM"><span>Peaks used</span></Tooltip>, key: 'used', className: 'dara-num',
       render: (_, row) => `${row.peaks_used}${row.unresolved ? ` (${row.unresolved} left out)` : ''}` },
-    { title: <Tooltip title="BGMN Rietveld GrainSize"><span>Rietveld size (nm)</span></Tooltip>, key: 'rsize', className: 'dara-num',
-      render: (_, row) => withEsd(row.rietveld?.size_nm, row.rietveld?.size_esd_nm, 0) },
-    { title: <Tooltip title="BGMN Rietveld microstrain sqrt(k2)"><span>Rietveld strain (%)</span></Tooltip>, key: 'rstrain', className: 'dara-num',
-      render: (_, row) => withEsd(row.rietveld?.strain_percent, row.rietveld?.strain_esd_percent, 3) },
+    // An identification has no Rietveld fit to compare with.
+    ...(identification ? [] : [
+      { title: <Tooltip title="BGMN Rietveld GrainSize"><span>Rietveld size (nm)</span></Tooltip>, key: 'rsize', className: 'dara-num',
+        render: (_, row) => withEsd(row.rietveld?.size_nm, row.rietveld?.size_esd_nm, 0) },
+      { title: <Tooltip title="BGMN Rietveld microstrain sqrt(k2)"><span>Rietveld strain (%)</span></Tooltip>, key: 'rstrain', className: 'dara-num',
+        render: (_, row) => withEsd(row.rietveld?.strain_percent, row.rietveld?.strain_esd_percent, 3) },
+    ]),
   ];
+  const exportCsv = () => {
+    const header = [
+      'phase', 'wh_size_nm', 'wh_size_esd_nm', 'wh_strain_percent', 'wh_strain_esd_percent',
+      'r_squared', 'peaks_used', 'unresolved', 'reliable', 'note',
+      ...(identification ? [] : ['rietveld_size_nm', 'rietveld_size_esd_nm', 'rietveld_strain_percent', 'rietveld_strain_esd_percent']),
+    ];
+    const lines = [header.map(csvCell).join(',')];
+    phases.forEach(row => {
+      const cells = [
+        phaseText(row, labelOf), row.size_nm, row.size_esd_nm, row.strain_percent, row.strain_esd_percent,
+        row.r_squared, row.peaks_used, row.unresolved ?? 0, row.reliable, row.note ?? '',
+        ...(identification ? [] : [row.rietveld?.size_nm, row.rietveld?.size_esd_nm, row.rietveld?.strain_percent, row.rietveld?.strain_esd_percent]),
+      ];
+      lines.push(cells.map(csvCell).join(','));
+    });
+    const pointRows = phases.flatMap(entry => (entry.points || []).map(point => [
+      phaseText(entry, labelOf), point.hkl ?? '', point.x, point.y, point.y_err,
+    ]));
+    if (pointRows.length) {
+      lines.push('');
+      lines.push(['phase', 'hkl', 'four_sin_theta', 'beta_cos_theta_rad', 'beta_cos_theta_esd_rad'].map(csvCell).join(','));
+      pointRows.forEach(cells => lines.push(cells.map(csvCell).join(',')));
+    }
+    const blob = new Blob([`${lines.join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
+    const url = window.URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `task_${taskId}_williamson_hall.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(url);
+  };
   const plotted = phases.filter(entry => entry.points.length);
   return <>
+    <div className="dara-toolbar">
+      <Button size="small" icon={<DownloadOutlined />} onClick={exportCsv}>Export CSV</Button>
+    </div>
     <div className="dara-fit-table" style={{ marginBottom: 12 }}>
-      <Table size="small" rowKey="key" dataSource={phases} columns={columns} pagination={false} scroll={{ x: 'max-content' }} />
+      <Table size="small" rowKey="key" loading={loading} dataSource={phases} columns={columns} pagination={false} scroll={{ x: 'max-content' }} />
     </div>
     <div className="dara-wh-grid">
       {plotted.map(entry => <WilliamsonHallPlot key={entry.phase} entry={entry} />)}
@@ -340,22 +423,23 @@ function WilliamsonHallPlot({ entry }) {
 }
 
 /** Reflections of the displayed fit (hkl, 2θ, d, intensity, FWHM) from GET /task/{id}/peaks, filterable by phase, with the CSV from /peaks.csv. */
-function CalculatedReflections({ taskId, sel, active, widths = true }) {
+function CalculatedReflections({ taskId, sel, active, widths = true, onFocusTwoTheta = null }) {
   const labelOf = React.useContext(PhaseLabels);
   const [body, setBody] = React.useState(null);
+  const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [phase, setPhase] = React.useState(undefined);
   const query = `sel=${encodeURIComponent(sel)}`;
 
   React.useEffect(() => {
     setPhase(undefined);
-    setBody(null);
     setError('');
     if (!active) return undefined;
     let current = true;
+    setLoading(true);
     requestJson(`/task/${taskId}/peaks?${query}`)
-      .then(data => { if (current) setBody(data); })
-      .catch(failure => { if (current) setError(failure.missing ? NOT_AVAILABLE : failure.message); });
+      .then(data => { if (current) { setBody(data); setLoading(false); } })
+      .catch(failure => { if (current) { setLoading(false); setError(failure.missing ? NOT_AVAILABLE : failure.message); } });
     return () => { current = false; };
   }, [taskId, query, active]);
 
@@ -367,15 +451,16 @@ function CalculatedReflections({ taskId, sel, active, widths = true }) {
   const phases = [...new Map(rows.map(row => [row.phase, phaseText(row, labelOf)])).entries()];
   const shown = phase ? rows.filter(row => row.phase === phase) : rows;
   const columns = [
-    { title: 'Phase', key: 'phase', render: (_, row) => <ChemicalFormula formula={phaseText(row, labelOf)} /> },
+    { title: 'Phase', key: 'phase', sorter: (a, b) => String(phaseText(a, labelOf)).localeCompare(String(phaseText(b, labelOf))),
+      render: (_, row) => <ChemicalFormula formula={phaseText(row, labelOf)} /> },
     { title: <Tooltip title="Database-setting hkl (refined subgroup indices in brackets)"><span>hkl</span></Tooltip>, key: 'hkl',
       render: (_, row) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{row.hkl_database_setting ? <>{row.hkl_database_setting} <Text type="secondary">{`[${row.h} ${row.k} ${row.l}]`}</Text></> : `${row.h} ${row.k} ${row.l}`}</span> },
-    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: (a, b) => a.two_theta_deg - b.two_theta_deg, render: fixed(3) },
-    { title: <Tooltip title={body.wavelength ? `Wavelength: ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', render: fixed(4) },
-    { title: 'Intensity', dataIndex: 'intensity', className: 'dara-num', sorter: (a, b) => a.intensity - b.intensity, render: fixed(1) },
-    { title: <Tooltip title="Relative to the strongest reflection of the same phase"><span>Rel. in phase (%)</span></Tooltip>, dataIndex: 'intensity_rel_phase_percent', className: 'dara-num', render: fixed(1) },
-    { title: <Tooltip title="Relative to the strongest reflection of all phases"><span>Rel. overall (%)</span></Tooltip>, dataIndex: 'intensity_rel_all_percent', className: 'dara-num', render: fixed(1) },
-    { title: <Tooltip title="Calculated Kα1 FWHM (overlapped: unresolved width)"><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg', className: 'dara-num',
+    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
+    { title: <Tooltip title={body.wavelength ? `Wavelength: ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
+    { title: 'Intensity', dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },
+    { title: <Tooltip title="Relative to the strongest reflection of the same phase"><span>Rel. in phase (%)</span></Tooltip>, dataIndex: 'intensity_rel_phase_percent', className: 'dara-num', sorter: byNumber('intensity_rel_phase_percent'), render: fixed(1) },
+    { title: <Tooltip title="Relative to the strongest reflection of all phases"><span>Rel. overall (%)</span></Tooltip>, dataIndex: 'intensity_rel_all_percent', className: 'dara-num', sorter: byNumber('intensity_rel_all_percent'), render: fixed(1) },
+    { title: <Tooltip title="Calculated Kα1 FWHM (overlapped: unresolved width)"><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg', className: 'dara-num', sorter: byNumber('fwhm_deg'),
       render: (value, row) => (value == null
         ? <Tooltip title={row.fwhm_note || null}><Text type="secondary">{row.fwhm_note === 'overlapped' ? 'overlapped' : '—'}</Text></Tooltip>
         : fixed(3)(value)) },
@@ -388,7 +473,7 @@ function CalculatedReflections({ taskId, sel, active, widths = true }) {
       <Button size="small" icon={<DownloadOutlined />} href={`${API}/task/${taskId}/peaks.csv?${query}`}>Download CSV</Button>
     </div>
     <div className="dara-fit-table">
-      <Table size="small" rowKey="key" dataSource={shown} columns={columns} scroll={{ x: 'max-content' }}
+      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
   </>;

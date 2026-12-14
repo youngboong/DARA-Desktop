@@ -87,4 +87,63 @@ assert.equal(hklText(1, 0, 12), '(1 0 12)');
   assert(hung[0].y < short.layout.yaxis.range[1] && hung[0].xshift > 0);
   assert(short.layout.yaxis.range[1] <= 520 + 0.3 * (520 - Math.min(0, 10)) + 1e-9, 'the pattern keeps its height');
 }
+{
+  // Peak snapping within ±0.15°: snaps to true interior local peak tip and ignores a tall neighbor 0.5° away or rising shoulder.
+  const xs = [];
+  const ys = [];
+  for (let i = 0; i <= 100; i += 1) {
+    const x = Number((29.5 + i * 0.02).toFixed(2)); // 29.50 .. 31.50
+    // Peak A centered at 30.06 (height 200), tall neighbor peak B centered at 30.60 (height 5000).
+    const y = 10 + 190 * Math.exp(-(((x - 30.06) / 0.05) ** 2)) + 4990 * Math.exp(-(((x - 30.60) / 0.08) ** 2));
+    xs.push(x);
+    ys.push(y);
+  }
+  const plot = {
+    layout: { xaxis: { range: [10, 90] }, yaxis: {}, margin: { t: 40, b: 60 }, meta: { wavelength_angstrom: 1.540598 } },
+    data: [
+      { name: 'Observed', x: xs, y: ys },
+      { name: 'A', meta: 'reflection', legendgroup: 'A', x: [30.00], y: [-5], marker: { color: '#c00' },
+        customdata: [[1, 1, 1, 100]], visible: 'legendonly' },
+    ],
+  };
+  // Wide view: minGap > 1°, so unclamped minGap/2 would have grabbed the 5000 neighbor at 30.60.
+  const view = buildRefinementView(plot, { plotWidth: 800, hklLabels: true });
+  const [label] = view.layout.annotations.filter(item => item.textangle === -90);
+  assert.ok(Math.abs(label.x - 30.06) < 0.021, `expected label snapped near 30.06, got ${label.x}`);
+  assert.ok(label.y < 300, `label must sit on its own peak (~200), not neighbor (~5000); got ${label.y}`);
+
+  // Sqrt scale places hkl label at sqrt(height) and keeps tickvals/ticktext in sync.
+  const sqrtView = buildRefinementView(plot, { plotWidth: 800, plotHeight: 320, hklLabels: true, scale: 'sqrt' });
+  const [sqrtLabel] = sqrtView.layout.annotations.filter(item => item.textangle === -90);
+  assert.ok(Math.abs(sqrtLabel.y - Math.sqrt(label.y)) < 1e-6, 'sqrt hkl label y matches sqrt(height)');
+  assert.equal(sqrtView.layout.yaxis.tickvals.length, sqrtView.layout.yaxis.ticktext.length);
+
+  // dAxis + hklLabels ordering: dAxis adds +34px top margin BEFORE hkl headroom calculation.
+  const both = buildRefinementView(plot, { plotWidth: 1200, plotHeight: 240, hklLabels: true, dAxis: true });
+  const noD = buildRefinementView(plot, { plotWidth: 1200, plotHeight: 240, hklLabels: true, dAxis: false });
+  assert.equal(both.layout.margin.t, noD.layout.margin.t + 34);
+  assert.ok(both.layout.yaxis.range[1] >= noD.layout.yaxis.range[1], 'smaller plot area with dAxis needs at least as much y headroom');
+}
+{
+  // Multi-phase round-robin: minor phase still receives hkl labels even when major phase has > HKL_MAX_LABELS peaks.
+  const majorX = Array.from({ length: 30 }, (_, i) => 15 + i * 2);
+  const minorX = [16, 26, 36, 46];
+  const obsX = [...majorX, ...minorX].sort((a, b) => a - b);
+  const obsY = obsX.map(x => (minorX.includes(x) ? 150 : 1000));
+  const multiPlot = {
+    layout: { xaxis: { range: [10, 80] }, yaxis: {} },
+    data: [
+      { name: 'Observed', x: obsX, y: obsY },
+      { name: 'Major', meta: 'reflection', legendgroup: 'Major', x: majorX, y: majorX.map(() => -5), marker: { color: '#c00' },
+        customdata: majorX.map((_, i) => [1, 0, i + 1, 1000 - i]), visible: 'legendonly' },
+      { name: 'Minor', meta: 'reflection', legendgroup: 'Minor', x: minorX, y: minorX.map(() => -5), marker: { color: '#06c' },
+        customdata: minorX.map((_, i) => [0, 1, i + 1, 50 - i]), visible: 'legendonly' },
+    ],
+  };
+  const view = buildRefinementView(multiPlot, { plotWidth: 1600, hklLabels: true });
+  const hkl = view.layout.annotations.filter(item => item.textangle === -90);
+  assert.equal(hkl.length, HKL_MAX_LABELS);
+  const minorLabeled = hkl.filter(item => item.font.color === '#06c');
+  assert.equal(minorLabeled.length, minorX.length, 'all non-overlapping minor-phase reflections get labeled via round-robin');
+}
 console.log('hkl labels and d-axis ticks passed.');

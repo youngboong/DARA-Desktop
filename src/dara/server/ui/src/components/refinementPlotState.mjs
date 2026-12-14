@@ -1,5 +1,5 @@
 import { addDSpacingHover, clampRange, finiteRange } from './plotNavigation.mjs';
-import { D_TICK_PX, HKL_LABEL_PX, dAxisTicks, hklLabelPx, hklText, pickHklLabels, topForLabels } from './plotLabels.mjs';
+import { D_TICK_PX, HKL_LABEL_PX, HKL_MAX_LABELS, dAxisTicks, hklLabelPx, hklText, pickHklLabels, topForLabels } from './plotLabels.mjs';
 
 // Keep legend selection in React state: Plotly's internal visibility is lost
 // whenever a toolbar action supplies a fresh data array.
@@ -24,6 +24,52 @@ function numbers(values) {
   const type = { f8: Float64Array, f4: Float32Array, i4: Int32Array, i2: Int16Array,
     i1: Int8Array, u4: Uint32Array, u2: Uint16Array, u1: Uint8Array }[values.dtype];
   return type ? Array.from(new type(bytes.buffer)) : [];
+}
+
+const signedSqrt = value => (value == null || !Number.isFinite(value) ? value : Math.sign(value) * Math.sqrt(Math.abs(value)));
+
+function formatIntensityTick(value) {
+  if (value === 0) return '0';
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '\u2212' : '';
+  const fmt = n => Number(n.toPrecision(6)).toString();
+  if (abs >= 1e6) return `${sign}${fmt(abs / 1e6)}M`;
+  if (abs >= 1e3) return `${sign}${fmt(abs / 1e3)}k`;
+  return `${sign}${fmt(abs)}`;
+}
+
+function sqrtTicks(lowerSqrt, upperSqrt) {
+  const startSqrt = Math.max(0, lowerSqrt);
+  if (!(upperSqrt > startSqrt)) return { tickvals: [], ticktext: [] };
+  const rawLo = startSqrt * startSqrt;
+  const rawHi = upperSqrt * upperSqrt;
+  const span = upperSqrt - startSqrt;
+  const minGap = span / 8;
+  let values;
+  if (rawLo > 0 && rawHi / rawLo < 4) {
+    values = positiveTicks(rawLo, rawHi);
+  } else {
+    const picked = [];
+    const tryAdd = v => {
+      if (v < rawLo - 1e-12 || v > rawHi + 1e-12) return;
+      const s = Math.sqrt(Math.max(0, v));
+      if (picked.some(other => Math.abs(Math.sqrt(other) - s) < minGap)) return;
+      picked.push(Number(v.toPrecision(12)));
+    };
+    if (startSqrt === 0) tryAdd(0);
+    const maxExp = Math.floor(Math.log10(Math.max(rawHi, 1e-12)));
+    const minExp = Math.max(maxExp - 6, rawLo > 0 ? Math.floor(Math.log10(rawLo)) - 1 : maxExp - 6);
+    for (const mult of [1, 5, 2, 2.5, 3, 7.5]) {
+      for (let exp = maxExp; exp >= minExp; exp -= 1) {
+        tryAdd(mult * (10 ** exp));
+      }
+    }
+    values = picked.sort((a, b) => a - b);
+  }
+  return {
+    tickvals: values.map(v => Math.sqrt(v)),
+    ticktext: values.map(formatIntensityTick),
+  };
 }
 
 function positiveTicks(lower, upper) {
@@ -194,6 +240,14 @@ export function buildRefinementView(plot, {
   let smallestPositive = stats.smallestPositive;
   if (!Number.isFinite(minimum)) minimum = 0;
   if (!Number.isFinite(smallestPositive)) smallestPositive = 1;
+  if (scale === 'log' && maximum > 0) {
+    // A single near-zero float should never stretch a log axis across 8 decades and squash the pattern.
+    smallestPositive = Math.max(smallestPositive, maximum * 1e-4);
+  }
+  if (scale === 'sqrt' && !userY) {
+    minimum = signedSqrt(minimum);
+    maximum = signedSqrt(maximum);
+  }
   if (userY) {
     if (scale === 'log') {
       smallestPositive = 10 ** userY[0];
@@ -232,7 +286,12 @@ export function buildRefinementView(plot, {
       const x = numbers(trace.x); // typed or encoded arrays come back as plain numbers
       return { ...trace, visible: true, hoverinfo: 'skip', x, y: x.map(() => null) };
     }
-    if (trace.meta !== 'reflection' || !enabled) return { ...trace, visible };
+    if (trace.meta !== 'reflection' || !enabled) {
+      if (scale === 'sqrt' && trace.yaxis !== 'y2' && !['reflection', 'difference', 'diagnostic'].includes(trace.meta)) {
+        return { ...trace, visible, y: numbers(trace.y).map(signedSqrt) };
+      }
+      return { ...trace, visible };
+    }
     const row = rows.length;
     const position = scale === 'log'
       ? smallestPositive / (logMarkerBand * 4 ** (row + 1))
@@ -254,14 +313,15 @@ export function buildRefinementView(plot, {
   const range = scale === 'log'
     ? [Math.log10(smallestPositive / logMarkerBand) - (rows.length + 0.5) * Math.log10(4), Math.log10(maximum) + (roomy ? 0.35 : 0.04) * top]
     : [minimum - unit * (markerBand + (rows.length ? 0.095 * (rows.length + 0.55) : 0.035)), maximum + unit * (roomy ? 0.2 : 0.05) * top];
-  const yaxis = { ...baseLayout.yaxis, type: scale, range, autorange: false,
+  const sqrtAxisTicks = scale === 'sqrt' ? sqrtTicks(minimum, range[1]) : null;
+  const yaxis = { ...baseLayout.yaxis, type: scale === 'log' ? 'log' : 'linear', range, autorange: false,
     // While the intensity axis follows the 2θ window, box zoom and pan act on 2θ only.
     fixedrange: Boolean(fitY && !userY),
     // Ticks cover the data window only (not the marker band and Bragg rows below it) and
     // hide the upper panel's negative intensities. Residuals keep their signed values.
     tickmode: scale === 'log' ? 'auto' : 'array',
-    tickvals: scale === 'log' ? undefined : positiveTicks(minimum, range[1]),
-    ticktext: undefined,
+    tickvals: scale === 'log' ? undefined : scale === 'sqrt' ? sqrtAxisTicks.tickvals : positiveTicks(minimum, range[1]),
+    ticktext: scale === 'sqrt' ? sqrtAxisTicks.ticktext : undefined,
   };
   const xView = xWindow || fullX;
   // The 2θ title is drawn once, under the Obs − calc panel; the main panel keeps its tick
@@ -314,30 +374,9 @@ export function buildRefinementView(plot, {
   if ((hklLabels || (dAxis && wavelength > 0)) && xView) {
     // Degrees per pixel of the 2θ axis, so label and tick gaps stay the same on screen at any zoom.
     const margin = layout.margin || {};
-    const areaPx = Math.max((narrow ? plotWidth : 1000) - (Number(margin.l) || 80) - (Number(margin.r) || 24), 200);
-    const degPerPx = (xView[1] - xView[0]) / areaPx;
-    if (hklLabels) {
-      let labels = hklAnnotations(plot, data, selection, xView, HKL_LABEL_PX * degPerPx, scale);
-      if (plotHeight > 0) {
-        // Pixel height of the main panel: each label gets room above its peak inside the frame.
-        const domain = baseLayout.yaxis?.domain || [0, 1];
-        const areaPx = (plotHeight - (Number(margin.t) || 0) - (Number(margin.b) || 0)) * (domain[1] - domain[0]);
-        const sized = labels.map(item => ({ item, y: item.y, px: hklLabelPx(item.text, item.font.size) }));
-        // The top rises for the labels, by at most a quarter of the data range (a third of a decade on
-        // a log axis) so the pattern keeps its height; a label that still does not fit is dropped.
-        if (!userY) {
-          const cap = range[1] + (scale === 'log' ? 0.35 : 0.25 * unit);
-          range[1] = Math.min(cap, topForLabels(sized, range, areaPx));
-          if (scale !== 'log') yaxis.tickvals = positiveTicks(minimum, range[1]);
-        }
-        // A label without room above its peak (the strongest ones, under the capped top) is not
-        // dropped: it hangs from the top of the frame beside the peak line.
-        const span = range[1] - range[0];
-        labels = sized.map(({ item, y, px }) => ((range[1] - y) / span * areaPx >= px ? item
-          : { ...item, y: range[1] - (px / areaPx) * span, xshift: Math.round(item.font.size * 0.7) }));
-      }
-      annotations.push(...labels);
-    }
+    const widthPx = Math.max((narrow ? plotWidth : 1000) - (Number(margin.l) || 80) - (Number(margin.r) || 24), 200);
+    const degPerPx = (xView[1] - xView[0]) / widthPx;
+    // Apply the d-axis top margin before computing hkl label headroom so areaPx reflects the final plot box.
     if (dAxis && wavelength > 0) {
       // A second 2θ axis on top of the main panel whose tick labels are d-spacings: the data
       // stay plotted against 2θ, so zoom and pan are unchanged.
@@ -351,6 +390,35 @@ export function buildRefinementView(plot, {
       // Plotly draws an axis only when a trace uses it: an empty trace, last, so trace indices hold.
       data.push({ type: 'scatter', mode: 'lines', x: [...xView], y: [null, null], xaxis: 'x3', yaxis: 'y',
         hoverinfo: 'skip', showlegend: false, meta: 'd-axis' });
+    }
+    if (hklLabels) {
+      let labels = hklAnnotations(plot, data, selection, xView, HKL_LABEL_PX * degPerPx, scale);
+      if (plotHeight > 0) {
+        // Pixel height of the main panel: each label gets room above its peak inside the frame.
+        const currentMargin = layout.margin || {};
+        const domain = baseLayout.yaxis?.domain || [0, 1];
+        const areaPx = (plotHeight - (Number(currentMargin.t) || 0) - (Number(currentMargin.b) || 0)) * (domain[1] - domain[0]);
+        const sized = labels.map(item => ({ item, y: item.y, px: hklLabelPx(item.text, item.font.size) }));
+        // The top rises for the labels, by at most a quarter of the data range (a third of a decade on
+        // a log axis) so the pattern keeps its height; a label that still does not fit is dropped.
+        if (!userY) {
+          const cap = range[1] + (scale === 'log' ? 0.35 : 0.25 * unit);
+          range[1] = Math.min(cap, topForLabels(sized, range, areaPx));
+          if (scale === 'sqrt') {
+            const ticks = sqrtTicks(minimum, range[1]);
+            yaxis.tickvals = ticks.tickvals;
+            yaxis.ticktext = ticks.ticktext;
+          } else if (scale !== 'log') {
+            yaxis.tickvals = positiveTicks(minimum, range[1]);
+          }
+        }
+        // A label without room above its peak (the strongest ones, under the capped top) is not
+        // dropped: it hangs from the top of the frame beside the peak line.
+        const span = range[1] - range[0];
+        labels = sized.map(({ item, y, px }) => ((range[1] - y) / span * areaPx >= px ? item
+          : { ...item, y: range[1] - (px / areaPx) * span, xshift: Math.round(item.font.size * 0.7) }));
+      }
+      annotations.push(...labels);
     }
   }
   return { data, layout, rows, fullXRange: fullX || null };
@@ -367,6 +435,66 @@ function curveTop(curves, x, half) {
   return top;
 }
 
+/**
+ * Local peak tip within `half` degrees of `x`: snaps to the highest true interior local maximum
+ * across the main-panel curves (avoiding rising shoulders of neighbouring peaks); falls back to
+ * `x` and `curveTop` when no interior local maximum exists in the window.
+ */
+function curvePeak(curves, x, half) {
+  let peakX = null;
+  let peakY = -Infinity;
+  curves.forEach(({ xs, ys }) => {
+    for (let i = 1; i < xs.length - 1; i += 1) {
+      if (Math.abs(xs[i] - x) > half) continue;
+      const y = ys[i];
+      const prev = ys[i - 1];
+      const next = ys[i + 1];
+      if (!Number.isFinite(y) || !Number.isFinite(prev) || !Number.isFinite(next)) continue;
+      if (y >= prev && y >= next && (y > prev || y > next) && y > peakY) {
+        peakY = y;
+        peakX = xs[i];
+      }
+    }
+  });
+  if (peakX !== null) {
+    return { x: peakX, y: Math.max(peakY, curveTop(curves, peakX, Math.min(half, 0.02))) };
+  }
+  return { x, y: curveTop(curves, x, half) };
+}
+
+/** Round-robin per-phase selection so minor phases also receive hkl labels on multi-phase patterns. */
+function pickBalancedHklLabels(reflections, [lo, hi], minGap, max = HKL_MAX_LABELS) {
+  const inside = reflections.filter(item => Number.isFinite(item.x) && item.x >= lo && item.x <= hi);
+  const groups = new Map();
+  inside.forEach(item => {
+    const key = item.phase ?? '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  });
+  if (groups.size <= 1) return pickHklLabels(reflections, [lo, hi], minGap, max);
+  const queues = [...groups.values()]
+    .map(list => list.sort((a, b) => (Number(b.intensity) || 0) - (Number(a.intensity) || 0)))
+    .sort((a, b) => (Number(b[0]?.intensity) || 0) - (Number(a[0]?.intensity) || 0));
+  const cursors = queues.map(() => 0);
+  const picked = [];
+  let progress = true;
+  while (picked.length < max && progress) {
+    progress = false;
+    for (let g = 0; g < queues.length && picked.length < max; g += 1) {
+      const list = queues[g];
+      while (cursors[g] < list.length) {
+        const item = list[cursors[g]];
+        cursors[g] += 1;
+        if (picked.some(other => Math.abs(other.x - item.x) < minGap)) continue;
+        picked.push(item);
+        progress = true;
+        break;
+      }
+    }
+  }
+  return picked.sort((a, b) => a.x - b.x);
+}
+
 /** "(hkl)" annotations above the strongest reflections of the selected phases in the window. */
 function hklAnnotations(plot, data, selection, window, minGap, scale) {
   const reflections = [];
@@ -376,19 +504,21 @@ function hklAnnotations(plot, data, selection, window, minGap, scale) {
     const xs = numbers(trace.x);
     const rows = Array.isArray(trace.customdata) ? trace.customdata : [];
     const color = data[index]?.marker?.color || trace.marker?.color || data[index]?.line?.color;
+    const phase = trace.legendgroup || `trace:${index}`;
     xs.forEach((x, i) => {
       const [h, k, l, intensity] = rows[i] || [];
-      if ([h, k, l].every(value => Number.isFinite(Number(value)))) reflections.push({ x, h, k, l, intensity, color });
+      if ([h, k, l].every(value => Number.isFinite(Number(value)))) reflections.push({ x, h, k, l, intensity, color, phase });
     });
   });
   // Everything drawn in the main panel: the label never crosses a curve or a reference stick.
   const curves = data.filter(trace => trace.visible === true && trace.yaxis !== 'y2'
-    && !['reflection', 'diagnostic', 'difference'].includes(trace.meta))
+    && !['reflection', 'diagnostic', 'difference', 'd-axis'].includes(trace.meta))
     .map(trace => ({ xs: numbers(trace.x), ys: numbers(trace.y) }));
-  return pickHklLabels(reflections, window, minGap).flatMap(item => {
-    const height = curveTop(curves, item.x, Math.max(minGap / 2, 0.02));
-    if (!Number.isFinite(height) || (scale === 'log' && height <= 0)) return [];
-    return [{ x: item.x, xref: 'x', y: scale === 'log' ? Math.log10(height) : height, yref: 'y',
+  const half = Math.min(Math.max(minGap / 2, 0.02), 0.15);
+  return pickBalancedHklLabels(reflections, window, minGap).flatMap(item => {
+    const peak = curvePeak(curves, item.x, half);
+    if (!Number.isFinite(peak.y) || (scale === 'log' && peak.y <= 0)) return [];
+    return [{ x: peak.x, xref: 'x', y: scale === 'log' ? Math.log10(peak.y) : peak.y, yref: 'y',
       text: hklText(item.h, item.k, item.l), showarrow: false, textangle: -90, yanchor: 'bottom', yshift: 3,
       font: { size: 11, color: item.color } }];
   });
