@@ -241,7 +241,7 @@ function ObservedPeaks({ taskId, query, onResponse, active, onFocusTwoTheta = nu
       render: (_, row) => (row.phase ? <ChemicalFormula formula={phaseText(row, labelOf)} />
         : <span style={{ color: 'var(--dara-review)' }}>{row.unexplained_class ? `Unexplained (${row.unexplained_class})` : 'Unassigned'}</span>) },
     { title: <Tooltip title="Nearest reflection within max(0.1°, calc FWHM) in database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
-      render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ?? <Text type="secondary">—</Text>}</span> },
+      render: value => <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value ?? <Text type="secondary">—</Text>}</span> },
     { title: <Tooltip title="Observed − calculated 2θ"><span>Δ2θ (°)</span></Tooltip>, dataIndex: 'delta_two_theta_deg', className: 'dara-num',
       sorter: (a, b) => Math.abs(a.delta_two_theta_deg ?? 1e9) - Math.abs(b.delta_two_theta_deg ?? 1e9), render: fixed(3) },
   ];
@@ -289,7 +289,7 @@ function SizeStrain({ taskId, query, onResponse, active, reload, identification 
     { title: 'Phase', key: 'phase', render: phaseCell(labelOf),
       sorter: (a, b) => Number(Boolean(a.phase)) - Number(Boolean(b.phase)) || String(a.phase_label).localeCompare(String(b.phase_label)) },
     { title: <Tooltip title="Nearest reflection (database setting)"><span>hkl</span></Tooltip>, dataIndex: 'hkl',
-      render: value => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{value ?? <Text type="secondary">—</Text>}</span> },
+      render: value => <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value ?? <Text type="secondary">—</Text>}</span> },
     { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
     { title: <Tooltip title="Pseudo-Voigt Kα1 FWHM (instrument + sample)"><span>FWHM (°)</span></Tooltip>,
       dataIndex: 'fwhm_deg', className: 'dara-num', sorter: byNumber('fwhm_deg'), render: fwhmCell },
@@ -327,7 +327,7 @@ function WilliamsonHall({ taskId, query, onResponse, active, reload, identificat
   const [body, error, loading] = useSizeRequest(`/task/${taskId}/williamson-hall?${query}`, active, onResponse, reload);
 
   if (error) return <Alert type="error" showIcon message="Failed to load size/strain estimates." description={error} />;
-  if (!body) return <div style={{ minHeight: 480, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
+  if (!body) return <div style={{ minHeight: 180, paddingTop: 48, textAlign: 'center' }}><Spin tip="Fitting the peaks of the measured pattern" /></div>;
 
   const phases = (body.phases || []).map(entry => ({ ...entry, key: entry.phase }));
   if (!phases.length) return <Alert type="info" showIcon message="No observed peaks assigned to fitted phases." />;
@@ -388,7 +388,7 @@ function WilliamsonHall({ taskId, query, onResponse, active, reload, identificat
   const plotted = phases.filter(entry => entry.points.length);
   return <>
     <div className="dara-toolbar">
-      <Button size="small" icon={<DownloadOutlined />} onClick={exportCsv}>Export CSV</Button>
+      <Button size="small" icon={<DownloadOutlined />} onClick={exportCsv}>Download CSV</Button>
     </div>
     <div className="dara-fit-table" style={{ marginBottom: 12 }}>
       <Table size="small" rowKey="key" loading={loading} dataSource={phases} columns={columns} pagination={false} scroll={{ x: 'max-content' }} />
@@ -454,7 +454,7 @@ function CalculatedReflections({ taskId, sel, active, widths = true, onFocusTwoT
     { title: 'Phase', key: 'phase', sorter: (a, b) => String(phaseText(a, labelOf)).localeCompare(String(phaseText(b, labelOf))),
       render: (_, row) => <ChemicalFormula formula={phaseText(row, labelOf)} /> },
     { title: <Tooltip title="Database-setting hkl (refined subgroup indices in brackets)"><span>hkl</span></Tooltip>, key: 'hkl',
-      render: (_, row) => <span style={{ fontVariantNumeric: 'tabular-nums' }}>{row.hkl_database_setting ? <>{row.hkl_database_setting} <Text type="secondary">{`[${row.h} ${row.k} ${row.l}]`}</Text></> : `${row.h} ${row.k} ${row.l}`}</span> },
+      render: (_, row) => <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{row.hkl_database_setting ? <>{row.hkl_database_setting} <Text type="secondary">{`[${row.h} ${row.k} ${row.l}]`}</Text></> : `${row.h} ${row.k} ${row.l}`}</span> },
     { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
     { title: <Tooltip title={body.wavelength ? `Wavelength: ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
     { title: 'Intensity', dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },

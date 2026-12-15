@@ -17,31 +17,36 @@ export function MiddleText({ text, className = '' }) {
     {tail ? <span className="dara-mid-tail">{tail}</span> : null}</span>;
 }
 
-// Failed and cancelled rows and searches without a fit have no metrics: their cells are dimmed.
+// Failed and cancelled rows, unfinished rows and searches without a fit have no metrics: their cells are dimmed.
 const noResult = entry => ['FIZZLED', 'CANCELLED'].includes(entry.state) || verdictView(entry)?.text === 'No fit';
-const metricCell = entry => ({ className: noResult(entry) ? 'dara-dim' : '' });
+const metricCell = entry => ({ className: noResult(entry) || entry.state !== 'COMPLETED' ? 'dara-dim' : '' });
 
 /**
- * Sample name first, the file as secondary text (middle-ellipsised), then the adoption mark, the
- * rerun source and the series. Unfinished rows add one line: stage and percent, queue position or
- * the failure title.
+ * Two-line task name cell: line 1 is the primary name link and adoption mark; line 2 (muted 12 px)
+ * carries the secondary filename, rerun source, and series link. Unfinished rows add a status line.
  */
-export function NameCell({ entry, href, sourceHref = id => `/task/?id=${id}` }) {
+export function NameCell({ entry, href, sourceHref = id => `/task/?id=${id}`, hideSeries = false }) {
   const { primary, secondary } = displayName(entry);
   const adopted = adoptedLabel(entry.adopted ?? entry.summary?.adopted);
   const status = rowStatusLine(entry);
   const source = entry.source_task_id;
+  const showSeries = !hideSeries && Boolean(entry.series?.id);
+  const hasSubline = Boolean(secondary || source != null || showSeries);
   return <div className="dara-name-cell">
     <div className="dara-row-name">
       <Tooltip title={secondary ? <>{primary}<br />{secondary}</> : primary} placement="topLeft" mouseEnterDelay={0.5}>
         <a href={href} className="dara-row-primary">{secondary ? primary : <MiddleText text={primary} />}</a>
       </Tooltip>
-      {secondary ? <MiddleText text={secondary} className="dara-row-file" /> : null}
       {adopted ? <Tooltip title={adopted.title}><span className="dara-adopted-mark">{adopted.text}</span></Tooltip> : null}
-      {source != null ? <a className="dara-row-meta" href={sourceHref(source)}>{`rerun of #${source}`}</a> : null}
-      {entry.series?.id ? <a className="dara-row-meta" href={`/series/?id=${encodeURIComponent(entry.series.id)}`}>
-        {`${entry.series.name} #${(entry.series.order ?? 0) + 1}`}</a> : null}
     </div>
+    {hasSubline ? (
+      <div className="dara-row-name" style={{ fontSize: 'var(--dara-font-12)', color: 'var(--dara-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {secondary ? <MiddleText text={secondary} className="dara-row-file" /> : null}
+        {source != null ? <a className="dara-row-meta" href={sourceHref(source)}>{`rerun of #${source}`}</a> : null}
+        {showSeries ? <a className="dara-row-meta" href={`/series/?id=${encodeURIComponent(entry.series.id)}`} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {`${entry.series.name} #${(entry.series.order ?? 0) + 1}`}</a> : null}
+      </div>
+    ) : null}
     {status ? <div className={`dara-row-status dara-row-status-${status.tone}`}>
       {status.percent !== null && status.percent !== undefined
         ? <span className="dara-row-progress" aria-hidden="true"><i style={{ width: `${status.percent}%` }} /></span> : null}
@@ -55,24 +60,22 @@ export function VerdictCell({ entry }) {
   const verdict = verdictView(entry);
   if (verdict) {
     return <Tooltip title={verdict.title}>
-      <Tag color={toneColor(verdict.tone)}>{verdict.text}</Tag></Tooltip>;
+      <Tag color={toneColor(verdict.tone)} style={{ marginRight: 0 }}>{verdict.text}</Tag></Tooltip>;
   }
   if (entry.state === 'COMPLETED' && isIdentificationEntry(entry)) {
-    return <Tag>Identification</Tag>;
+    return <Tag style={{ marginRight: 0 }}>Identification</Tag>;
   }
   return <StateTag state={entry.state} />;
 }
 
-/** Up to three phases as formulas (space groups in the shared format), the full list in the tooltip. */
-export function PhasesCell({ entry, limit = 3 }) {
+/** All final phases as formulas (CSS ellipsis fills available width), full provenance in the tooltip. */
+export function PhasesCell({ entry }) {
   const labels = Array.isArray(entry.summary?.final_phase_labels) ? entry.summary.final_phase_labels : [];
-  if (!labels.length) return noResult(entry) || entry.state !== 'COMPLETED' ? null : '—';
-  const hidden = labels.length - limit;
+  if (!labels.length) return '—';
   return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{phasesTooltip(entry.summary)}</div>}>
     <span className="dara-row-phases">
       {/* A label is "formula, space group": phases are split by "; " so the comma stays inside one phase. */}
-      {labels.slice(0, limit).map((item, index) => <React.Fragment key={index}>{index ? '; ' : ''}<ChemicalFormula formula={item} /></React.Fragment>)}
-      {hidden > 0 ? `; … (+${hidden})` : ''}
+      {labels.map((item, index) => <React.Fragment key={index}>{index ? '; ' : ''}<ChemicalFormula formula={item} /></React.Fragment>)}
     </span>
   </Tooltip>;
 }
@@ -81,23 +84,23 @@ export function PhasesCell({ entry, limit = 3 }) {
  * Column definitions by name. `hrefOf(entry)` is the task link; `sorter(key)` adds server-side
  * sorting props (Results), or nothing (Series).
  */
-export function resultColumns({ hrefOf, sourceHref, sorter = () => ({}) }) {
+export function resultColumns({ hrefOf, sourceHref, sorter = () => ({}), hideSeries: optHideSeries = false }, { hideSeries = optHideSeries } = {}) {
   return {
     id: { title: 'ID', dataIndex: 'fw_id', key: 'fw_id', width: 52, className: 'dara-num' },
     name: {
-      title: 'Name', key: 'name', width: '22%', ...sorter('name'),
-      render: (_, entry) => <NameCell entry={entry} href={hrefOf(entry)} sourceHref={sourceHref} />,
+      title: 'Name', key: 'name', width: '27%', ...sorter('name'),
+      render: (_, entry) => <NameCell entry={entry} href={hrefOf(entry)} sourceHref={sourceHref} hideSeries={hideSeries} />,
     },
-    verdict: { title: 'Verdict', key: 'verdict', width: 110, ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
+    verdict: { title: 'Verdict', key: 'verdict', width: 118, ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
     rwp: {
       title: 'Rwp (%)',
       key: 'rwp', width: 76, className: 'dara-num', onCell: metricCell, ...sorter('rwp'),
-      render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? null : formatFixed(adoptedRwp(entry.summary))),
+      render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? '—' : formatFixed(adoptedRwp(entry.summary))),
     },
     gof: {
       title: 'GOF',
       key: 'gof', width: 64, className: 'dara-num', onCell: metricCell, ...sorter('gof'),
-      render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? null : formatFixed(entry.summary?.gof)),
+      render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? '—' : formatFixed(entry.summary?.gof)),
     },
     phases: { title: 'Final phases', key: 'phases', onCell: metricCell, render: (_, entry) => <PhasesCell entry={entry} /> },
     submitted: {

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
-import { Alert, AutoComplete, Button, Form, Input, InputNumber, message, Modal, Popover, Radio, Select, Space, Switch, Table, Tag, Typography, Upload } from 'antd';
-import { CloseOutlined, FileOutlined, MinusCircleOutlined, PlusOutlined, RightOutlined, StarFilled, TableOutlined, UploadOutlined } from '@ant-design/icons';
+import { Alert, AutoComplete, Button, Form, Input, InputNumber, message, Modal, Popover, Radio, Select, Space, Switch, Table, Tag, Tooltip, Typography, Upload } from 'antd';
+import { CloseOutlined, FileOutlined, MinusCircleOutlined, PlusOutlined, RightOutlined, StarFilled, TableOutlined, UploadOutlined, WarningOutlined } from '@ant-design/icons';
 import { CalibrateProfile, DEFAULT_CONTROLS, InstrumentManager, RefinementControlsEditor } from '../components/PracticalControls';
 import { detailMessage, qualityAlertItems, wavelengthMismatch } from '../components/dataQuality.mjs';
 import { MpKeyStatus, ReferenceLibraryField, useReferenceLibrary } from '../components/ReferenceLibrary';
@@ -51,21 +51,42 @@ const Container = styled.div`
     background: var(--dara-surface);
     border: 1px solid var(--dara-border);
     border-radius: var(--dara-radius);
-    padding: 16px 24px 0;
+    padding: 12px 16px 4px;
+  }
+  .dara-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
   }
   .dara-card-title {
-    margin: 0 0 16px;
+    margin: 0;
     font-size: var(--dara-font-14);
     font-weight: 600;
     color: var(--dara-text);
   }
+  .dara-card-extra {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--dara-font-12);
+    color: var(--dara-text-secondary);
+  }
   .dara-subhead { font-weight: 500; margin-bottom: 8px; }
-  .ant-form-item { margin-bottom: 16px; }
+  .ant-form-item { margin-bottom: 12px; }
   .ant-form-vertical .ant-form-item-label { padding-bottom: 4px; }
-  .ant-form-item-extra { font-size: var(--dara-font-13); }
+  .ant-form-item-extra { font-size: var(--dara-font-12); }
+  /* Compact drop zone so the form fits cleanly above the fold at 1366x768. */
+  .ant-upload.ant-upload-drag .ant-upload { padding: 12px 16px; }
+  .ant-upload.ant-upload-drag p.ant-upload-drag-icon { margin-bottom: 4px; font-size: 20px; line-height: 1; }
+  .ant-upload.ant-upload-drag p.ant-upload-text { margin-bottom: 2px; font-size: var(--dara-font-13); }
+  .ant-upload.ant-upload-drag p.ant-upload-hint { font-size: var(--dara-font-12); }
   /* Notes inside a card fill the card instead of shrinking to their text. */
-  .ant-alert, .dara-note-group { width: auto; max-width: none; }
-  .dara-card .ant-alert { margin-bottom: 16px; }
+  .ant-alert, .dara-note-group, .dara-card .dara-caution-list { width: auto; max-width: none; }
+  .dara-card .ant-alert { margin-bottom: 12px; }
+  .dara-card .dara-caution-list { margin-bottom: 12px; font-size: var(--dara-font-13); }
+  .dara-card .dara-caution-list ul { margin: 0; }
   .dara-note-group > .ant-alert { margin-bottom: 4px; padding: 4px 12px; }
   .dara-field-row {
     display: grid;
@@ -73,28 +94,35 @@ const Container = styled.div`
     gap: 0 16px;
   }
   .dara-field-row.wide-cells { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
-  .dara-field-row > label { display: block; margin-bottom: 16px; }
+  .dara-field-row > label { display: block; margin-bottom: 12px; }
   .dara-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dara-inline > .grow { flex: 1 1 240px; min-width: 0; }
-  .dara-run-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0 0 16px; }
+  .dara-instrument-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  .dara-instrument-actions .ant-btn { height: 24px; padding: 0 8px; font-size: var(--dara-font-12); }
+  .dara-run-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 0 0 12px; font-size: var(--dara-font-13); }
   .dara-run-summary dt { color: var(--dara-text-secondary); }
   .dara-run-summary dd { margin: 0; overflow-wrap: anywhere; }
   .dara-run-summary .missing { color: var(--dara-text-hint); }
-  .dara-run-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding-bottom: 16px; }
+  .dara-run-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding-bottom: 8px; }
   .dara-run-actions.single { grid-template-columns: minmax(0, 1fr); }
   /* Two actions side by side at 1366 px: the labels fit without clipping. */
   .dara-run-actions .ant-btn-lg { padding-left: 8px; padding-right: 8px; }
   .dara-run-action-note { margin: 4px 0 0; color: var(--dara-text-hint); font-size: var(--dara-font-12); }
+  .dara-run-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 0 8px; border-top: 1px solid var(--dara-border);
+    font-size: var(--dara-font-12); color: var(--dara-text-secondary);
+  }
   .dara-run-summary .invalid { color: var(--dara-fail); }
   .dara-batch-ok { color: var(--dara-text); }
   .dara-batch-fail { color: var(--dara-fail); }
   .dara-batch-wait { color: var(--dara-text-secondary); }
   /* antd's warning text (#faad14) is too light on white: the review tone carries it. */
   .ant-form-item-explain-warning { color: var(--dara-review); }
-  .dara-run-submitted { margin: 0; padding: 0 0 16px; list-style: none; font-size: var(--dara-font-13); color: var(--dara-text-secondary); }
+  .dara-run-submitted { margin: 0; padding: 0 0 10px; list-style: none; font-size: var(--dara-font-13); color: var(--dara-text-secondary); }
   .dara-run-submitted li + li { margin-top: 2px; }
   .dara-file-row {
-    display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 12px;
+    display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px 4px 12px;
     background: var(--dara-surface-sunken); border: 1px solid var(--dara-border); border-radius: var(--dara-radius);
   }
   .dara-file-row .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,27 +133,28 @@ const Container = styled.div`
   .dara-pattern-preview-axis { position: relative; display: flex; justify-content: space-between; color: var(--dara-text-secondary); font-size: var(--dara-font-12); font-variant-numeric: tabular-nums; }
   .dara-pattern-preview-axis .tick { position: absolute; top: 0; transform: translateX(-50%); }
   .dara-pattern-preview-axis .tick::before { content: ''; position: absolute; left: 50%; top: -5px; height: 4px; border-left: 1px solid var(--dara-border-strong); }
-  .dara-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+  .dara-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+  .dara-recent .ant-tag { margin: 0; line-height: 18px; font-size: var(--dara-font-12); }
   .dara-recent .ant-btn-link { height: auto; padding: 0 4px; }
   .dara-must-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
   .dara-must-tags .ant-tag { margin: 0; line-height: 18px; font-size: var(--dara-font-12); }
   .dara-must-label { color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
   .dara-qr-summary {
     display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-    margin: 0 0 16px; padding: 8px 12px;
+    margin: 0 0 12px; padding: 8px 12px;
     background: var(--dara-surface-sunken); border: 1px solid var(--dara-border); border-radius: var(--dara-radius);
   }
   .dara-qr-summary-meta { color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
   .dara-advanced-toggle {
     display: flex; align-items: center; gap: 8px; width: 100%;
-    margin: 0; padding: 0 0 16px; border: 0; background: none; cursor: pointer; text-align: left;
+    margin: 0; padding: 0 0 8px; border: 0; background: none; cursor: pointer; text-align: left;
   }
   .dara-advanced-toggle .anticon { transition: transform 0.2s; color: var(--dara-text-hint); font-size: var(--dara-font-12); }
   .dara-advanced-toggle[aria-expanded='true'] .anticon { transform: rotate(90deg); }
   .dara-advanced-toggle .dara-card-title { margin: 0; }
-  .dara-advanced-toggle .note { margin-left: auto; color: var(--dara-text-hint); font-size: var(--dara-font-13); }
+  .dara-advanced-toggle .note { margin-left: auto; color: var(--dara-text-hint); font-size: var(--dara-font-12); }
   .dara-mode-radio { display: flex; }
-  .dara-mode-radio .ant-radio-button-wrapper { flex: 1; text-align: center; }
+  .dara-mode-radio .ant-radio-button-wrapper { flex: 1 1 auto; text-align: center; }
   .dara-advanced-body[hidden] { display: none; }
   @media (min-width: ${WIDE_LAYOUT}px) {
     max-width: ${PAGE_MAX_WIDTH}px;
@@ -154,11 +183,42 @@ const FORMULA_LABELS = { search_match: 'Expected formulas', elemental: 'Expected
 const SEARCH_MODES = ['search_match', 'elemental'];
 const PATTERN_ACCEPT = '.xy,.xye,.xrdml,.raw,.rasx,.txt,.scn,.ras,.brml,.csv,.dat,.asc';
 
-function Card({ name, title, children }) {
+function Card({ name, title, extra, children }) {
   return <section className={`dara-card dara-card-${name}`} aria-label={title}>
-    <h2 className="dara-card-title">{title}</h2>
+    <div className="dara-card-head">
+      <h2 className="dara-card-title">{title}</h2>
+      {extra ? <div className="dara-card-extra">{extra}</div> : null}
+    </div>
     {children}
   </section>;
+}
+
+/** Series upload control: compact single-row bar once files are loaded; drop zone when empty. */
+function SeriesPatternInput({ fileList = [], onChange, grouped }) {
+  if (fileList.length > 0) {
+    return (
+      <div className="dara-file-row">
+        <FileOutlined aria-hidden="true" />
+        <span className="name">
+          {`${fileList.length} ${fileList.length === 1 ? 'file' : 'files'}${grouped ? ' (series)' : ''}`}
+        </span>
+        <Upload multiple maxCount={MAX_SERIES_FILES} fileList={fileList} showUploadList={false}
+          beforeUpload={() => false} onChange={onChange} accept={PATTERN_ACCEPT}>
+          <Button size="small" icon={<PlusOutlined />} disabled={fileList.length >= MAX_SERIES_FILES}>
+            Add more files…
+          </Button>
+        </Upload>
+      </div>
+    );
+  }
+  return (
+    <Dragger multiple maxCount={MAX_SERIES_FILES} fileList={fileList} beforeUpload={() => false}
+      onChange={onChange} showUploadList={false} accept={PATTERN_ACCEPT}>
+      <p className="ant-upload-drag-icon"><UploadOutlined /></p>
+      <p className="ant-upload-text">{grouped ? 'Drop or select series patterns' : 'Add XRD patterns'}</p>
+      <p className="ant-upload-hint">2–{MAX_SERIES_FILES} files (same format and acquisition settings)</p>
+    </Dragger>
+  );
 }
 
 /** Controlled Elements text input paired with the inline Periodic table Popover button. */
@@ -601,9 +661,9 @@ function Submission() {
     form.setFieldsValue({ series_files: list });
     onSeriesFilesChange({ fileList: list });
   };
-  const onSeriesFilesChange = info => {
+  const onSeriesFilesChange = (info, isGrouped = grouped) => {
     // Outside a series, one file left goes back to the single pattern field (none: the empty field).
-    if (!grouped && (info?.fileList?.length || 0) < 2) { switchSeriesMode(false, info?.fileList?.[0]); return; }
+    if (!isGrouped && (info?.fileList?.length || 0) < 2) { switchSeriesMode(false, info?.fileList?.[0]); return; }
     setBatch(previous => (previous?.running ? previous : null)); // results of other files go
     if (info?.fileList?.length && !(form.getFieldValue('series_name') || '').trim()) {
       form.setFieldValue('series_name', batchName(info.fileList.map(item => item.name)));
@@ -629,7 +689,7 @@ function Submission() {
     setSeriesPreview(null);
     inspectFile(keep ? uploadFile(keep) : null);
   };
-  // The Series switch. Several files stay when it is turned off: they run as separate tasks.
+  // The Series switch. Several files stay when it is turned off; turning it on carries an already-loaded pattern.
   const toggleSeriesMode = checked => {
     if (seriesMode) {
       const files = form.getFieldValue('series_files') || [];
@@ -637,12 +697,21 @@ function Submission() {
       else switchSeriesMode(false, files[0]);
       return;
     }
-    if (!form.getFieldValue('pattern_file')) { switchSeriesMode(true); return; }
-    confirm({
-      title: 'Switch to Series?',
-      content: 'Clears current pattern. Re-add it in the series file list.',
-      okText: 'Switch', cancelText: 'Cancel', onOk: () => switchSeriesMode(true),
-    });
+    const existing = form.getFieldValue('pattern_file');
+    if (!existing) { switchSeriesMode(true); return; }
+    const raw = uploadFile(existing);
+    const carried = existing.originFileObj ? existing : {
+      uid: existing.uid || `carry-${Date.now()}`, name: existing.name || raw?.name,
+      size: raw?.size, type: raw?.type, lastModified: raw?.lastModified, originFileObj: raw,
+    };
+    batchRun.current += 1;
+    setSeriesMode(true);
+    setGrouped(true);
+    setBatch(null);
+    firstSeriesFile.current = null;
+    setSeriesPreview(null);
+    form.setFieldsValue({ pattern_file: undefined, series_files: [carried] });
+    onSeriesFilesChange({ fileList: [carried] }, true);
   };
   // Several files dropped on (or selected in) the pattern field: they all go to the per-file list.
   const takeSeveral = dropped => {
@@ -1075,7 +1144,7 @@ function Submission() {
     if (phaseSet && !phaseSet.stored) formData.append('phase_set_task_id', phaseSet.id);
     if (cloneSource?.phase_set?.length && !phaseSet) formData.append('reuse_phase_set', 'false');
     formData.append('temperature', values.analysis_mode === 'reaction' ? values.temperature : -1);
-    formData.append('atmosphere', values.atmosphere);
+    formData.append('atmosphere', values.atmosphere ?? form.getFieldValue('atmosphere') ?? 'air');
     formData.append('instrument_profile', values.instrument_profile);
     formData.append('refinement_controls', JSON.stringify(refinementControls));
     formData.append('wavelength', synchrotron ? Number((Number(values.wavelength_sync_a) / 10).toPrecision(10)) : values.wavelength_lab);
@@ -1333,6 +1402,26 @@ function Submission() {
   const batchSaved = Object.values(batch?.rows || {}).some(entry => entry.taskId != null);
   const identifyReady = seriesCount >= 2 && !batch?.running && !batchSaved && !elementCheck.error && (hasChemistry || perFileChemistry);
   const msgAlert = msg ? <Alert message={msg} type="error" showIcon closable onClose={() => setMsg(null)} /> : null;
+  const patternFileSize = uploadFile(watchedPattern)?.size;
+  const patternMetaParts = [
+    !seriesMode && Number.isFinite(patternInspection?.two_theta_min) && Number.isFinite(patternInspection?.two_theta_max)
+      ? `${patternInspection.two_theta_min.toFixed(1)}–${patternInspection.two_theta_max.toFixed(1)}°` : null,
+    !seriesMode && Number.isFinite(patternInspection?.data_points)
+      ? `${patternInspection.data_points.toLocaleString()} pts` : null,
+    Number.isFinite(patternFileSize)
+      ? (patternFileSize < 1024 ? `${patternFileSize} bytes` : `${Math.round(patternFileSize / 1024).toLocaleString()} KB`) : null,
+  ].filter(Boolean);
+  const sampleCautions = !inspectingPattern && patternInspection && !patternInspection.error ? [
+    ...(!patternInspection.profile_suggestion
+      ? [{ key: 'profile', tone: 'review', text: `${seriesMode ? `${patternInspection.filename || 'First file'}: no` : 'No'} matching instrument profile; select manually.` }]
+      : []),
+    ...qualityAlertItems(patternInspection).filter(item => item.type !== 'info')
+      .map((item, index) => ({ key: `quality-${index}`, tone: item.type === 'error' ? 'fail' : 'review', text: item.message })),
+    ...(fileChemistry && !seriesMode && unrecognised.length
+      ? [{ key: 'tokens', tone: 'review', text: `Unparsed filename tokens: ${unrecognised.join(', ')}.` }]
+      : []),
+  ] : [];
+  const instrumentSummary = selectedInstrument ? (selected?.label || selectedInstrument) : null;
 
   return (
     <Layout hasSider={false} title="Submit">
@@ -1379,22 +1468,43 @@ function Submission() {
           }}
         >
           <div className="dara-submit-main">
-            <Card name="sample" title="Sample & pattern">
+            <Card
+              name="sample"
+              title="Sample & pattern"
+              extra={!cloneSource && !loadingClone ? (
+                <Tooltip title="Group files varying one condition (e.g., T, t) into a plotted series.">
+                  <label className="dara-toolbar-item" style={{ fontSize: 'var(--dara-font-12)', color: 'var(--dara-text-secondary)' }}>
+                    <span>Series</span>
+                    <Switch size="small" checked={seriesMode && grouped} onChange={toggleSeriesMode} aria-label="Series" disabled={Boolean(batch?.running || verifying)} />
+                  </label>
+                </Tooltip>
+              ) : null}
+            >
               <div className="dara-field-row">
-                <Form.Item label="User" name="user" rules={[{ required: true, message: 'Username required.' }]}
-                  extra={usingRemembered && !cloneSource ? <span>
-                    Saved defaults active.{' '}
-                    <a onClick={resetToDefaults}>Reset to defaults</a>
-                  </span> : null}>
+                <Form.Item label="User" name="user" rules={[{ required: true, message: 'Username required.' }]}>
                   <Input placeholder="Username" />
                 </Form.Item>
-                {/* Not remembered between submissions: each pattern is its own sample. */}
-                <Form.Item label="Sample name" name="sample">
-                  <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} autoComplete="off" />
-                </Form.Item>
-                {!cloneSource && !loadingClone ? (
-                  <Form.Item label="Series" tooltip="Group files varying one condition (e.g., T, t) into a plotted series.">
-                    <Switch checked={seriesMode && grouped} onChange={toggleSeriesMode} aria-label="Series" disabled={Boolean(batch?.running || verifying)} />
+                {/* Not remembered between submissions: each pattern is its own sample; hidden in Series mode. */}
+                {!seriesMode ? (
+                  <Form.Item label="Sample name" name="sample">
+                    <Input placeholder="e.g. NCM811 calcined 800 °C, batch 3 (optional)" maxLength={120} autoComplete="off" />
+                  </Form.Item>
+                ) : null}
+                {seriesMode && grouped ? (
+                  <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Series name required.' }, { max: 120 }]}>
+                    <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
+                  </Form.Item>
+                ) : null}
+                {seriesMode && grouped && analysisMode !== 'search_match' ? (
+                  <Form.Item
+                    label="Sequential refinement"
+                    tooltip="Carry converged phases and lattice parameters from each pattern to the next"
+                  >
+                    <Switch
+                      checked={sequentialSeries}
+                      onChange={setSequentialSeries}
+                      aria-label="Sequential refinement"
+                    />
                   </Form.Item>
                 ) : null}
               </div>
@@ -1404,34 +1514,10 @@ function Submission() {
               ) : null}
               {seriesMode ? (
                 <>
-                  {grouped ? (
-                    <div className="dara-field-row wide-cells">
-                      <Form.Item label="Series name" name="series_name" rules={[{ required: true, whitespace: true, message: 'Series name required.' }, { max: 120 }]}>
-                        <Input placeholder="e.g. ZnO anneal series" maxLength={120} />
-                      </Form.Item>
-                      {analysisMode !== 'search_match' ? (
-                        <Form.Item
-                          label="Sequential refinement"
-                          tooltip="Carry converged phases and lattice parameters from each pattern to the next"
-                        >
-                          <Switch
-                            checked={sequentialSeries}
-                            onChange={setSequentialSeries}
-                            aria-label="Sequential refinement"
-                          />
-                        </Form.Item>
-                      ) : null}
-                    </div>
-                  ) : null}
                   <Form.Item label="XRD patterns" name="series_files" valuePropName="fileList" getValueFromEvent={event => uniqueFiles(event?.fileList)}
                     rules={[{ required: true, type: 'array', min: 2, message: 'At least 2 patterns required.' }]}
                     tooltip="XRDML metadata auto-fills instrument and radiation.">
-                    <Dragger multiple maxCount={MAX_SERIES_FILES} beforeUpload={() => false} onChange={info => onSeriesFilesChange({ ...info, fileList: uniqueFiles(info?.fileList) })}
-                      showUploadList={!seriesRows.length} accept={PATTERN_ACCEPT}>
-                      <p className="ant-upload-drag-icon"><UploadOutlined /></p>
-                      <p className="ant-upload-text">{grouped ? 'Drop or select series patterns' : 'Add XRD patterns'}</p>
-                      <p className="ant-upload-hint">2–{MAX_SERIES_FILES} files (same format and acquisition settings)</p>
-                    </Dragger>
+                    <SeriesPatternInput grouped={grouped} onChange={info => onSeriesFilesChange({ ...info, fileList: uniqueFiles(info?.fileList) })} />
                   </Form.Item>
                   {seriesPreview?.error ? <Alert type="warning" showIcon message="Series order preview unavailable" description={seriesPreview.error} /> : null}
                   {/* Each file's own elements show in the Elements column and the Run card: only a file
@@ -1491,8 +1577,7 @@ function Submission() {
                     <div className="dara-file-row">
                       <FileOutlined aria-hidden="true" />
                       <span className="name" title={watchedPattern.name}>{watchedPattern.name}</span>
-                      {Number.isFinite(uploadFile(watchedPattern)?.size) ? <span className="meta">{uploadFile(watchedPattern).size < 1024
-                        ? `${uploadFile(watchedPattern).size} bytes` : `${Math.round(uploadFile(watchedPattern).size / 1024).toLocaleString()} KB`}</span> : null}
+                      {patternMetaParts.length ? <span className="meta dara-num">{patternMetaParts.join(' · ')}</span> : null}
                       <Upload showUploadList={false} beforeUpload={() => false} onChange={inspectPattern} accept={PATTERN_ACCEPT}>
                         <Button size="small">Change…</Button>
                       </Upload>
@@ -1512,39 +1597,39 @@ function Submission() {
                   )}
                 </Form.Item>
               )}
-              {!seriesMode && watchedPattern && patternInspection?.preview ? <div style={{ margin: '-8px 0 16px' }}>
+              {!seriesMode && watchedPattern && patternInspection?.preview ? <div style={{ margin: '-6px 0 12px' }}>
                 <PatternPreview points={patternInspection.preview} start={watchedThetaMin} end={watchedThetaMax} excluded={watchedExcluded} />
               </div> : null}
               {inspectingPattern ? (
                 <Alert type="info" showIcon message="Inspecting pattern…" />
               ) : patternInspection?.error ? (
                 <Alert type="error" showIcon message={seriesMode ? 'First file unreadable' : 'Pattern unreadable'} description={patternInspection.error} />
-              ) : patternInspection && !patternInspection.profile_suggestion ? (
-                // A suggested profile is applied and shown in its field; only a missing one needs the analyst.
-                <Alert type="warning" showIcon
-                  message={`${seriesMode ? `${patternInspection.filename || 'First file'}: no` : 'No'} matching instrument profile; select manually.`} />
               ) : null}
-              {patternInspection && !patternInspection.error && qualityAlertItems(patternInspection).some(item => item.type !== 'info') ? (
-                <div className="dara-note-group" style={{ marginBottom: 16 }}>
-                  <div className="dara-subhead">Data quality</div>
-                  {qualityAlertItems(patternInspection).filter(item => item.type !== 'info').map((item, index) => (
-                    <Alert key={index} type={item.type} showIcon message={item.message} />
-                  ))}
+              {sampleCautions.length ? (
+                <div className="dara-caution-list" role="note" aria-label="Pattern inspection notes">
+                  <ul>
+                    {sampleCautions.map(item => (
+                      <li key={item.key}>
+                        <WarningOutlined style={{ color: item.tone === 'fail' ? 'var(--dara-fail)' : 'var(--dara-review)', flexShrink: 0 }} />
+                        <span>{item.text}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              ) : null}
-              {/* The recognised elements fill the Elements field; only words not read as chemistry need a look. */}
-              {fileChemistry && !seriesMode && unrecognised.length ? (
-                <Alert type="warning" showIcon
-                  message={`Unparsed filename tokens: ${unrecognised.join(', ')}.`} />
               ) : null}
             </Card>
 
             <Card name="chemistry" title="Chemistry">
-              <Form.Item label="Analysis mode" name="analysis_mode">
+              <Form.Item
+                label="Analysis mode"
+                name="analysis_mode"
+                extra={analysisMode === 'known_mixture'
+                  ? <div style={{ fontSize: 'var(--dara-font-12)', color: 'var(--dara-text-secondary)', marginTop: 4 }}>Refines listed phases only.</div>
+                  : null}
+              >
                 <Radio.Group className="dara-mode-radio" name="analysis_mode" optionType="button" buttonStyle="solid" disabled={Boolean(phaseSet) || Boolean(batch?.running)}
                   options={Object.entries(MODE_LABELS).map(([value, label]) => ({ value, label }))} />
               </Form.Item>
-              {analysisMode === 'known_mixture' ? <Alert type="warning" showIcon message="Refines listed phases only." /> : null}
               <div className="dara-field-row wide-cells">
                 <Form.Item label="Elements" name="elements" dependencies={['precursor_formulas']}
                   rules={[
@@ -1582,15 +1667,31 @@ function Submission() {
                         ))}
                       </div>
                     ) : null}
-                    {recentElements.length ? <span className="dara-recent">Recent:{recentElements.slice(0, 5).map(set => (
-                      <Button key={set.join()} type="link" size="small" onClick={() => {
-                        form.setFieldsValue({ elements: set.join(', ') });
-                        autoElements.current = null;
-                        const keptMust = mustElements.filter(el => set.includes(el));
-                        mustElementsRef.current = keptMust;
-                        setMustElements(keptMust);
-                        form.validateFields(['elements']).catch(() => {});
-                      }}>{set.join(', ')}</Button>))}</span> : null}
+                    {recentElements.length ? <div className="dara-recent">
+                      <span className="dara-must-label">Recent:</span>
+                      {recentElements.slice(0, 5).map(set => {
+                        const apply = () => {
+                          form.setFieldsValue({ elements: set.join(', ') });
+                          autoElements.current = null;
+                          const keptMust = mustElements.filter(el => set.includes(el));
+                          mustElementsRef.current = keptMust;
+                          setMustElements(keptMust);
+                          form.validateFields(['elements']).catch(() => {});
+                        };
+                        return (
+                          <Tag
+                            key={set.join()}
+                            role="button"
+                            tabIndex={0}
+                            style={{ cursor: 'pointer' }}
+                            onClick={apply}
+                            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); apply(); } }}
+                          >
+                            {set.join(', ')}
+                          </Tag>
+                        );
+                      })}
+                    </div> : null}
                   </>}>
                   <ElementsField
                     onBlur={() => {
@@ -1637,7 +1738,7 @@ function Submission() {
                       ? <Alert type="error" showIcon message={phaseSet.error} />
                       : <Alert type="info" showIcon
                         message={phaseSet.phases ? phaseSetLabel(phaseSet.id, phaseSet.phases) : `Loading phases from Task ${phaseSet.id}…`} />}
-                    <a onClick={clearPhaseSet}>Enter formulas instead</a>
+                    <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={clearPhaseSet}>Enter formulas instead</Button>
                   </Form.Item>
                 ) : (
                   <Form.Item label={FORMULA_LABELS[analysisMode] || 'Expected formulas'}
@@ -1652,21 +1753,22 @@ function Submission() {
                   </Form.Item>
                 )}
               </div>
-              <div className="dara-field-row wide-cells">
-                <Form.Item label="Temperature (°C)" name="temperature" hidden={analysisMode !== 'reaction'}
-                  rules={[{ required: analysisMode === 'reaction' }]}>
-                  <InputNumber min={27} max={1727} style={{ width: '100%' }} />
-                </Form.Item>
-                <Form.Item label="Atmosphere" name="atmosphere" hidden={analysisMode !== 'reaction'}>
-                  <Select options={[
-                    { value: 'air', label: 'Air (open O₂, pO₂ = 0.21 atm)' },
-                    { value: 'oxygen', label: 'Oxygen (open O₂, standard state)' },
-                    { value: 'inert', label: 'Inert / closed system' },
-                    { value: 'vacuum', label: 'Vacuum / closed system' },
-                    { value: 'reducing', label: 'Reducing / closed system' },
-                  ]} />
-                </Form.Item>
-              </div>
+              {analysisMode === 'reaction' ? (
+                <div className="dara-field-row wide-cells">
+                  <Form.Item label="Temperature (°C)" name="temperature" rules={[{ required: true }]}>
+                    <InputNumber min={27} max={1727} style={{ width: '100%' }} />
+                  </Form.Item>
+                  <Form.Item label="Atmosphere" name="atmosphere">
+                    <Select options={[
+                      { value: 'air', label: 'Air (open O₂, pO₂ = 0.21 atm)' },
+                      { value: 'oxygen', label: 'Oxygen (open O₂, standard state)' },
+                      { value: 'inert', label: 'Inert / closed system' },
+                      { value: 'vacuum', label: 'Vacuum / closed system' },
+                      { value: 'reducing', label: 'Reducing / closed system' },
+                    ]} />
+                  </Form.Item>
+                </div>
+              ) : null}
               {searchOnly ? null : <button type="button" className="dara-advanced-toggle" style={{ paddingBottom: 8 }} aria-expanded={standardOpen} aria-controls="dara-standard-body"
                 onClick={() => setStandardOpen(open => !open)}>
                 <RightOutlined />
@@ -1691,16 +1793,19 @@ function Submission() {
             </Card>
 
             <Card name="instrument" title="Instrument & range">
-              <Form.Item label="Instrument profile">
-                <div className="dara-inline">
-                  <div className="grow">
-                    <Form.Item name="instrument_profile" noStyle>
-                      <Select showSearch optionFilterProp="search" aria-label="Instrument profile" style={{ width: '100%' }}
-                        options={instrumentNames.map(name => ({ value: name, search: instrumentLabel(name),
-                          label: advanced && fwhmCurves[name] ? <>{instrumentLabel(name)} <span className="dara-dim">(FWHM curve {curveText(fwhmCurves[name])})</span></> : instrumentLabel(name) }))} />
-                    </Form.Item>
-                  </div>
-                  <InstrumentManager buttonLabel="Register profile…" buttonSize="middle" onRegistered={profile => {
+              <Form.Item
+                label="Instrument profile"
+                extra={selected && !selected.verified && !selected.calibration
+                  ? 'Unverified instrument profile — calibrate against a standard before size/strain analysis.'
+                  : null}
+              >
+                <Form.Item name="instrument_profile" noStyle>
+                  <Select showSearch optionFilterProp="search" aria-label="Instrument profile" style={{ width: '100%' }}
+                    options={instrumentNames.map(name => ({ value: name, search: instrumentLabel(name),
+                      label: advanced && fwhmCurves[name] ? <>{instrumentLabel(name)} <span className="dara-dim">(FWHM curve {curveText(fwhmCurves[name])})</span></> : instrumentLabel(name) }))} />
+                </Form.Item>
+                <div className="dara-instrument-actions">
+                  <InstrumentManager buttonLabel="Register profile…" buttonSize="small" onRegistered={profile => {
                     setInstrumentNames(previous => withName(previous, profile.id));
                     setInstrumentDetails(previous => ({ ...previous, [profile.id]: profile }));
                     if (profile.has_sav) setCalibratable(previous => withName(previous, profile.id));
@@ -1716,7 +1821,7 @@ function Submission() {
                       if (profile.calibration?.passed) form.setFieldsValue({ instrument_profile: profile.id });
                     }} />
                   {advanced && selectedInstrument && selectedInstrument !== 'synchrotron'
-                    ? <FwhmCurveButton profile={selectedInstrument} profileLabel={instrumentLabel(selectedInstrument)}
+                    ? <FwhmCurveButton size="small" profile={selectedInstrument} profileLabel={instrumentLabel(selectedInstrument)}
                       wavelength={watchedWavelengthLab || 'Cu'}
                       onChange={curve => setFwhmCurves(previous => {
                         const { [selectedInstrument]: _, ...rest } = previous;
@@ -1724,9 +1829,6 @@ function Submission() {
                       })} /> : null}
                 </div>
               </Form.Item>
-              {/* The select already says "operator verified" or "unverified"; only an unchecked profile warns. */}
-              {selected && !selected.verified && !selected.calibration
-                ? <Alert type="warning" showIcon message={`${selected.label}: unverified instrument profile.`} /> : null}
               <div className="dara-field-row">
                 {!synchrotron ? (
                   <Form.Item label="Radiation" name="wavelength_lab" rules={[{ required: true }]}
@@ -1802,13 +1904,11 @@ function Submission() {
                 <dt>Pattern</dt><dd>{patternSummary}</dd>
                 <dt>Mode</dt><dd>{MODE_LABELS[analysisMode] || analysisMode}</dd>
                 <dt>Elements</dt><dd>{elementCheck.error ? <span className="invalid">{elementCheck.error}</span>
-                  : perFileChemistry ? `From each file name${elementSummary ? `; otherwise ${elementSummary}` : ''}`
+                  : perFileChemistry ? `From each file name${elementSummary ? `; fallback ${elementSummary}` : ''}`
                   : elementSummary ? `${elementSummary}${mustElements.length ? ` (must: ${mustElements.join(', ')})` : ''}`
-                  : missing(formulaSummary || !SEARCH_MODES.includes(analysisMode) ? 'From the formulas' : 'Not entered')}</dd>
+                  : missing(formulaSummary || !SEARCH_MODES.includes(analysisMode) ? 'From formulas' : 'Not entered')}</dd>
                 {formulaSummary ? <><dt>{FORMULA_LABELS[analysisMode] || 'Formulas'}</dt><dd>{formulaSummary}</dd></> : null}
-                <dt>Instrument</dt><dd>{selectedInstrument ? instrumentLabel(selectedInstrument) : missing('Not selected')}</dd>
-                <dt>Radiation</dt><dd>{wavelengthSummary}</dd>
-                {rangeSummary ? <><dt>Range</dt><dd>{rangeSummary}</dd></> : null}
+                <dt>Setup</dt><dd>{instrumentSummary ? <>{instrumentSummary}{' · '}{wavelengthSummary}</> : <>{missing('No instrument')}{' · '}{wavelengthSummary}</>}{rangeSummary ? ` · ${rangeSummary}` : ''}</dd>
               </dl>
               {searchOnly ? null : <EstimateAlert estimate={estimate} loading={estimating} prefilter={watchedPrefilter !== false} />}
               {noDatabase ? <Alert type="warning" showIcon message="COD and MP disabled; only library and uploaded CIFs will be searched." /> : null}
@@ -1854,6 +1954,12 @@ function Submission() {
                     : <>Submitted: <a href={`/task/?id=${task.id}`}>{`Task ${task.id}`}</a>{task.name ? <span className="dara-dim">{` ${task.name}`}</span> : null}</>}
                 </li>)}
               </ul> : null}
+              {usingRemembered && !cloneSource ? (
+                <div className="dara-run-footer">
+                  <span>Saved defaults active</span>
+                  <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 'var(--dara-font-12)' }} onClick={resetToDefaults}>Reset</Button>
+                </div>
+              ) : null}
             </Card>
 
             <section className="dara-card dara-card-advanced" aria-label="Advanced options">

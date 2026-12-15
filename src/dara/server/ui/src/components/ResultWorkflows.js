@@ -88,27 +88,29 @@ export function ReviewPanel({ data, review, versions = [], style = null }) {
   const groups = selectOptionGroups(data.all_results, versions, { adoptable: true, current: review.selection });
   const saved = review.saved.selection;
   const savedLabel = saved == null ? 'Not adopted yet' : selectionLabel(saved, { all_results: data.all_results, versions }) || String(saved);
-  return <section aria-label="Result review" className="dara-panel" style={{ marginBottom: 20, padding: 16, border: '1px solid var(--dara-border)', borderRadius: 'var(--dara-radius)', background: 'var(--dara-surface)', ...style }}>
-    <h3>Adopted fit &amp; notes</h3>
-    {review.error ? <Alert type="error" showIcon message={review.error} /> : null}
-    <Space wrap style={{ marginBottom: 12 }}>
-      {/* The select shows the choice; the saved one is named only while they differ. */}
-      {(review.selection ?? null) !== (saved ?? null) ? <Tag>{`Saved: ${savedLabel}`}</Tag> : null}
-      <Select aria-label="Adopted fit" style={{ width: 'min(420px, calc(100vw - 96px))' }}
-        disabled={review.loading || !!review.error || review.saving}
-        value={review.selection ?? 'unselected'}
-        onChange={value => review.setSelection(value === 'unselected' ? null : value)}
-        options={[{ value: 'unselected', label: 'No adopted result' }, ...groups]} />
-    </Space>
+  return <section aria-label="Result review" className="dara-panel" style={style || undefined}>
+    <div className="dara-review-head">
+      <h3>Adopted fit &amp; notes</h3>
+      <div className="dara-review-select-group">
+        {/* The select shows the choice; the saved one is named only while they differ. */}
+        {(review.selection ?? null) !== (saved ?? null) ? <Tag>{`Saved: ${savedLabel}`}</Tag> : null}
+        <Select aria-label="Adopted fit" className="dara-review-select"
+          disabled={review.loading || !!review.error || review.saving}
+          value={review.selection ?? 'unselected'}
+          onChange={value => review.setSelection(value === 'unselected' ? null : value)}
+          options={[{ value: 'unselected', label: 'No adopted result' }, ...groups]} />
+      </div>
+    </div>
+    {review.error ? <Alert type="error" showIcon message={review.error} style={{ marginBottom: 10 }} /> : null}
     <Input.TextArea aria-label="Lab notes" value={review.notes} maxLength={10000} showCount rows={3}
       disabled={review.loading || !!review.error || review.saving} onChange={event => review.setNotes(event.target.value)}
       placeholder="Sample treatment, interpretation, reasons for choosing a fit, remaining unexplained peaks…" />
-    <Space wrap style={{ marginTop: 12 }}>
+    <div className="dara-review-actions">
       <Tooltip title="Applied to report and exports">
         <Button type="primary" icon={<SaveOutlined />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty} onClick={() => review.save()}>Save review</Button>
       </Tooltip>
       {review.dirty ? <Typography.Text type="warning">Unsaved changes</Typography.Text> : null}
-    </Space>
+    </div>
   </section>;
 }
 

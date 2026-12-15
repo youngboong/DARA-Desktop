@@ -336,8 +336,31 @@ export function buildRefinementView(plot, {
   if (labelWidth > (Number(layout.margin?.l) || 0)) layout.margin = { ...(layout.margin || {}), l: Math.ceil(labelWidth) };
   if (title) layout.title = patternTitle(layout.title, title);
   if (layout.xaxis2 && xView) Object.assign(layout.xaxis2, { range: [...xView], autorange: false });
-  // The residual intensity never zooms: a box there is a 2θ band.
-  if (layout.yaxis2) layout.yaxis2 = { ...layout.yaxis2, fixedrange: true };
+  // The residual intensity never zooms: a box there is a 2θ band. When zoomed in on a Rietveld
+  // pattern with Auto-Y on, rescale the residual axis to the visible window while keeping 0 in view.
+  if (layout.yaxis2) {
+    let nextY2 = { ...layout.yaxis2, fixedrange: true };
+    if (!identification && fitY && xWindow) {
+      const [xLo, xHi] = [Math.min(...xWindow), Math.max(...xWindow)];
+      let lo = Infinity;
+      let hi = -Infinity;
+      data.forEach(trace => {
+        if (trace.meta !== 'difference' || trace.visible === false || trace.visible === 'legendonly') return;
+        const xs = numbers(trace.x);
+        numbers(trace.y).forEach((value, i) => {
+          if (!Number.isFinite(value) || xs[i] < xLo || xs[i] > xHi) return;
+          if (value < lo) lo = value;
+          if (value > hi) hi = value;
+        });
+      });
+      if (Number.isFinite(lo) && Number.isFinite(hi)) {
+        const span = Math.max(hi - lo, Math.max(Math.abs(lo), Math.abs(hi)) * 0.2, 1);
+        const pad = span * 0.1;
+        nextY2 = { ...nextY2, range: [Math.min(lo, 0) - pad, Math.max(hi, 0) + pad], autorange: false };
+      }
+    }
+    layout.yaxis2 = nextY2;
+  }
   // Stick-strip names of identifications saved before they were subscripted on the server.
   if (identification && Array.isArray(layout.yaxis2?.ticktext)) {
     layout.yaxis2.ticktext = layout.yaxis2.ticktext.map(text => (String(text).includes('<sub>') ? text

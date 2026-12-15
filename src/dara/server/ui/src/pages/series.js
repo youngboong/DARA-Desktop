@@ -1,6 +1,6 @@
 import React from 'react';
 import Loadable from 'react-loadable';
-import { Alert, Button, Dropdown, Input, Popover, Progress, Select, Space, Spin, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Dropdown, Input, Popover, Progress, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography, message } from 'antd';
 import { DownOutlined, DownloadOutlined, LineChartOutlined, ReloadOutlined } from '@ant-design/icons';
 import Layout from '../components/Layout';
 import { resultColumns } from '../components/ResultColumns';
@@ -71,12 +71,16 @@ function LatticeChart({ items, axis }) {
   if (!labels.length) return <Alert type="info" showIcon message="No lattice parameter data yet." />;
   const trace = latticeTraces(items, selected, parameter);
   return <>
-    <Space wrap style={{ marginBottom: 8 }}>
-      <label>Phase <Select aria-label="Phase" style={{ width: 260 }} value={selected} onChange={setPhase}
-        options={labels.map(label => ({ value: label, label: <ChemicalFormula formula={label} /> }))} /></label>
-      <label>Parameter <Select aria-label="Lattice parameter" style={{ width: 120 }} value={parameter} onChange={setParameter}
-        options={LATTICE_PARAMETERS.map(key => ({ value: key, label: PARAMETER_LABEL[key] }))} /></label>
-    </Space>
+    <div className="dara-toolbar">
+      <div className="dara-toolbar-group">
+        <label className="dara-toolbar-item"><span>Phase</span>
+          <Select size="small" aria-label="Phase" style={{ width: 260 }} value={selected} onChange={setPhase}
+            options={labels.map(label => ({ value: label, label: <ChemicalFormula formula={label} /> }))} /></label>
+        <label className="dara-toolbar-item"><span>Parameter</span>
+          <Select size="small" aria-label="Lattice parameter" style={{ width: 120 }} value={parameter} onChange={setParameter}
+            options={LATTICE_PARAMETERS.map(key => ({ value: key, label: PARAMETER_LABEL[key] }))} /></label>
+      </div>
+    </div>
     {trace.y.every(value => value === null)
       ? <Alert type="info" showIcon message={`${PARAMETER_LABEL[parameter]} not reported for this phase.`} />
       : <Plotly
@@ -102,7 +106,7 @@ function FitChart({ items, axis }) {
  * The series' measured patterns stacked (first task at the bottom) over one reference strip per
  * phase, as the journal figure itself: the preview is the SVG the Download menu saves.
  */
-function StackedPatterns({ options, figure, onChange, src }) {
+function StackedPatterns({ options, figure, onChange, src, onExport }) {
   const [shown, setShown] = React.useState({ src: null, failed: false });
   // Labels typed reach the figure after a 500 ms pause: each redraw takes seconds.
   const [draft, setDraft] = React.useState(null);
@@ -119,7 +123,7 @@ function StackedPatterns({ options, figure, onChange, src }) {
   if (!options.tasks.length) return null;
   const loading = shown.src !== src;
   const weight = phase => (phase.max_weight_percent === null ? '' : ` (max ${phase.max_weight_percent.toFixed(1)} wt%)`);
-  return <ChartBlock title="Stacked patterns">
+  return <div>
     <div className="dara-toolbar">
       <div className="dara-toolbar-group">
         <label className="dara-toolbar-item"><span>Tasks</span>
@@ -147,6 +151,9 @@ function StackedPatterns({ options, figure, onChange, src }) {
         <label className="dara-toolbar-item"><span>Normalize to max</span>
           <Switch size="small" checked={figure.normalize} onChange={normalize => onChange({ ...figure, normalize })} aria-label="Normalize each pattern" /></label>
       </div>
+      {onExport ? <div className="dara-toolbar-group" style={{ marginLeft: 'auto', borderLeft: 'none', paddingLeft: 0 }}>
+        <Button size="small" icon={<DownloadOutlined />} disabled={!figure.tasks.length} onClick={onExport}>Export figure…</Button>
+      </div> : null}
     </div>
     {!figure.tasks.length ? <Alert type="info" showIcon message="Select at least one task." /> : <>
       {shown.src === src && shown.failed ? <Alert type="error" showIcon message="Failed to render figure." description="Verify server connection and reload." /> : null}
@@ -156,7 +163,7 @@ function StackedPatterns({ options, figure, onChange, src }) {
         {loading ? <div className="dara-figure-preview-wait"><Spin /></div> : null}
       </div>
     </>}
-  </ChartBlock>;
+  </div>;
 }
 
 // "dara_series_ZnO anneal.csv": the series name, without characters a file name cannot hold.
@@ -243,7 +250,7 @@ function SeriesDetail({ id, onName }) {
   }, [id, attempt]);
   React.useEffect(() => { if (data?.name) onName(data.name); }, [data?.name, onName]);
 
-  if (data === undefined) return <Spin size="large" />;
+  if (data === undefined) return <div style={{ padding: '48px 0', textAlign: 'center' }}><Spin size="large" /></div>;
   if (data === null) {
     return <div className="dara-empty" role="alert">
       <h3>{error?.notFound ? 'Series not found' : 'Failed to load series'}</h3>
@@ -259,6 +266,8 @@ function SeriesDetail({ id, onName }) {
   const items = data.items || [];
   const axis = xAxis(items);
   const { done, total } = progress(items);
+  const failedCount = items.filter(item => ['FIZZLED', 'CANCELLED'].includes(item.state)).length;
+  const active = hasActiveItems(items);
   // A batch of identifications ("Identify all") has no refined amounts or fit quality to plot.
   const identifiedOnly = items.length > 0 && items.every(item => item.summary?.analysis_mode === 'identification');
   const completedIds = taskIds(items, { completedOnly: true });
@@ -272,16 +281,29 @@ function SeriesDetail({ id, onName }) {
   const seriesIds = taskIds(items);
   // A task opened here knows the series order (Previous / Next sample) and returns to this series.
   const back = `from=series&id=${encodeURIComponent(id)}`;
-  const columns = resultColumns({ hrefOf: row => taskHref(row.fw_id, { ids: seriesIds, back }), sourceHref: task => taskHref(task, { back }) });
+  const columns = resultColumns({ hrefOf: row => taskHref(row.fw_id, { ids: seriesIds, back }), sourceHref: task => taskHref(task, { back }), hideSeries: true });
   const rows = items.map(item => ({ ...item, fw_id: item.task_id, adopted: item.adopted ?? item.summary?.adopted }));
   const figureReady = Boolean(figureOptions?.tasks?.length) && figure.tasks.length > 0;
   const figureHref = (style, download = false) => seriesFigureHref(URL, id, {
     tasks: figure.tasks, allTasks: figureOptions?.tasks || [], phases: figure.phases, normalize: figure.normalize,
     format: style.format, widthMm: style.widthMm, download, style, labels: figure.labels });
   const downloads = [
-    { key: 'table', label: allIds.length ? 'Results table (CSV)' : 'Results table (CSV) — no completed fits', disabled: !allIds.length },
+    {
+      key: 'table',
+      label: !allIds.length ? 'Results table (CSV) — no completed fits'
+        : fitItems.length > MAX_EXPORT ? `Results table (CSV — first ${MAX_EXPORT} of ${fitItems.length} fits)`
+          : 'Results table (CSV)',
+      disabled: !allIds.length,
+    },
     { key: 'figure', label: 'Stacked patterns figure…', disabled: !figureReady },
   ];
+  const compareTip = completedIds.length < 2 ? 'At least 2 completed tasks required'
+    : completedIds.length > MAX_COMPARE ? `Compares first ${MAX_COMPARE} of ${completedIds.length} completed tasks` : null;
+  const metaParts = [
+    `${total} ${total === 1 ? 'task' : 'tasks'}`,
+    data.unit ? `Variable: ${data.unit}` : 'Ordered by filename',
+    data.created_on ? `Submitted ${formatDate(data.created_on)}` : null,
+  ].filter(Boolean);
   const exportTable = async () => {
     setExporting(true);
     try {
@@ -293,56 +315,80 @@ function SeriesDetail({ id, onName }) {
     }
   };
 
+  const stackedPane = (
+    <div>
+      {figureOptions?.error ? <Alert type="warning" showIcon message={`Failed to load stacked patterns: ${figureOptions.error}`} /> : null}
+      {!completedCount ? <Alert type="info" showIcon message="Complete at least 1 task to preview stacked patterns." />
+        : !figureOptions ? <div style={{ padding: '32px 0', textAlign: 'center' }}><Spin /></div>
+          : figureOptions.tasks ? <StackedPatterns options={figureOptions} figure={figure} onChange={setFigure}
+            src={figureHref({ ...figureStyle, format: 'svg', widthMm: 170 })} onExport={() => setFigureOpen(true)} /> : null}
+    </div>
+  );
+
+  const trendsPane = identifiedOnly
+    ? <Alert type="info" showIcon message="Run Rietveld refinement to plot trends." />
+    : done < 2
+      ? <Alert type="info" showIcon message="At least 2 completed tasks required for trend plots." />
+      : (
+        <div>
+          <ChartBlock title="Phase fractions" note="Relative crystalline wt%.">
+            <PhaseChart items={items} axis={axis} />
+          </ChartBlock>
+          <ChartBlock title="Lattice parameters">
+            <LatticeChart items={items} axis={axis} />
+          </ChartBlock>
+          <ChartBlock title="Fit quality">
+            <FitChart items={items} axis={axis} />
+          </ChartBlock>
+        </div>
+      );
+
   return <Space direction="vertical" size="middle" style={{ width: '100%' }}>
     {error ? <Alert type="warning" showIcon message={`Refresh failed: ${error.text}`}
       description={`Retrying in ${error.retryIn} s.`} action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>Retry now</Button>} /> : null}
-    <div className="dara-page-head">
-      <h1><a href="/series/" style={{ fontWeight: 400 }}>Series</a>{' › '}{data.name}</h1>
-      <Space wrap size={4}>
-        <Tag>{`${total} tasks`}</Tag>
-        {data.sequential ? <Tag color="blue">Sequential</Tag> : null}
-        {data.unit ? <Tag>{`Variable: ${data.unit}`}</Tag> : <Tag>Ordered by filename</Tag>}
-        {data.created_on ? <Tag>{`Submitted ${formatDate(data.created_on)}`}</Tag> : null}
-      </Space>
+    <div className="dara-page-head" style={{ marginBottom: 0 }}>
+      <div>
+        <h1><a href="/series/" style={{ fontWeight: 400 }}>Series</a>{' › '}{data.name}</h1>
+        <div className="dara-page-note" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 2 }}>
+          <span>{metaParts.join(' · ')}</span>
+          {data.sequential ? <Tag color="blue" style={{ marginRight: 0, lineHeight: '18px' }}>Sequential</Tag> : null}
+        </div>
+      </div>
       <div className="dara-page-actions">
-        <Button icon={<LineChartOutlined />} disabled={completedIds.length < 2}
-          href={completedIds.length >= 2 ? `/compare/?tasks=${compareIds.join(',')}${compareValues}&from=series&id=${encodeURIComponent(id)}` : undefined}>Compare patterns</Button>
+        <Tooltip title={compareTip}>
+          <span><Button icon={<LineChartOutlined />} disabled={completedIds.length < 2}
+            href={completedIds.length >= 2 ? `/compare/?tasks=${compareIds.join(',')}${compareValues}&from=series&id=${encodeURIComponent(id)}` : undefined}>Compare patterns</Button></span>
+        </Tooltip>
         <Dropdown trigger={['click']} menu={{ items: downloads, onClick: ({ key }) => { if (key === 'table') exportTable(); if (key === 'figure') setFigureOpen(true); } }}>
           <Button icon={<DownloadOutlined />} loading={exporting}>{exporting ? 'Exporting…' : 'Download'} <DownOutlined /></Button>
         </Dropdown>
       </div>
     </div>
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Progress percent={total ? Math.round((done / total) * 100) : 0} showInfo={false} style={{ flex: '1 1 160px', minWidth: 0, margin: 0 }} />
-        <Typography.Text style={{ whiteSpace: 'nowrap' }}>{`${done} / ${total} completed`}</Typography.Text>
-      </div>
-      {completedIds.length > MAX_COMPARE ? <div><Typography.Text type="secondary">{`Comparison limited to first ${MAX_COMPARE} completed tasks.`}</Typography.Text></div> : null}
-    </div>
-    {fitItems.length > MAX_EXPORT ? <Typography.Text type="secondary">{`Table export limited to first ${MAX_EXPORT} fits; export remaining tasks from Results.`}</Typography.Text> : null}
-    <Table size="small" className="dara-results-table" rowKey="fw_id" pagination={false} dataSource={rows} tableLayout="fixed" scroll={{ x: 1000 }}
+    {done < total ? (
+      active ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Progress percent={total ? Math.round((done / total) * 100) : 0} showInfo={false} style={{ flex: '1 1 160px', minWidth: 0, margin: 0 }} />
+          <Typography.Text style={{ whiteSpace: 'nowrap' }}>{`${done} / ${total} completed${failedCount ? ` · ${failedCount} failed` : ''}`}</Typography.Text>
+        </div>
+      ) : failedCount > 0 ? (
+        <div className="dara-page-note" style={{ color: 'var(--dara-fail)' }}>
+          {`${done} / ${total} completed · ${failedCount} ${failedCount === 1 ? 'task' : 'tasks'} failed or cancelled`}
+        </div>
+      ) : null
+    ) : null}
+    <Table size="small" className="dara-results-table" rowKey="fw_id" pagination={false} dataSource={rows} tableLayout="fixed"
+      scroll={rows.length > 10 ? { x: 1000, y: 420 } : { x: 1000 }}
       columns={[
         { title: 'Order', dataIndex: 'order', key: 'order', width: 64, className: 'dara-num', render: value => value + 1 },
         { title: 'Variable', key: 'variable', width: 100, className: 'dara-num', render: (_, row) => variableText(row.variable) },
         columns.name, columns.verdict, columns.rwp, columns.gof, columns.phases,
       ]} />
-    {figureOptions?.error ? <Alert type="warning" showIcon message={`Failed to load stacked patterns: ${figureOptions.error}`} /> : null}
-    {figureOptions?.tasks ? <StackedPatterns options={figureOptions} figure={figure} onChange={setFigure}
-      src={figureHref({ ...figureStyle, format: 'svg', widthMm: 170 })} /> : null}
+    <Tabs defaultActiveKey="stacked" items={[
+      { key: 'stacked', label: 'Stacked patterns', children: stackedPane },
+      { key: 'trends', label: 'Trends', children: trendsPane },
+    ]} />
     {figureReady ? <FigureExportDialog title="Stacked patterns figure" open={figureOpen} onClose={() => setFigureOpen(false)}
       style={figureStyle} onStyle={setFigureStyle} hrefOf={figureHref} /> : null}
-    {identifiedOnly ? <Alert type="info" showIcon message="Run Rietveld refinement to plot trends." /> : <>
-    {done < 2 ? <Alert type="info" showIcon message="At least 2 completed tasks required for trend plots." /> : null}
-    <ChartBlock title="Phase fractions" note="Relative crystalline wt%.">
-      <PhaseChart items={items} axis={axis} />
-    </ChartBlock>
-    <ChartBlock title="Lattice parameters">
-      <LatticeChart items={items} axis={axis} />
-    </ChartBlock>
-    <ChartBlock title="Fit quality">
-      <FitChart items={items} axis={axis} />
-    </ChartBlock>
-    </>}
   </Space>;
 }
 
@@ -363,18 +409,17 @@ function SeriesList() {
       <h1>Series</h1>
       {data?.length ? <div className="dara-page-actions"><Button type="primary" href="/?series=1">New series</Button></div> : null}
     </div>
-    {error ? <div className="dara-empty" role="alert"><h3>Failed to load series list</h3><p>{error}</p>
+    {error ? <div className="dara-empty" role="alert"><h2>Failed to load series list</h2><p>{error}</p>
       <Button type="primary" icon={<ReloadOutlined />} onClick={() => setAttempt(value => value + 1)}>Retry</Button></div> : null}
     {error ? null : data !== undefined && !data.length ? <div className="dara-empty">
-      <h3>No series</h3>
+      <h2>No series</h2>
       <Button type="primary" href="/?series=1">New series</Button>
-    </div> : data === undefined ? <Spin /> : <Table size="small" rowKey="series_id" dataSource={data} pagination={{ pageSize: 20, hideOnSinglePage: true }}
+    </div> : data === undefined ? <div style={{ padding: '48px 0', textAlign: 'center' }}><Spin /></div> : <Table size="small" className="dara-results-table" rowKey="series_id" dataSource={data} pagination={{ pageSize: 20, hideOnSinglePage: true }}
       locale={{ emptyText: 'No series' }}
       columns={[
         { title: 'Name', dataIndex: 'name', render: (text, row) => <a href={`/series/?id=${encodeURIComponent(row.series_id)}`}>{text || row.series_id}</a> },
-        { title: 'Submitted', dataIndex: 'created_on', render: formatDate },
-        { title: 'Tasks', dataIndex: 'n_tasks', className: 'dara-num' },
-        { title: 'Completed', dataIndex: 'n_completed', className: 'dara-num' },
+        { title: 'Submitted', dataIndex: 'created_on', className: 'dara-nowrap', render: formatDate },
+        { title: 'Completed', key: 'completed', className: 'dara-num', render: (_, row) => `${row.n_completed ?? 0} / ${row.n_tasks ?? 0}` },
         { title: 'Variable', dataIndex: 'unit', render: value => value || '—' },
       ]} />}
   </>;

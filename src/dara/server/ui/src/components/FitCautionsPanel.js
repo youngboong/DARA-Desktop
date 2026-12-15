@@ -57,7 +57,7 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
   const shown = expanded || !warnings.length ? items : warnings;
   const actions = Boolean(onRemove);
   return (
-    <section className="dara-caution-list" aria-label="Cautions" style={{ marginTop: 8, ...style }}>
+    <section className="dara-caution-list" aria-label="Cautions" style={style || undefined}>
       <div className="dara-caution-head">
         <Tooltip title={inBanner ? `${inBanner} stated in the summary above` : null}>
           <Text strong>{`Cautions (${items.length + inBanner})`}</Text>

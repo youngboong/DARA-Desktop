@@ -16,6 +16,12 @@ const ORIGIN_LABEL = {
   structure: 'Structure refined', le_bail: 'Le Bail fit',
 };
 
+const AUTOMATIC_ORIGIN_BY_MODE = {
+  known_mixture: 'Known-phase refinement',
+  selected_phases: 'Selected-phase refinement',
+  reaction: 'Reaction check',
+};
+
 export const VERSIONS_POLL_MS = 15000;
 
 const savedHkl = () => { try { return window.localStorage.getItem('dara-figure-hkl') === '1'; } catch (e) { return false; } };
@@ -94,16 +100,20 @@ function phaseSummary(phases = [], symbolOf = () => null) {
   return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{phases.map(name => phaseRecordLine(name, symbolOf(name))).join('\n')}</div>}><span>{phaseLabels(phases, symbolOf).map((label, index) => <React.Fragment key={index}>{index ? ', ' : ''}<ChemicalFormula formula={label} /></React.Fragment>)}</span></Tooltip>;
 }
 
-function originTag(row) {
+function originTag(row, analysisMode = null) {
   if (row.label === BASELINE_LABEL) return <Text type="secondary">Baseline (current code)</Text>;
   const kind = row.origin?.kind;
-  return <Text type="secondary">{ORIGIN_LABEL[kind] || kind || '—'}</Text>;
+  const label = kind === 'automatic'
+    ? (AUTOMATIC_ORIGIN_BY_MODE[analysisMode] || ORIGIN_LABEL.automatic)
+    : (ORIGIN_LABEL[kind] || kind || '—');
+  return <Text type="secondary">{label}</Text>;
 }
 
-export default function VersionsPanel({ taskId, store, review, onView, onCompare, onRefineAll, refineBusy = false, extra, symbolOf = () => null, onPreview = null, shownSel, adoptedSel }) {
+export default function VersionsPanel({ taskId, store, review, onView, onCompare, onRefineAll, refineBusy = false, extra, symbolOf = () => null, onPreview = null, shownSel, adoptedSel, analysisMode = null }) {
   const { versions, available, loading, error, remove } = store;
   const [deleting, setDeleting] = React.useState(null);
   if (available === false) return null;
+  if (versions.length <= 1 && !extra && !error && !loading) return null;
   // the page's canonical adoption (C1 saved by older reviews reads as v1)
   const adopted = adoptedSel !== undefined ? adoptedSel : review?.saved?.selection;
   const confirmDelete = row => Modal.confirm({
@@ -136,7 +146,7 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
         {same ? <Text type="secondary">{` (same fit as v${same.version})`}</Text> : null}</>;
     } },
     { title: 'Origin', key: 'origin', render: (_, row) => <Space size={4} wrap>
-      {originTag(row)}
+      {originTag(row, analysisMode)}
       {row.refine_mode === 'fast' ? <Tooltip title={QUICK_CHECK_HINT}><Tag color="gold">Quick check</Tag></Tooltip> : null}
     </Space> },
     { title: <Tooltip title="Weighted-profile R-factor (Rwp)"><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', className: 'dara-num', render: value => fixed(value) },

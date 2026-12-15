@@ -69,6 +69,7 @@ function MeasuredComparePage({ location }) {
   const [normalize, setNormalize] = React.useState(() => params.get('norm') !== '0');
   const [sqrt, setSqrt] = React.useState(() => params.get('sqrt') === '1');
   const [offset, setOffset] = React.useState(110);
+  const lastOffset = React.useRef(110);
   const [minimum, setMinimum] = React.useState(null);
   const [maximum, setMaximum] = React.useState(null);
   const [range, setRange] = React.useState(() => (initialRange[0] !== null && initialRange[1] !== null && initialRange[0] < initialRange[1] ? initialRange : undefined));
@@ -142,13 +143,30 @@ function MeasuredComparePage({ location }) {
   const offsetFor = (norm, root) => (norm ? 110 : Math.ceil(1.1 * patterns.reduce((size, pattern) => shownIntensities(pattern.intensities, { normalize: false, sqrt: root })
     .reduce((top, value) => (Number.isFinite(value) ? Math.max(top, Math.abs(value)) : top), size), 0)));
   const changeNormalization = value => {
+    const nextOffset = offsetFor(value, sqrt);
+    lastOffset.current = nextOffset;
     setNormalize(value);
-    setOffset(offsetFor(value, sqrt));
+    if (offset > 0) setOffset(nextOffset);
     setViewRevision(previous => previous + 1);
   };
   const changeSqrt = value => {
+    const nextOffset = offsetFor(normalize, value);
+    lastOffset.current = nextOffset;
     setSqrt(value);
-    setOffset(offsetFor(normalize, value));
+    if (offset > 0) setOffset(nextOffset);
+    setViewRevision(previous => previous + 1);
+  };
+  const toggleStackOverlay = () => {
+    if (offset > 0) {
+      lastOffset.current = offset;
+      setOffset(0);
+    } else {
+      setOffset(lastOffset.current || offsetFor(normalize, sqrt) || 110);
+    }
+  };
+  const applyRange = () => {
+    if (!validRange) return;
+    setRange([minimum, maximum]);
     setViewRevision(previous => previous + 1);
   };
   // Server-rendered links keep the build's address on hydration: the breadcrumb is drawn again once mounted.
@@ -166,11 +184,12 @@ function MeasuredComparePage({ location }) {
 
   let plot = null;
   if (view === 'stack') {
+    const legendHeight = Math.ceil(patterns.length / 3) * 24;
     plot = { data: traces, layout: {
-      height: 530 + patterns.length * 23,
-      margin: { t: 25, l: 85, r: 25, b: 80 + patterns.length * 23 },
-      yaxis: { title: `${intensityTitle} + offset`, showline: true, ticks: 'outside', zeroline: false },
-      legend: { orientation: 'h', x: 0, y: -0.18, xanchor: 'left', yanchor: 'top' },
+      height: 480 + legendHeight,
+      margin: { t: 20, l: 80, r: 24, b: 64 + legendHeight },
+      yaxis: { title: `${intensityTitle}${offset > 0 ? ' + offset' : ''}`, showline: true, ticks: 'outside', zeroline: false },
+      legend: { orientation: 'h', x: 0, y: -0.14, xanchor: 'left', yanchor: 'top' },
       colorway: TRAY_LINES,
     } };
   } else if (view === 'map' && map) {
@@ -209,13 +228,29 @@ function MeasuredComparePage({ location }) {
   const crumb = seriesId ? { href: `/series/?id=${encodeURIComponent(seriesId)}`, text: 'Series' }
     : { href: backQuery ? `/results?${new URLSearchParams(backQuery).toString()}` : '/results', text: 'Results' };
   const ready = !loading && patterns.length >= 2;
+  const wavelengthList = [...wavelengths];
+  const wavelengthWarning = ready && patterns.length > 1 && (wavelengths.size > 1 || missingRadiation)
+    ? (wavelengths.size > 1
+      ? `Wavelength mismatch (${wavelengthList.join(', ')}${missingRadiation ? ', unrecorded' : ''}) — 2θ peak positions are not directly comparable.`
+      : 'Wavelength not recorded for one or more selected patterns.')
+    : null;
   return <Layout hasSider={false} title="Compare patterns">
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Space wrap align="center"><Typography.Title level={2} style={{ margin: 0, fontSize: 'var(--dara-font-20)', fontWeight: 400 }}><a key={mounted ? 'client' : 'server'} href={crumb.href}>{crumb.text}</a>{' › '}<span style={{ fontWeight: 600 }}>Compare patterns</span></Typography.Title>
+      <div className="dara-page-head" style={{ marginBottom: 0 }}>
+        <h1>
+          <a key={mounted ? 'client' : 'server'} href={crumb.href} style={{ fontWeight: 400 }}>{crumb.text}</a>
+          {' › '}Compare patterns
+        </h1>
         {ready ? <Tooltip title={NAVIGATION_HELP}>
-          <InfoCircleOutlined aria-label="About this comparison" style={{ color: 'var(--dara-text-hint)' }} />
-        </Tooltip> : null}</Space>
-      {loading ? <Spin /> : null}
+          <Button type="text" size="small" icon={<InfoCircleOutlined />} aria-label="Comparison notes" style={{ color: 'var(--dara-text-hint)' }} />
+        </Tooltip> : null}
+        {ready && view === 'difference' ? <div className="dara-page-actions">
+          <Button icon={<DownloadOutlined />} disabled={!difference}
+            onClick={() => saveText(differenceCsv(difference, `#${patternA.task_id} ${patternA.name}`, `#${patternB.task_id} ${patternB.name}`),
+              `dara_difference_${patternA.task_id}-${patternB.task_id}.csv`)}>Download CSV</Button>
+        </div> : null}
+      </div>
+      {loading ? <div style={{ padding: '48px 0', textAlign: 'center' }}><Spin /></div> : null}
       {!loading && patterns.length < 2 ? (errors.length ? <div className="dara-empty" role="alert">
         <h3>Failed to load patterns</h3>
         <ul className="dara-error-list">{errors.map(error => <li key={error}>{error}</li>)}</ul>
@@ -226,8 +261,9 @@ function MeasuredComparePage({ location }) {
         <p>Select 2–20 completed tasks in Results.</p>
         <div className="dara-empty-actions"><Button type="primary" href={crumb.href}>{`Go to ${crumb.text}`}</Button><Button href="/">Submit pattern</Button></div>
       </div>) : null}
-      {ready ? errors.map(error => <Alert key={error} type="error" message={error} showIcon />) : null}
-      {ready && (wavelengths.size > 1 || missingRadiation) && patterns.length > 1 && <Alert type="warning" showIcon message="Wavelength mismatch or missing" description="Saved wavelengths differ or are missing across selected patterns." />}
+      {ready && errors.length ? <Alert type="error" showIcon
+        message={errors.length === 1 ? errors[0] : `${errors.length} patterns failed to load: ${errors.join('; ')}`} /> : null}
+      {wavelengthWarning ? <Alert type="warning" showIcon message={wavelengthWarning} /> : null}
       {ready && patterns.some(pattern => pattern.dropped_points > 0) && <Alert type="warning" showIcon message="Non-finite intensity points omitted." />}
       {ready && <div className="dara-toolbar" style={{ marginBottom: 0 }}>
         {patterns.length > 1 ? <div className="dara-toolbar-group">
@@ -235,13 +271,21 @@ function MeasuredComparePage({ location }) {
             onChange={event => { setView(event.target.value); setViewRevision(previous => previous + 1); }} />
         </div> : null}
         {view !== 'difference' ? <div className="dara-toolbar-group" aria-label="Intensity">
-          <label className="dara-toolbar-item"><span>Normalize max |I| to 100</span><Switch size="small" checked={normalize} onChange={changeNormalization} aria-label="Normalize" /></label>
-          <label className="dara-toolbar-item"><span>√I (weak peaks)</span><Switch size="small" checked={sqrt} onChange={changeSqrt} aria-label="Square-root intensity" /></label>
+          <Tooltip title="Normalize max |I| to 100">
+            <label className="dara-toolbar-item"><span>Normalize</span><Switch size="small" checked={normalize} onChange={changeNormalization} aria-label="Normalize max intensity to 100" /></label>
+          </Tooltip>
+          <Tooltip title="Square-root intensity (highlights weak peaks)">
+            <label className="dara-toolbar-item"><span>√I</span><Switch size="small" checked={sqrt} onChange={changeSqrt} aria-label="Square-root intensity" /></label>
+          </Tooltip>
         </div> : null}
         {view === 'stack' ? <div className="dara-toolbar-group">
-          <label className="dara-toolbar-item" htmlFor="pattern-offset">Vertical offset
-            <InputNumber size="small" id="pattern-offset" min={0} value={offset} onChange={value => setOffset(value ?? 0)} style={{ width: 96 }} /></label>
-          <Button size="small" onClick={() => setOffset(0)}>Overlay</Button>
+          <label className="dara-toolbar-item" htmlFor="pattern-offset">Offset
+            <InputNumber size="small" id="pattern-offset" min={0} value={offset} onChange={value => {
+              const next = value ?? 0;
+              if (next > 0) lastOffset.current = next;
+              setOffset(next);
+            }} style={{ width: 76 }} /></label>
+          <Button size="small" onClick={toggleStackOverlay}>{offset > 0 ? 'Overlay' : 'Stack'}</Button>
         </div> : null}
         {view === 'difference' ? <div className="dara-toolbar-group" aria-label="Difference">
           {['A', 'B'].map((name, index) => <label key={name} className="dara-toolbar-item"><span>{name}</span>
@@ -250,18 +294,15 @@ function MeasuredComparePage({ location }) {
               options={patterns.map(pattern => ({ value: pattern.task_id, label: shortName(pattern) }))} /></label>)}
           <label className="dara-toolbar-item"><Tooltip title="A − k·B (Auto minimizes Σ(A − k·B)²)"><span>k</span></Tooltip>
             <InputNumber size="small" aria-label="Scale factor of B" min={0} step={0.05} value={difference ? Number(difference.k.toPrecision(5)) : null}
-              disabled={scale === 'auto'} onChange={value => setScale(Number.isFinite(value) ? value : 1)} style={{ width: 96 }} /></label>
+              disabled={scale === 'auto'} onChange={value => setScale(Number.isFinite(value) ? value : 1)} style={{ width: 88 }} /></label>
           <Checkbox checked={scale === 'auto'} onChange={event => setScale(event.target.checked ? 'auto' : Number((difference?.k ?? 1).toPrecision(5)))}>Auto</Checkbox>
-          <Button size="small" icon={<DownloadOutlined />} disabled={!difference}
-            onClick={() => saveText(differenceCsv(difference, `#${patternA.task_id} ${patternA.name}`, `#${patternB.task_id} ${patternB.name}`),
-              `dara_difference_${patternA.task_id}-${patternB.task_id}.csv`)}>Download CSV</Button>
         </div> : null}
         <div className="dara-toolbar-group">
           <label className="dara-toolbar-item" htmlFor="comparison-theta-min">2θ (°)
-            <InputNumber size="small" id="comparison-theta-min" aria-label="Minimum two theta" precision={2} value={minimum} onChange={setMinimum} style={{ width: 84 }} /></label>
+            <InputNumber size="small" id="comparison-theta-min" aria-label="Minimum two theta" precision={2} value={minimum} onChange={setMinimum} onPressEnter={applyRange} style={{ width: 74 }} /></label>
           <span>–</span>
-          <InputNumber size="small" aria-label="Maximum two theta" precision={2} value={maximum} onChange={setMaximum} style={{ width: 84 }} />
-          <Button size="small" disabled={!validRange} onClick={() => { setRange([minimum, maximum]); setViewRevision(previous => previous + 1); }}>Apply</Button>
+          <InputNumber size="small" aria-label="Maximum two theta" precision={2} value={maximum} onChange={setMaximum} onPressEnter={applyRange} style={{ width: 74 }} />
+          <Button size="small" disabled={!validRange} onClick={applyRange}>Apply</Button>
           <Button size="small" onClick={resetView}>Reset view</Button>
         </div>
       </div>}
@@ -285,13 +326,19 @@ function MeasuredComparePage({ location }) {
         config={{ responsive: true, displaylogo: false, ...NAVIGATION_CONFIG, toImageButtonOptions: { format: 'svg', filename: `dara-pattern-${view}` } }}
         style={{ width: '100%' }} useResizeHandler
       />}
-      {ready && <Table size="small" rowKey="task_id" dataSource={patterns} pagination={false} scroll={{ x: 640 }} columns={[
+      {ready && <Table size="small" className="dara-results-table" rowKey="task_id" dataSource={patterns} pagination={false} scroll={{ x: 640 }} columns={[
         { title: 'ID', dataIndex: 'task_id', width: 60, className: 'dara-num' },
-        { title: 'Sample / file', render: (_, row) => <div className="dara-row-name"><a href={taskHref(row.task_id, { ids: patterns.map(pattern => pattern.task_id), back: seriesId ? `from=series&id=${seriesId}` : backQuery })}
-          className="dara-row-primary">{row.name}</a>
-          {row.file && row.file !== row.name ? <MiddleText text={row.file} className="dara-row-file" /> : null}</div> },
+        { title: 'Sample / file', render: (_, row, index) => <div className="dara-row-name">
+          <span aria-hidden="true" style={{
+            display: 'inline-block', width: 10, height: 10, borderRadius: 2,
+            background: TRAY_LINES[index % TRAY_LINES.length], flexShrink: 0, alignSelf: 'center',
+          }} />
+          <a href={taskHref(row.task_id, { ids: patterns.map(pattern => pattern.task_id), back: seriesId ? `from=series&id=${seriesId}` : backQuery })}
+            className="dara-row-primary">{row.name}</a>
+          {row.file && row.file !== row.name ? <MiddleText text={row.file} className="dara-row-file" /> : null}
+        </div> },
         ...(seriesValues ? [{ title: unit ? `Variable (${unit})` : 'Variable', className: 'dara-num', render: (_, row, index) => seriesValues[index] }] : []),
-        { title: '2θ range (°)', render: (_, row) => `${row.angles[0].toFixed(3)}–${row.angles[row.angles.length - 1].toFixed(3)}` },
+        { title: '2θ range (°)', className: 'dara-num', render: (_, row) => `${row.angles[0].toFixed(3)}–${row.angles[row.angles.length - 1].toFixed(3)}` },
         { title: 'Points', className: 'dara-num', render: (_, row) => row.angles.length },
         { title: 'Analysis wavelength', dataIndex: 'wavelength', render: value => value || 'Not recorded' },
         { title: 'Pattern source', dataIndex: 'source' },

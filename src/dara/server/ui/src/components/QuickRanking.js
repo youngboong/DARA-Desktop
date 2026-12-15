@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Loadable from 'react-loadable';
 import styled from 'styled-components';
-import { Alert, Button, Checkbox, Input, InputNumber, message, Popover, Progress, Radio, Slider, Spin, Switch, Table, Tag, Tooltip } from 'antd';
+import { Alert, Button, Checkbox, Input, InputNumber, message, Popover, Progress, Radio, Slider, Space, Spin, Switch, Table, Tag, Tooltip } from 'antd';
 import { ArrowLeftOutlined, CloseOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, WarningOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { navigate } from 'gatsby';
 import ChemicalFormula from './ChemicalFormula';
@@ -561,9 +561,10 @@ const Workspace = styled.section`
   /* Focused on open so screen readers start here; it is not a control, so no focus ring. */
   .dara-qr-title h1:focus, .dara-qr-title h1:focus-visible { outline: none !important; }
   .dara-qr-context {
-    display: flex; flex-wrap: wrap; gap: 2px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px;
     margin: 2px 0 0; color: var(--dara-text); font-size: var(--dara-font-12); overflow-wrap: anywhere;
   }
+  .dara-qr-context > span + span::before { content: '·'; margin-right: 10px; color: var(--dara-text-hint); }
   .dara-qr-context .dara-qr-file { font-weight: 600; }
   .dara-qr-context-label { color: var(--dara-text-secondary); }
   .dara-qr-head + * { margin-top: 12px; }
@@ -592,7 +593,7 @@ const Workspace = styled.section`
   .dara-qr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
   .dara-qr-toolbar label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
   .dara-qr-pool { margin-left: auto; color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
-  .dara-caution-list { margin-bottom: 8px; font-size: var(--dara-font-13); }
+  .dara-caution-list { width: 100%; max-width: none; margin-bottom: 8px; font-size: var(--dara-font-13); }
   .dara-caution-list .anticon { color: var(--dara-review); }
   /* The table grows with its rows: the page is the one scroll area (the side panel scrolls on its own). */
   .dara-qr-table .ant-table-tbody > tr.ant-table-row { cursor: pointer; }
@@ -620,6 +621,9 @@ const Workspace = styled.section`
   .dara-qr-list-head > span { cursor: default; }
   .dara-qr-selected .dara-num { text-align: right; font-variant-numeric: tabular-nums; }
   .dara-qr-selected li:first-child, .dara-qr-selected li.dara-qr-list-head + li { border-top: 0; }
+  .dara-qr-selected li.dara-qr-selected-row { border-radius: var(--dara-radius); transition: background-color 0.12s; }
+  .dara-qr-selected li.dara-qr-selected-row:hover { background: var(--dara-surface-sunken); }
+  .dara-qr-selected li.dara-qr-selected-row.is-active { background: var(--dara-accent-bg); }
   /* A phase just added from the side panel: its row fades in from the data blue tint, once. */
   .dara-qr-selected li.is-new { animation: dara-qr-new 1.6s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes dara-qr-new { from { background: var(--dara-accent-bg); } to { background: transparent; } }
@@ -704,8 +708,6 @@ const Workspace = styled.section`
   .dara-qr-search-drop li.dara-qr-add-row.is-blocked { cursor: default; }
   .dara-qr-search-drop li.dara-qr-add-row.is-blocked:hover { background: none; }
   .dara-qr-search-msg { margin: 0; padding: 6px 4px; font-size: var(--dara-font-12); color: var(--dara-text-secondary); }
-  .dara-qr-table .ant-table-tbody > tr.dara-row-active > td { background: var(--dara-accent-bg); }
-  .dara-qr-table .ant-table-tbody > tr.dara-row-active > td:first-child { box-shadow: inset 2px 0 0 var(--dara-accent); }
   .dara-qr-elem-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--dara-border); }
   .dara-qr-selected-shift { font-size: var(--dara-font-12); color: var(--dara-accent); margin-left: 4px; font-variant-numeric: tabular-nums; }
   .dara-qr-custom-peak { margin-top: 12px; }
@@ -1428,7 +1430,7 @@ export default function QuickRankingWorkspace({
           {caveats.length ? <div className="dara-caution-list" role="note"><ul>
             {caveats.map(text => <li key={text}><WarningOutlined />{text}</li>)}</ul></div> : null}
           {rows.length ? <div className="dara-qr-table" ref={tableContainerRef}>
-            <Table size="small" columns={columns} dataSource={rows} pagination={false} tableLayout="auto"
+            <Table size="small" columns={columns} dataSource={rows} pagination={false} tableLayout="auto" scroll={{ x: 'max-content' }}
               onChange={(_, __, s) => {
                 const next = Array.isArray(s) ? s[0] : s;
                 setTableSort({ field: next?.field || next?.column?.dataIndex || 'rank', order: next?.order || null });
@@ -1449,7 +1451,7 @@ export default function QuickRankingWorkspace({
           </div> : null}
           {unranked.length ? <section className="dara-qr-unranked" aria-labelledby="dara-qr-unranked-title">
             <h2 id="dara-qr-unranked-title">Without structure</h2>
-            <Table size="small" columns={unrankedColumns} dataSource={unranked} pagination={false} tableLayout="auto" />
+            <Table size="small" columns={unrankedColumns} dataSource={unranked} pagination={false} tableLayout="auto" scroll={{ x: 'max-content' }} />
           </section> : null}
           {rows.length ? null : !data.profile ? <div className="dara-empty">
             <h3>Pattern cannot be ranked</h3>
@@ -1466,9 +1468,14 @@ export default function QuickRankingWorkspace({
             <li className="dara-qr-list-head"><span /><span>Phase</span><Tooltip title={HELP.explains}><span className="dara-num">Explains</span></Tooltip><span /></li>
             {chosen.map(row => {
               const rowShift = manualShifts[row.source] || 0;
+              const rowClass = [
+                'dara-qr-selected-row',
+                row.key === activeKey ? 'is-active' : '',
+                lastAdd?.key === row.key && lastAdd.selection === selected.join('|') ? 'is-new' : '',
+              ].filter(Boolean).join(' ');
               return [<li
                 key={row.key}
-                className={lastAdd?.key === row.key && lastAdd.selection === selected.join('|') ? 'is-new' : undefined}
+                className={rowClass}
                 onClick={() => { setPeakPreview(null); setActiveSource(row.source); setFocused(row.key); }}
                 style={{ cursor: 'pointer' }}
               >
@@ -1529,16 +1536,18 @@ export default function QuickRankingWorkspace({
           ? <span key={index}><span className="dara-qr-context-label">{item[0]}</span> {item[1]}</span>
           : <span key={index} className={index ? undefined : 'dara-qr-file'}>{item}</span>))}</p>
       </div>
-      <Tooltip title={over ? `At most ${MAX_REFINE} phases per refinement` : null}>
-        <Button onClick={() => quick.refine(onRefine)} loading={quick.refining} disabled={!canRefine || quick.identifying}>
-          {`Refine with Rietveld (${selected.length})`}
-        </Button>
-      </Tooltip>
-      <Tooltip title={over ? `At most ${MAX_REFINE} phases` : 'Save selected phases without refinement'}>
-        <Button type="primary" onClick={() => quick.identify(onIdentify)} loading={quick.identifying} disabled={!canRefine || quick.refining}>
-          Save identification
-        </Button>
-      </Tooltip>
+      <Space size="small" style={{ marginLeft: 'auto', flexShrink: 0 }}>
+        <Tooltip title={over ? `At most ${MAX_REFINE} phases per refinement` : null}>
+          <Button onClick={() => quick.refine(onRefine)} loading={quick.refining} disabled={!canRefine || quick.identifying}>
+            {`Refine with Rietveld (${selected.length})`}
+          </Button>
+        </Tooltip>
+        <Tooltip title={over ? `At most ${MAX_REFINE} phases` : 'Save selected phases without refinement'}>
+          <Button type="primary" onClick={() => quick.identify(onIdentify)} loading={quick.identifying} disabled={!canRefine || quick.refining}>
+            Save identification
+          </Button>
+        </Tooltip>
+      </Space>
     </header>
     {mismatch?.recorded ? <Alert className="dara-qr-mismatch" type="warning" showIcon role="alert"
       message={`Wavelength mismatch: file ${mismatch.recorded}, selected ${mismatch.chosen}.`}      action={onUseRecorded && /^[A-Z][a-z]?$/.test(mismatch.recorded)

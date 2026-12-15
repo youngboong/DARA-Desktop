@@ -2,7 +2,7 @@ import React from 'react';
 import Layout from '../components/Layout';
 import { AutoComplete, Button, Dropdown, Input, Modal, Radio, Select, Table, Tooltip, message } from 'antd';
 import {
-  DeleteOutlined, DownloadOutlined, DownOutlined, EllipsisOutlined, LineChartOutlined, ReloadOutlined, StopOutlined, TableOutlined,
+  DeleteOutlined, DownloadOutlined, DownOutlined, EllipsisOutlined, LineChartOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, StopOutlined, TableOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { retryTask } from '../components/ResultWorkflows';
 import { API as URL, postJson } from '../components/QuickRefineProgress';
@@ -78,6 +78,29 @@ function ResultsPage({ location }) {
     window.history.replaceState(window.history.state, '', `${window.location.pathname}?${resultsSearch(view)}`);
     try { session()?.setItem(SELECTION_KEY, view.selected.join(',')); } catch (error) { /* storage full or blocked */ }
   }, [view]);
+
+  // Debounced live filtering for sample/file name and user text (Enter still applies immediately).
+  React.useEffect(() => {
+    if (!view) return undefined;
+    const trimmed = nameText.trim();
+    if (trimmed === view.name) return undefined;
+    const timer = window.setTimeout(() => {
+      setView(previous => (previous && previous.name !== trimmed ? { ...previous, page: 1, name: trimmed } : previous));
+    }, 250);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nameText]);
+
+  React.useEffect(() => {
+    if (!view) return undefined;
+    const trimmed = userText.trim();
+    if (trimmed === view.user) return undefined;
+    const timer = window.setTimeout(() => {
+      setView(previous => (previous && previous.user !== trimmed ? { ...previous, page: 1, user: trimmed, exact: false } : previous));
+    }, 250);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userText]);
 
   const query = view ? apiQuery(view) : null;
   // A filter change also applies the text typed in the name and user filters without Enter.
@@ -195,14 +218,17 @@ function ResultsPage({ location }) {
   const rowMenu = entry => {
     const active = ACTIVE_STATES.includes(entry.state);
     const remedy = entry.state === 'FIZZLED' ? entry.error_summary?.remedy?.label : null;
+    const topItems = [
+      ...(active ? [] : [{ key: 'rerun', label: <a href={`/?clone_task=${entry.fw_id}`}>Rerun with settings…</a> }]),
+      ...(retryable(entry) ? [{ key: 'retry', icon: <ReloadOutlined />, label: 'Retry (same settings)' }] : []),
+      ...(remedy ? [{ key: 'retry-fix', label: `Retry with fix (${remedy})` }] : []),
+      ...(entry.state === 'READY' ? [{ key: 'stop', icon: <StopOutlined />, label: 'Remove from queue' }] : []),
+      ...(entry.state === 'RUNNING' ? [{ key: 'stop', icon: <StopOutlined />, label: 'Stop' }] : []),
+    ];
     return {
       items: [
-        ...(active ? [] : [{ key: 'rerun', label: <a href={`/?clone_task=${entry.fw_id}`}>Rerun with settings…</a> }]),
-        ...(retryable(entry) ? [{ key: 'retry', icon: <ReloadOutlined />, label: 'Retry (same settings)' }] : []),
-        ...(remedy ? [{ key: 'retry-fix', label: `Retry with fix (${remedy})` }] : []),
-        ...(entry.state === 'READY' ? [{ key: 'stop', icon: <StopOutlined />, label: 'Remove from queue' }] : []),
-        ...(entry.state === 'RUNNING' ? [{ key: 'stop', icon: <StopOutlined />, label: 'Stop' }] : []),
-        { type: 'divider' },
+        ...topItems,
+        ...(topItems.length ? [{ type: 'divider' }] : []),
         { key: 'delete', danger: true, icon: <DeleteOutlined />, label: 'Delete…', disabled: active },
       ],
       onClick: ({ key }) => {
@@ -375,7 +401,12 @@ function ResultsPage({ location }) {
   // --- states -------------------------------------------------------------------------------
   const mine = Boolean(remembered && view.exact && sameUser(view.user, remembered));
   const anyFilter = filtersActive(view);
-  const clearFilters = () => { setNameText(''); update({ name: '', state: [], verdict: [] }); };
+  const hasClearableFilter = anyFilter || Boolean(view.user && !mine);
+  const clearFilters = () => {
+    setNameText('');
+    setUserText('');
+    setView(previous => ({ ...previous, page: 1, name: '', user: '', exact: false, state: [], verdict: [] }));
+  };
   let body;
   if (loadError) {
     body = <div className="dara-empty" role="alert">
@@ -429,20 +460,33 @@ function ResultsPage({ location }) {
       }} />;
   }
 
+  const hasNote = paused || total !== null;
   return (
     <Layout hasSider={false} title="Results">
       <div className="dara-results">
         <div className="dara-page-head">
           <h1>Results</h1>
-          <span className="dara-page-note" aria-live="polite">
-            {paused ? <>Updates paused <Button type="link" size="small" onClick={reload}>Retry</Button></> : null}
-          </span>
+          {hasNote ? (
+            <span className="dara-page-note" aria-live="polite">
+              {total !== null ? plural(total, 'task') : null}
+              {total !== null && paused ? ' · ' : null}
+              {paused ? <>Updates paused <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={reload}>Retry</Button></> : null}
+            </span>
+          ) : null}
           <div className="dara-page-actions">
-            <Tooltip title={compareTip}>
-              <span><Button icon={<LineChartOutlined />} disabled={compare.ids.length < 2 || compare.ids.length > MAX_COMPARE}
-                href={compare.ids.length >= 2 && compare.ids.length <= MAX_COMPARE ? `/compare/?tasks=${compare.ids.join(',')}&back=${encodeURIComponent(back)}` : undefined}>
-                {`Compare patterns (${compare.ids.length})`}</Button></span>
-            </Tooltip>
+            {selected.length > 0 ? (
+              <>
+                <Tooltip title={compareTip}>
+                  <span><Button icon={<LineChartOutlined />} disabled={compare.ids.length < 2 || compare.ids.length > MAX_COMPARE}
+                    href={compare.ids.length >= 2 && compare.ids.length <= MAX_COMPARE ? `/compare/?tasks=${compare.ids.join(',')}&back=${encodeURIComponent(back)}` : undefined}>
+                    {`Compare patterns (${compare.ids.length})`}</Button></span>
+                </Tooltip>
+                <Dropdown menu={bulkMenu} disabled={busy || zipping} trigger={['click']}>
+                  <Button loading={busy || zipping} title={hiddenSelected ? 'Includes selected tasks outside current page/filter' : undefined}>
+                    {zipping ? 'Preparing ZIP…' : `${selected.length} selected${hiddenSelected ? ` (${hiddenSelected} not shown)` : ''}`} <DownOutlined /></Button>
+                </Dropdown>
+              </>
+            ) : null}
             <Dropdown.Button icon={<DownOutlined />} menu={exportMenu} loading={Boolean(exporting)} disabled={!total && !fit.ids.length}
               buttonsRender={([left, right]) => [
                 <Tooltip key="left" title={fit.skipped.length ? `${plural(fit.skipped.length, 'identification task')} excluded (no fit)` : null}>{left}</Tooltip>,
@@ -453,30 +497,48 @@ function ResultsPage({ location }) {
               {exporting ? `Exporting ${exporting.done} / ${exporting.total}…`
                 : fit.ids.length ? `Export ${plural(fit.ids.length, 'task')} (CSV)` : 'Export table (CSV)'}
             </Dropdown.Button>
-            <Dropdown menu={bulkMenu} disabled={!selected.length || busy || zipping} trigger={['click']}>
-              <Button loading={busy || zipping} title={hiddenSelected ? 'Includes selected tasks outside current page/filter' : undefined}>
-                {zipping ? 'Preparing ZIP…' : `${selected.length} selected${hiddenSelected ? ` (${hiddenSelected} not shown)` : ''}`} <DownOutlined /></Button>
-            </Dropdown>
+            <Button type="primary" icon={<PlusOutlined />} href="/">New analysis</Button>
           </div>
         </div>
         <div className="dara-filters" role="search" aria-label="Filter the results">
-          <Input.Search placeholder="Sample or file name" allowClear value={nameText} onChange={event => setNameText(event.target.value)}
-            onSearch={value => update({ name: value.trim() })} aria-label="Filter by sample or file name" className="dara-filter-name" />
+          <Input
+            prefix={<SearchOutlined style={{ color: 'var(--dara-text-hint)' }} />}
+            placeholder="Sample or file name"
+            allowClear
+            value={nameText}
+            onChange={event => setNameText(event.target.value)}
+            onPressEnter={() => update({ name: nameText.trim() })}
+            aria-label="Filter by sample or file name"
+            className="dara-filter-name"
+          />
           {remembered ? <Radio.Group optionType="button" value={mine ? 'mine' : !view.user ? 'all' : null} aria-label="Whose tasks"
-            options={[{ value: 'mine', label: 'My tasks' }, { value: 'all', label: 'All users' }]}
-            onChange={event => { const user = event.target.value === 'mine' ? remembered : ''; setUserText(user); update({ user, exact: Boolean(user) }); }} /> : null}
+            options={[{ value: 'mine', label: 'Mine' }, { value: 'all', label: 'All' }]}
+            onChange={event => {
+              const user = event.target.value === 'mine' ? remembered : '';
+              setUserText(user);
+              setView(previous => ({ ...previous, page: 1, name: nameText.trim(), user, exact: Boolean(user) }));
+            }} /> : null}
           <AutoComplete value={userText} onChange={setUserText} className="dara-filter-user" dropdownMatchSelectWidth={240}
             options={users.map(value => ({ value, label: userCounts[value.toLowerCase()]
               ? <span className="dara-user-option">{value}<span className="dara-num">{plural(userCounts[value.toLowerCase()], 'task')}</span></span> : value }))}
             filterOption={(input, option) => option.value.toLowerCase().includes(input.toLowerCase())}
-            onSelect={value => update({ user: value, exact: false })}>
-            <Input.Search placeholder="User contains…" allowClear aria-label="Filter by user (contains)" onSearch={value => update({ user: value.trim(), exact: false })} />
+            onSelect={value => {
+              setUserText(value);
+              setView(previous => ({ ...previous, page: 1, name: nameText.trim(), user: value, exact: false }));
+            }}>
+            <Input
+              prefix={<UserOutlined style={{ color: 'var(--dara-text-hint)' }} />}
+              placeholder="User"
+              allowClear
+              aria-label="Filter by user"
+              onPressEnter={() => setView(previous => ({ ...previous, page: 1, name: nameText.trim(), user: userText.trim(), exact: false }))}
+            />
           </AutoComplete>
           <Select mode="multiple" allowClear placeholder="Status" aria-label="Status" value={view.state} options={STATE_OPTIONS}
             maxTagCount={view.state.length > 1 ? 0 : 1} maxTagPlaceholder={tagSummary('Status')} className="dara-filter-select" onChange={state => update({ state })} />
           <Select mode="multiple" allowClear placeholder="Verdict" aria-label="Verdict" value={view.verdict} options={VERDICT_OPTIONS}
             maxTagCount={view.verdict.length > 1 ? 0 : 1} maxTagPlaceholder={tagSummary('Verdict')} className="dara-filter-select" onChange={verdict => update({ verdict })} />
-          {anyFilter ? <Button type="link" onClick={clearFilters}>Clear filters</Button> : null}
+          {hasClearableFilter ? <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={clearFilters}>Clear filters</Button> : null}
         </div>
         {body}
       </div>

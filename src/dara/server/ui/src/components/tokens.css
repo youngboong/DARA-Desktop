@@ -24,6 +24,11 @@
   --dara-fail: #a8071a;         --dara-fail-bg: #fff1f0;    --dara-fail-border: #ffa39e;
   --dara-info: #3f6c8f;         --dara-info-bg: #eef3f7;    --dara-info-border: #c3d4e1;
   --dara-neutral: rgba(0, 0, 0, 0.65); --dara-neutral-bg: #fafafa; --dara-neutral-border: #d9d9d9;
+  /* Verdict badge tints (compact status pill inside the crisp white verdict bar). */
+  --dara-verdict-high-bg: #edf7e6;
+  --dara-verdict-check-bg: #fff8db;
+  --dara-verdict-check-border: #f0d078;
+  --dara-verdict-expert-bg: #fff2cc;
   --dara-limited: var(--dara-review);
   --dara-failed: var(--dara-fail);
   --dara-space-1: 4px; --dara-space-2: 8px; --dara-space-3: 12px;
@@ -136,7 +141,7 @@ a:hover, .ant-btn-link:hover, .ant-typography a:hover { color: var(--dara-accent
 
 /* Failure and empty states */
 .dara-empty { padding: 32px 0; max-width: 560px; }
-.dara-empty h3 { margin: 0 0 4px; font-size: var(--dara-font-16); font-weight: 600; }
+.dara-empty h2, .dara-empty h3 { margin: 0 0 4px; font-size: var(--dara-font-16); font-weight: 600; }
 .dara-empty p { margin: 0 0 16px; color: var(--dara-text-secondary); }
 .dara-failure { width: 100%; max-width: none; margin-bottom: 16px; padding: 16px; border: 1px solid var(--dara-fail-border); background: var(--dara-fail-bg); border-radius: var(--dara-radius); }
 .dara-failure h3 { margin: 0 0 4px; font-size: var(--dara-font-16); font-weight: 600; color: var(--dara-fail); }

@@ -245,3 +245,53 @@ import { withTreatedObserved } from '../src/dara/server/ui/src/components/refine
   assert.ok(logClamped.data[1].y[0] >= (50000 * 1e-4) / 4 - 1e-9, 'Bragg row positioned from clamped log floor');
   console.log('sqrt scale and clamped log floor ok');
 }
+
+// --- zoomed residual panel (yaxis2) rescaling ---
+{
+  const rietveld = {
+    layout: {
+      xaxis: { range: [10, 80] },
+      yaxis: {},
+      xaxis2: { range: [10, 80], matches: 'x' },
+      yaxis2: { range: [-1200, 1200] },
+    },
+    data: [
+      { name: 'Observed', x: [15, 30, 35, 40, 70], y: [100, 200, 250, 220, 5000] },
+      { name: 'Difference', meta: 'difference', xaxis: 'x2', yaxis: 'y2', x: [15, 30, 35, 40, 70], y: [-1000, -12, 18, 5, 950] },
+    ],
+  };
+  const zoomed = buildRefinementView(rietveld, { xRange: [28, 42], fitY: true });
+  assert.equal(zoomed.layout.yaxis2.autorange, false);
+  assert.equal(zoomed.layout.yaxis2.fixedrange, true);
+  assert.ok(zoomed.layout.yaxis2.range[0] <= -12 && zoomed.layout.yaxis2.range[0] > -30,
+    `expected zoomed yaxis2 lower bound near -15, got ${zoomed.layout.yaxis2.range[0]}`);
+  assert.ok(zoomed.layout.yaxis2.range[1] >= 18 && zoomed.layout.yaxis2.range[1] < 35,
+    `expected zoomed yaxis2 upper bound near 21, got ${zoomed.layout.yaxis2.range[1]}`);
+
+  // All-positive residual inside window still frames zero cleanly.
+  const positiveOnly = buildRefinementView(rietveld, { xRange: [34, 42], fitY: true });
+  assert.ok(positiveOnly.layout.yaxis2.range[0] < 0 && positiveOnly.layout.yaxis2.range[1] > 18);
+
+  // With Auto-Y off or no zoom, server yaxis2 range is kept.
+  const noFit = buildRefinementView(rietveld, { xRange: [28, 42], fitY: false });
+  assert.deepEqual(noFit.layout.yaxis2.range, [-1200, 1200]);
+  const full = buildRefinementView(rietveld, { fitY: true });
+  assert.deepEqual(full.layout.yaxis2.range, [-1200, 1200]);
+
+  // Identification stick-strip yaxis2 is never rescaled when zooming.
+  const ident = {
+    layout: {
+      xaxis: { range: [10, 80] },
+      yaxis: {},
+      xaxis2: { range: [10, 80], matches: 'x' },
+      yaxis2: { range: [-0.5, 1.5], ticktext: ['TiO2'] },
+    },
+    data: [
+      { name: 'Observed', x: [15, 30, 40, 70], y: [100, 200, 220, 5000] },
+      { name: 'TiO2', meta: 'reference-sticks', legendgroup: 'TiO2', xaxis: 'x2', yaxis: 'y2', x: [30, 30, null], y: [0, 1, null] },
+    ],
+  };
+  const zoomedIdent = buildRefinementView(ident, { xRange: [28, 42], fitY: true });
+  assert.deepEqual(zoomedIdent.layout.yaxis2.range, [-0.5, 1.5]);
+  console.log('zoomed residual yaxis2 rescaling ok');
+}

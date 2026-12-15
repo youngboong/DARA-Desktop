@@ -1,9 +1,12 @@
 import React from 'react';
-import { Alert, Button, Checkbox, Dropdown, Space, Tag, Tooltip } from 'antd';
-import { DownloadOutlined, DownOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { Button, Checkbox, Dropdown, Space, Tag, Tooltip } from 'antd';
+import {
+  CheckCircleFilled, DownloadOutlined, DownOutlined, ExclamationCircleFilled,
+  InfoCircleOutlined, QuestionCircleOutlined, WarningFilled,
+} from '@ant-design/icons';
 import { FormulaText } from './ChemicalFormula';
 import {
-  EXPORT_FORMATS, FIGURE_FILES, displacementTag, evidenceLines, exportHref, figureHref, overallAlertClass, overallAlertType, patternHref,
+  EXPORT_FORMATS, FIGURE_FILES, displacementTag, evidenceLines, exportHref, figureHref, patternHref,
   overallColor, overallShortLabel, patternFiles, reasonsText, screeningTags, verdictColor,
 } from './confidence.mjs';
 
@@ -18,31 +21,80 @@ const lines = values => <div style={{ whiteSpace: 'pre-line' }}>{values.map((val
 const plainFormat = text => ({ text, parameters: null });
 const formatted = (format, values) => values.map(value => format(value).text);
 
+const VERDICT_LEVELS = new Set(['high', 'check', 'expert']);
+
+const verdictIcon = level => {
+  if (level === 'high') return <CheckCircleFilled aria-hidden="true" />;
+  if (level === 'check') return <ExclamationCircleFilled aria-hidden="true" />;
+  if (level === 'expert') return <WarningFilled aria-hidden="true" />;
+  return <InfoCircleOutlined aria-hidden="true" />;
+};
+
+const renderReason = reason => <>
+  <FormulaText text={reason.text} />
+  {reason.parameters ? <Tooltip title={`BGMN parameters without a value: ${reason.parameters}`}>
+    <InfoCircleOutlined aria-label="Undefined BGMN parameters" tabIndex={0} style={{ marginLeft: 6, color: 'var(--dara-text-hint)' }} />
+  </Tooltip> : null}
+</>;
+
 /**
- * Overall banner at the top of a completed result; nothing for tasks without confidence data.
- * `subject` names the fit it judges ("v3 (adopted)"); raw BGMN parameter lists go to a tooltip.
+ * Compact Verdict Bar at the top of a completed result; nothing for tasks without confidence data.
+ * `subject` names the fit it judges ("v1 (adopted)"); optional `metrics`, `phases` and `adoption`
+ * slots keep the top summary in one cohesive flat surface.
  */
-export function ConfidenceBanner({ confidence, action = null, style = null, subject = null, format = plainFormat }) {
+export function ConfidenceBanner({ confidence, action = null, style = null, subject = null, format = plainFormat, metrics = null, phases = null, adoption = null }) {
   const overall = confidence?.overall;
+  const level = VERDICT_LEVELS.has(overall?.level) ? overall.level : 'neutral';
+  const [expanded, setExpanded] = React.useState(level === 'expert');
+  React.useEffect(() => { setExpanded(level === 'expert'); }, [level]);
   if (!overall?.level) return null;
   const reasons = reasonsText(overall).map(format);
-  return <Alert
-    style={{ marginBottom: 16, ...style }}
-    showIcon
-    type={overallAlertType(overall.level)}
-    className={overallAlertClass(overall.level)}
-    message={<>{overall.label || overall.level}{subject ? <span className="dara-banner-subject">{` — ${subject}`}</span> : null}</>}
-    description={<>
-      {reasons.length ? <ul style={{ margin: 0, paddingLeft: 20 }}>{reasons.map((reason, index) => <li key={index}><FormulaText text={reason.text} />
-        {reason.parameters ? <Tooltip title={`BGMN parameters without a value: ${reason.parameters}`}>
-          <InfoCircleOutlined aria-label="Undefined BGMN parameters" tabIndex={0} style={{ marginLeft: 6, color: 'var(--dara-text-hint)' }} />
-        </Tooltip> : null}</li>)}</ul> : null}
-      <Space wrap size="middle" style={{ marginTop: 4 }}>
-        {action}
-        <a href="/tutorial#result-confidence">How is this assessed?</a>
-      </Space>
-    </>}
-  />;
+  const showList = reasons.length > 1 && expanded;
+  return (
+    <section role="status" className={`dara-verdict-bar dara-verdict-${level}`} style={style || undefined}>
+      <div className="dara-verdict-main">
+        <span className="dara-verdict-lead">
+          <span className="dara-verdict-badge">
+            {verdictIcon(level)}
+            <span>{overall.label || overall.level}</span>
+          </span>
+          {subject ? <span className="dara-verdict-subject">{subject}</span> : null}
+        </span>
+        {reasons.length === 1 ? (
+          <span className="dara-verdict-reason-inline">{renderReason(reasons[0])}</span>
+        ) : null}
+        {reasons.length > 1 ? (
+          <span className="dara-verdict-reason-inline">
+            {showList ? null : renderReason(reasons[0])}
+            <Button type="link" size="small" className="dara-verdict-toggle" aria-expanded={showList}
+              onClick={() => setExpanded(value => !value)}>
+              {showList ? 'Hide' : `+${reasons.length - 1} more`}
+            </Button>
+          </span>
+        ) : null}
+        <div className="dara-verdict-right">
+          {metrics}
+          {action}
+          <Tooltip title="How confidence is assessed">
+            <a className="dara-verdict-help" href="/tutorial#result-confidence" aria-label="How confidence is assessed">
+              <QuestionCircleOutlined />
+            </a>
+          </Tooltip>
+        </div>
+      </div>
+      {showList ? (
+        <ul className="dara-verdict-reasons">
+          {reasons.map((reason, index) => <li key={index}>{renderReason(reason)}</li>)}
+        </ul>
+      ) : null}
+      {phases || adoption ? (
+        <div className="dara-verdict-phases">
+          {phases ? <div className="dara-verdict-phases-list">{phases}</div> : null}
+          {adoption ? <div className="dara-verdict-adoption">{adoption}</div> : null}
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 /** Job state: plain text when Completed; a tag only for states that need attention. */

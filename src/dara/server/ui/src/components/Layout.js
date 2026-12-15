@@ -99,6 +99,26 @@ const LayoutContainer = styled(LayoutAntd)`
     border-bottom-color: var(--dara-shell-mark);
   }
 
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update::after,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update:hover::after,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update.ant-menu-item-selected::after {
+    border-bottom-color: transparent;
+  }
+
+  .dara-nav-help-title {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .dara-nav-adv-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-left: 5px;
+    border-radius: 50%;
+    background: var(--dara-shell-mark);
+  }
+
   .page-title {
     display: inline-flex;
     align-items: center;
@@ -224,7 +244,7 @@ const ContentContainer = styled(LayoutAntd)`
   margin: 0 auto;
 `;
 
-function Layout({ children, hasSider, title }) {
+function Layout({ children, hasSider, title, current }) {
   useEffect(() => { startPresence(); }, []);
   return (
       <LayoutContainer className="layout-container">
@@ -248,7 +268,7 @@ function Layout({ children, hasSider, title }) {
           <meta name="subject" content="XRD phase identification and Rietveld refinement" />
         </Halmet>
 
-        <Header></Header>
+        <Header current={current}></Header>
         <ContentContainer className='main-container'>
           {hasSider ? <Sider /> : null}
           <ContentAntd>

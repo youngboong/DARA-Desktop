@@ -1,4 +1,5 @@
 import { Menu, Modal, Switch } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { useEffect, useRef, useState } from 'react';
 import { Link, navigate } from 'gatsby';
@@ -42,14 +43,17 @@ export function GuardedLink({ to, children, ...props }) {
   return <Link to={to} onClick={onClick} {...props}>{children}</Link>;
 }
 
-function HeaderMenu() {
-  const [ selected_key, set_selected_key ] = useState('');
+function HeaderMenu({ current = '' } = {}) {
+  const [ selected_key, set_selected_key ] = useState(() => (
+    current || (typeof window !== 'undefined' ? keyForPath(window.location.pathname, window.location.search) : '')
+  ));
   const [ update, set_update ] = useState(null);
   const [ update_open, set_update_open ] = useState(false);
   const [ advanced, set_advanced ] = useAdvancedTools();
 
-  // Read the path after mount so the server-rendered markup matches the first client render.
-  useEffect(() => { set_selected_key(keyForPath(window.location.pathname, window.location.search)); }, []);
+  useEffect(() => {
+    set_selected_key(current || keyForPath(window.location.pathname, window.location.search));
+  }, [current]);
   // Help stays open while its Advanced switch is toggled; Enter on the Help title opens it.
   const [open_keys, set_open_keys] = useState([]);
   const keep_open = useRef(false);
@@ -98,11 +102,13 @@ function HeaderMenu() {
         <GuardedLink to='/series/'>Series</GuardedLink>
       </Menu.Item>
       {showUpdateTag(update) ? (
-        <Menu.Item key='update' title={`DARA ${update.latest} is available`}>
+        <Menu.Item key='update' className='dara-nav-update' title={`DARA ${update.latest} is available`}>
           <span className='dara-update-tag'>Update available</span>
         </Menu.Item>
       ) : null}
-      <Menu.SubMenu key='help' title='Help' onTitleClick={() => set_open_keys(['help'])}>
+      <Menu.SubMenu key='help'
+        title={<span className='dara-nav-help-title'>Help{advanced ? <span className='dara-nav-adv-dot' aria-label='Advanced analysis tools on' title='Advanced analysis tools on' /> : null}<DownOutlined style={{ fontSize: 10, marginLeft: 4 }} /></span>}
+        onTitleClick={() => set_open_keys(prev => (prev.includes('help') ? [] : ['help']))}>
         <Menu.Item key='tutorial' title='Tutorial'>
           <GuardedLink to='/tutorial/'>Tutorial</GuardedLink>
         </Menu.Item>
@@ -116,6 +122,7 @@ function HeaderMenu() {
             {/* The menu item takes the keyboard (Enter); the switch only shows the state. */}
             <Switch size='small' checked={advanced} aria-hidden='true' tabIndex={-1} /></span>
         </Menu.Item>
+        {update ? <Menu.Divider /> : null}
         {update?.packaged ? <Menu.Item key='check-update'>Check for updates</Menu.Item> : null}
         {update ? <Menu.Item key='version' disabled className='dara-version-item'>{`DARA ${update.current}`}</Menu.Item> : null}
       </Menu.SubMenu>
