@@ -8,14 +8,14 @@
 | 장 | 내용 |
 | --- | --- |
 | 01 시작하기 | DARA 소개, 준비물, 내려받기, START.cmd 첫 실행, MP 키 입력 창, 종료 |
-| 02 분석 제출 | 필수 순서(패턴 → 모드 → 원소·화학식 → 장비·파장 → 실행), 검색-매칭, 선택 설정 |
+| 02 분석 제출 | 필수 순서(패턴 → 모드 → 원소/화학식 → 장비/파장 → 실행), 검색-매칭, 선택 설정 |
 | 03 결과 확인 | 결과 목록, 종합 판정, 상별 판정, 미설명 피크, 피팅 목록과 채택 |
 | 04 보고서와 내보내기 | Download 메뉴, 보고서(PDF + Word, HTML), 그림, CSV, 외부 프로그램용 파일 |
 | 05 결과 해석 시 주의 | 상대 wt%, 불확도, 계산 구조, 질량 균형 해석 |
-| 06 결과 다듬기 | 피팅 창과 그래프 조작, 빠른 재정밀화와 버전, 상 추가·제거, 구조 정밀화, 두 피팅 비교 |
+| 06 결과 다듬기 | 피팅 창과 그래프 조작, 빠른 재정밀화와 버전, 상 추가/제거, 구조 정밀화, 두 피팅 비교 |
 | 07 특수 기능 | Known-phase refinement 세부 규칙, 상 구성 재사용, 여러 파일과 시리즈 분석 |
 | 08 문제 해결 | 실패 작업 재시도, 자주 겪는 상황과 대처 |
-| 09 부록 | MP 키 받기·바꾸기, 장비 프로파일 등록과 교정, CIF 구하기, 업데이트, START 스위치, 폴더 |
+| 09 부록 | MP 키 받기 및 바꾸기, 장비 프로파일 등록과 교정, CIF 구하기, 업데이트, START 스위치, 폴더 |
 
 > 그림 1을 뺀 화면 그림은 2026-11-11 화면을 캡처한 것이다. 그 뒤 이름이 바뀐 버튼과 항목이 있어 그림 속 글자가 본문과 다를 수 있는데 본문과 그림 설명은 지금 화면의 이름을 따른다. 빨간 번호와 상자는 설명용으로 덧붙인 표시이고 그림 아래 같은 번호의 항목이 그 설명이다. 그림 속 시료 이름과 수치는 조작을 설명하려고 넣은 값이므로 검증된 분석 결과로 인용하면 안 된다.
 
@@ -23,25 +23,25 @@
 
 DARA는 분말 X선 회절(XRD) 패턴에서 결정상 후보를 자동으로 찾고(검색-매칭) BGMN 엔진으로 Rietveld 정밀화까지 마치는 웹 프로그램이다. Ceder 그룹이 공개한 원본(Chemistry of Materials, 2026)에 설치, 입력 형식, 결과 검토, 보고서 기능을 더한 맞춤판이다. 자동 결과는 판정 근거와 함께 나오므로 어디를 검토할지 좁힐 수 있다. 결과를 확정하는 일은 사용자 몫이다.
 
-- 패턴 한 개나 여러 개(배치·시리즈)를 올려 검색-매칭으로 상 후보를 몇 초 만에 보거나 Rietveld 분석으로 상 동정과 정량을 한 번에 끝낸다.
+- 패턴 한 개나 여러 개(배치, 시리즈)를 올려 검색-매칭으로 상 후보를 몇 초 만에 보거나 Rietveld 분석으로 상 동정과 정량을 한 번에 끝낸다.
 - Rietveld 결과마다 종합 판정(High confidence / Check recommended / Expert review recommended)과 상별 판정이 붙는다.
 - 설명되지 않은 피크는 분류해 두고 미량상 후보도 제시한다.
 - 완료된 작업에서 상을 더하거나 빼면 바로 다시 정밀화하고 결과는 버전으로 쌓인다.
-- 논문형 영문 보고서(PDF, Word, HTML), 그림(PNG, SVG, PDF), CSV 표, Profex·TOPAS·GSAS-II·HighScore용 파일을 내보낸다.
+- 논문형 영문 보고서(PDF, Word, HTML), 그림(PNG, SVG, PDF), CSV 표, Profex, TOPAS, GSAS-II, HighScore용 파일을 내보낸다.
 
-상단 메뉴는 Submit, Results, Series, Settings(Materials Project API key…, Structure library…, Check for updates)이고 주소는 http://localhost:8898이다. Peaks 탭의 크기·변형률 및 단위 격자 보기, RIR 표, Le Bail 피팅, 구조 정밀화, 장비 FWHM 곡선 등 전문 분석 기능은 별도 스위치 없이 각 화면에서 바로 쓸 수 있다.
+상단 메뉴는 Submit, Results, Series, Settings(Materials Project API key…, Structure library…, Check for updates)이고 주소는 http://localhost:8898이다. Peaks 탭의 크기/변형률 및 단위 격자 보기, RIR 표, Le Bail 피팅, 구조 정밀화, 장비 FWHM 곡선 등 전문 분석 기능은 별도 스위치 없이 각 화면에서 바로 쓸 수 있다.
 
 ### 준비물
 
-| 구분 · 항목 | 내용 |
+| 구분 / 항목 | 내용 |
 | --- | --- |
-| 필수 · Windows PC | Windows 10/11 64비트에 여유 공간이 약 3 GB 있어야 한다. 폴더는 OneDrive 동기화 폴더 밖의 짧은 경로(예: C:\DARA)에 둔다. |
-| 필수 · 인터넷(첫 실행) | uv, Python 3.12, 패키지, BGMN을 내려받는다(약 1 GB). 설치가 끝나면 오프라인에서도 돌아가지만 COD/MP 구조 검색에는 인터넷이 있어야 한다. |
-| 필수 · 측정 패턴 | .xrdml을 권장하며 지원 형식은 2장에서 다룬다. |
-| 필수 · 시료 정보 | 포함 원소, 전구체나 예상 화학식, 측정 파장. Reaction check를 쓰려면 열처리 온도와 분위기도 필요하다. |
-| 선택 · MP API 키 | Materials Project 계산 구조를 후보로 쓰려면 있어야 한다. 키가 없어도 COD만으로 분석할 수 있다. 받는 방법은 9장을 참고한다. |
-| 선택 · 장비 프로파일 | 기본 목록에 실제 장비·광학계와 맞는 항목이 없을 때만 등록한다(9장). |
-| 선택 · 참조 CIF | DB에 없는 상이나 연구실에서 검증한 구조를 추가할 때 넣는다. |
+| 필수 / Windows PC | Windows 10/11 64비트에 여유 공간이 약 3 GB 있어야 한다. 폴더는 OneDrive 동기화 폴더 밖의 짧은 경로(예: C:\DARA)에 둔다. |
+| 필수 / 인터넷(첫 실행) | uv, Python 3.12, 패키지, BGMN을 내려받는다(약 1 GB). 설치가 끝나면 오프라인에서도 돌아가지만 COD/MP 구조 검색에는 인터넷이 있어야 한다. |
+| 필수 / 측정 패턴 | .xrdml을 권장하며 지원 형식은 2장에서 다룬다. |
+| 필수 / 시료 정보 | 포함 원소, 전구체나 예상 화학식, 측정 파장. Reaction check를 쓰려면 열처리 온도와 분위기도 필요하다. |
+| 선택 / MP API 키 | Materials Project 계산 구조를 후보로 쓰려면 있어야 한다. 키가 없어도 COD만으로 분석할 수 있다. 받는 방법은 9장을 참고한다. |
+| 선택 / 장비 프로파일 | 기본 목록에 실제 장비/광학계와 맞는 항목이 없을 때만 등록한다(9장). |
+| 선택 / 참조 CIF | DB에 없는 상이나 연구실에서 검증한 구조를 추가할 때 넣는다. |
 
 Python, Git, Anaconda를 미리 설치할 필요는 없다. 필요한 도구는 START.cmd가 DARA 폴더 안에 알아서 설치한다.
 
@@ -82,11 +82,11 @@ Submit 화면에서는 아래 다섯 단계만 채우면 분석을 시작할 수
 4. Instrument profile과 Radiation을 확인한다.
 5. 오른쪽 Run 카드의 실행 버튼(Search-match 모드는 Run search-match, Rietveld 모드는 Run analysis)을 누른다.
 
-![그림 2. Submit 화면 위쪽. 패턴 업로드, 분석 모드, 원소·화학식, 오른쪽 Run 카드.](images/submit-top.png){height=325}
+![그림 2. Submit 화면 위쪽. 패턴 업로드, 분석 모드, 원소/화학식, 오른쪽 Run 카드.](images/submit-top.png){height=325}
 
 (1) User / Sample name: 제출자를 구분하는 이름과 결과 목록에 보일 시료 이름(선택).
 (2) XRD pattern: 측정 파일을 올리는 곳. 올린 파일 이름은 아래에 표시.
-(3) 파일에서 읽은 내용: 측정 범위와 스텝, 패턴 미리보기, 확인할 점이 있을 때의 메모. XRDML 메타데이터로 고른 장비·파장과 파일 이름에서 읽은 원소·화학식은 각 칸에 바로 채워지는 값.
+(3) 파일에서 읽은 내용: 측정 범위와 스텝, 패턴 미리보기, 확인할 점이 있을 때의 메모. XRDML 메타데이터로 고른 장비/파장과 파일 이름에서 읽은 원소/화학식은 각 칸에 바로 채워지는 값.
 (4) Analysis mode: Search-match, Rietveld phase search, Known-phase refinement, Reaction check 중 하나 선택.
 (5) Elements와 화학식 칸(모드에 따라 Expected formulas, Phases to refine, Precursors): 원소 기호와 화학식 입력.
 (6) Run 카드 요약: 패턴, 모드, 원소, 화학식, 장비, 파장과 2θ 범위.
@@ -97,7 +97,7 @@ Submit 화면에서는 아래 다섯 단계만 채우면 분석을 시작할 수
 
 지원 형식은 .xrdml, .xy, .xye, .txt, .csv, .dat, .asc, .scn, .ras, .rasx, .brml, .raw(Bruker RAW v2만)이다. 읽기에 실패하면 문제가 된 줄 번호가 표시된다.
 
-- XRDML 파일은 메타데이터를 읽어 가장 가까운 Instrument profile과 Radiation을 자동으로 고르는데 실제 슬릿·광학계와 다르면 직접 고친다.
+- XRDML 파일은 메타데이터를 읽어 가장 가까운 Instrument profile과 Radiation을 자동으로 고르는데 실제 슬릿/광학계와 다르면 직접 고친다.
 - 파일 이름에서 화학식을 읽어 비어 있는 원소와 화학식 칸을 채운다(예: BiFeO3_800C_60min.xrdml → Bi, Fe, O). 이미 적어 둔 값은 그대로 두고 시간은 채우지 않는다. 온도는 Reaction check의 Temperature (°C)에만 채우며(예: Cr2O3-2MnO_1100C_60min.xrdml → 1100) 직접 입력한 온도가 있으면 그 값이 우선이다. Known-phase refinement에서는 화학식 칸을 채우지 않고 From the file name 옆의 Use … 버튼으로 제안만 한다. 제안된 값은 실제 시료와 맞춰 보고 쓴다.
 - 올린 파일을 다른 파일로 바꿀 때 새 파일 이름에 원소나 화학식이 있으면 손으로 고친 값까지 그 이름의 값으로 바뀐다. 새 이름에 원소도 화학식도 없으면 칸은 그대로다. 파일을 지우면 화학식 칸과 자동으로 채운 원소가 비워진다.
 - 파일을 올리면 측정 범위와 스텝이 파일 이름 옆에 나오고 미리보기 그래프가 그려진다. 맞는 장비 프로파일이 없거나 데이터에 확인할 점이 있으면 그 아래 메모로 알려 주는데 참고용이라 실행을 막지 않는다.
@@ -140,7 +140,7 @@ Search-match를 뺀 세 모드는 Rietveld 정밀화로 결과를 내므로 이 
 
 Run 카드에는 패턴, 모드, 기본값과 다른 조건(Required 원소, 2θ 범위 등)이 요약되고 버튼은 모드마다 하나다. Search-match에서는 Run search-match(파일이 여러 개면 Identify all (N))를, 나머지 Rietveld 모드에서는 Run analysis를 누른다. User 칸은 비어 있으면 PC 사용자 이름으로 자동 채워지며 Run search-match는 사용자 이름 없이도 바로 열린다. Run analysis는 누르면 바로 작업이 만들어지고 시리즈이거나 오래 걸릴 것으로 예상될 때만 확인 창이 먼저 뜬다. Rietveld 모드에서 실행이 오래 걸릴 것 같으면 Run 카드에 예상 시간과 줄이는 방법이 나온다. 예상값은 대략적인 값이라 조건을 바꿀 때마다 새로 계산된다.
 
-같은 브라우저에서는 마지막으로 제출한 User 이름과 설정(분석 모드, DB, 시간 제한, 장비, 파장, Final refinement controls)이 다음 Submit 화면에 미리 채워진다. 다만 패턴 파일, 원소·화학식, Sample name은 매번 새로 넣는다. 저장된 설정을 쓰는 동안 Run 카드 아래에 Saved defaults active가 보이고 옆의 Reset을 누르면 기본값으로 돌아간다.
+같은 브라우저에서는 마지막으로 제출한 User 이름과 설정(분석 모드, DB, 시간 제한, 장비, 파장, Final refinement controls)이 다음 Submit 화면에 미리 채워진다. 다만 패턴 파일, 원소/화학식, Sample name은 매번 새로 넣는다. 저장된 설정을 쓰는 동안 Run 카드 아래에 Saved defaults active가 보이고 옆의 Reset을 누르면 기본값으로 돌아간다.
 
 ### 검색-매칭
 
@@ -154,9 +154,9 @@ Run search-match를 누르면 입력 화면 위에 검색-매칭 작업 공간�
 - Selected phases(최대 12개): 고른 상마다 Peaks와 Intensity explained, weak: 2 % of intensity나 large shift: −1.8 % 같은 표시, 비슷한 다른 후보(Alternatives, Resolve via Rietveld)가 나온다. 대안 쌍의 두 상을 모두 고르면 호박색 주의 문구가 뜬다. 그 아래에 남은 미설명 피크(남은 피크가 없으면 Rest: peak-shape misfit and background)와 Next best match가 이어진다. Reset to suggestion은 DARA가 제안한 상 조합으로 되돌리는 버튼이다.
 - Refine with Rietveld (n): 고른 상으로 Known-phase refinement 작업을 만든다.
 - Save identification: 피팅 없이 저장한다. Rwp는 없고 양은 참조 강도비(RIR)로 낸 반정량값이며 Results 목록의 Verdict는 Identification이다.
-- 저장한 결과의 작업 페이지: Peak matching only · not verified by a fit 표시가 붙고 상 표에는 상마다 Peaks와 Cell shift가 나온다. 작업 공간과 같이 Cell shift 값에 마우스를 올리면 맞춘 2θ 이동량이 나오고 이동량이 맞춤 범위 끝에 닿으면 2θ shift at limit 표시가 붙는다. Refine with Rietveld로 피팅해 검증하면 그 뒤로는 Open refinement (Task N)이 그 피팅을 연다. 정밀화가 취소되거나 실패하면 요약 줄에 그 작업 번호와 함께 was cancelled 또는 failed가 나오고 Refine with Rietveld로 다시 시작할 수 있다. Review matches는 작업 공간을 다시 연다. 다시 저장하면 새 작업이 생기고 원래 작업은 남는다.
+- 저장한 결과의 작업 페이지: Peak matching only, not verified by a fit 표시가 붙고 상 표에는 상마다 Peaks와 Cell shift가 나온다. 작업 공간과 같이 Cell shift 값에 마우스를 올리면 맞춘 2θ 이동량이 나오고 이동량이 맞춤 범위 끝에 닿으면 2θ shift at limit 표시가 붙는다. Refine with Rietveld로 피팅해 검증하면 그 뒤로는 Open refinement (Task N)이 그 피팅을 연다. 정밀화가 취소되거나 실패하면 요약 줄에 그 작업 번호와 함께 was cancelled 또는 failed가 나오고 Refine with Rietveld로 다시 시작할 수 있다. Review matches는 작업 공간을 다시 연다. 다시 저장하면 새 작업이 생기고 원래 작업은 남는다.
 
-## 02 분석 제출 · 선택 설정
+## 02 분석 제출 (선택 설정)
 
 아래 항목은 필요할 때만 바꾼다. 기본값과 다른 항목이 있으면 Advanced 카드 머리에 Changed: 와 그 항목 이름이 나오고 카드가 펼쳐진 채로 열린다.
 
@@ -188,7 +188,7 @@ Rietveld 모드에서 화학식 칸(Expected formulas, Phases to refine, Precurs
 
 ![그림 5. 펼친 Advanced 카드. DB, 속도 조절, 최종 정밀화 조건, 참조 CIF.](images/submit-advanced.png){height=330}
 
-(1) Reference databases: COD·MP 스위치와 MP 키 상태 태그(MP key valid), Re-check.
+(1) Reference databases: COD/MP 스위치와 MP 키 상태 태그(MP key valid), Re-check.
 (2) MP E-hull cutoff (eV/atom) / Maximum MP structures: MP 후보를 받는 범위 설정.
 (3) Reference screening limit (s), Maximum analysis time (min), Candidate pre-filter: 속도 조절 항목.
 (4) Final refinement controls: Lattice tolerance, Preferred orientation, Peak broadening.
@@ -200,7 +200,7 @@ COD(experimental)에는 실험 구조가, MP(computed supplement)에는 보충�
 <!-- widths: 140,347 -->
 | 항목 | 동작 |
 | --- | --- |
-| Candidate pre-filter | 기본으로 켜져 있으며 참조 구조의 강한 피크가 측정 패턴에 없으면 그 구조를 미리 뺀다. 업로드·라이브러리·전구체 상은 이 단계에서 빠지지 않는다. |
+| Candidate pre-filter | 기본으로 켜져 있으며 참조 구조의 강한 피크가 측정 패턴에 없으면 그 구조를 미리 뺀다. 업로드, 라이브러리, 전구체 상은 이 단계에서 빠지지 않는다. |
 | Reference screening limit (s) | 선별 단계에서 참조 하나에 BGMN이 쓸 수 있는 최대 시간이다. 기본 300 s, 입력 범위 60~1200이다. |
 | Maximum analysis time (min) | 5~720분. 시간이 다 되면 그때까지 얻은 최선 결과를 미완료 표시와 함께 돌려주며 비워 두면 제한이 없다. |
 
@@ -217,14 +217,14 @@ Reference library CIFs는 서버에 저장해 두고 여러 작업에서 다시 
 
 작업 페이지 제목 줄이나 Results 목록 행 끝 More actions 메뉴(…)의 Rerun…을 누르면 원래 패턴과 조건이 채워진 Submit 화면이 열린다. 바꿀 항목만 고쳐 제출하면 원본은 그대로 남고 새 작업이 생긴다. 패턴을 바꾸려면 Replacement pattern (optional)에 새 파일을 올리면 된다. 원래 작업에 올린 CIF를 다시 쓸지는 Reuse N saved reference CIFs 스위치로 정한다.
 
-한 결과의 상 구성을 다른 파일에 그대로 적용하는 방법(Apply phase set to files…)과 여러 패턴을 한 번에 내는 배치·시리즈는 7장에서 설명한다.
+한 결과의 상 구성을 다른 파일에 그대로 적용하는 방법(Apply phase set to files…)과 여러 패턴을 한 번에 내는 배치/시리즈는 7장에서 설명한다.
 
 ## 03 결과 확인
 
 ![그림 6. Results 목록(benchmark 사용자의 작업만 거른 화면). 판정, Rwp, GOF, 최종 상, 채택 여부를 한 화면에 모은 표.](images/results.png){height=327}
 
-(1) 거르기: 시료·파일 이름을 거르는 Sample or file name 칸, 누구의 작업을 볼지 정하는 선택 상자(Mine (사용자 이름), All users 또는 한 사용자), Status·Verdict 거르기와 이름·상태·판정 조건을 비우는 Clear filters.
-(2) Compare patterns (n) / Export table (CSV): 체크한 작업 2~100개의 패턴 겹쳐 보기(Stack/Overlay에서 최대 20개 선택·순서 조정·숨김·제거, Difference에서 A↔B 맞바꾸기, 머리글 Download 메뉴에서 보이는 패턴 기준 CSV·SVG 저장 지원)와 결과 표 CSV 저장. 작업을 체크하면 Export n tasks (CSV)로 바뀌는 버튼. Identification 작업만 체크해도 화살표 메뉴의 전체 내보내기는 열려 있다.
+(1) 거르기: 시료/파일 이름을 거르는 Sample or file name 칸, 누구의 작업을 볼지 정하는 선택 상자(Mine (사용자 이름), All users 또는 한 사용자), Status 및 Verdict 거르기와 이름/상태/판정 조건을 비우는 Clear filters.
+(2) Compare patterns (n) / Export table (CSV): 체크한 작업 2~100개의 패턴 겹쳐 보기(Stack/Overlay에서 최대 20개 선택, 순서 조정, 숨김, 제거, Difference에서 A↔B 맞바꾸기, 머리글 Download 메뉴에서 보이는 패턴 기준 CSV 및 SVG 저장 지원)와 결과 표 CSV 저장. 작업을 체크하면 Export n tasks (CSV)로 바뀌는 버튼. Identification 작업만 체크해도 화살표 메뉴의 전체 내보내기는 열려 있다.
 (3) Name: 시료 이름과 파일 이름. 같은 파일의 실행이 여러 번 있으면 <n> runs 링크로 그 파일만 거르는 기능. 맨 앞은 ID 열, 제출 시각과 사용자는 Submitted, User 열.
 (4) Verdict: 끝난 작업은 판정(High, Check, Expert review, No fit — 거르기에서는 No fit found, 저장한 검색-매칭은 Identification), 그 밖의 작업은 작업 상태. 무엇부터 검토할지 정하는 기준.
 (5) Rwp (%) / GOF: 적합도. 채택한 피팅의 값이고 채택이 없으면 자동 피팅의 값.
@@ -246,23 +246,23 @@ Reference library CIFs는 서버에 저장해 두고 여러 작업에서 다시 
 
 작업 페이지는 위에서부터 이 순서로 놓인다.
 
-1. 제목 줄: 작업 이름, Previous·Next(목록의 이웃 시료), Download 메뉴(4장), Rerun…, More actions 메뉴(Apply phase set to files…, Apply phase set to series…, Delete…). 검색-매칭에서 온 작업에는 Review matches가 더 있다.
-2. 종합 판정: 등급과 이유(미설명 피크의 2θ 값을 누르면 그래프가 그 위치 ±1°로 확대된다), Rwp·GOF·DW·Specimen displacement, 상과 양, 보고 있는 피팅의 Adopt(High confidence이고 아직 채택 전이면 주 버튼 Adopt v1).
+1. 제목 줄: 작업 이름, Previous/Next(목록의 이웃 시료), Download 메뉴(4장), Rerun…, More actions 메뉴(Apply phase set to files…, Apply phase set to series…, Delete…). 검색-매칭에서 온 작업에는 Review matches가 더 있다.
+2. 종합 판정: 등급과 이유(미설명 피크의 2θ 값을 누르면 그래프가 그 위치 ±1°로 확대된다), Rwp, GOF, DW, Specimen displacement, 상과 양, 보고 있는 피팅의 Adopt(High confidence이고 아직 채택 전이면 주 버튼 Adopt v1).
 3. Fits (N) 표와 그 아래 피팅 그래프. 표의 행을 누르면 그 피팅이 그래프에 그려지고 Open fit workspace를 누르면 피팅 창이 열린다(6장).
 4. Cautions: 자동 점검 결과.
 5. Phases 표: 상별 판정, wt%, 격자상수, 결정 크기. 내부 표준이 있으면 그 아래로 절대 정량 표가 이어진다.
 6. Versions 표(6장), Lab notes(메모), Run details(Pattern file, Analysis mode, Submitted, Peak diagnostics, Mass balance와 접힌 Analysis settings).
 
-![그림 7. High confidence 예시(Task 83, Known-phase refinement). 제목 줄, 종합 판정, Fits (N) 표, 피팅 그래프 순서. 맨 아래 채택·메모 칸은 지금 페이지 끝의 Lab notes.](images/task-high.png){height=383}
+![그림 7. High confidence 예시(Task 83, Known-phase refinement). 제목 줄, 종합 판정, Fits (N) 표, 피팅 그래프 순서. 맨 아래 채택/메모 칸은 지금 페이지 끝의 Lab notes.](images/task-high.png){height=383}
 
-(1) Download: 지금 화면에서 보고 있는 피팅 기준으로 보고서·그림·내보내기를 받는다(채택한 피팅·v1과 다르면 Download (v3)처럼 표시).
+(1) Download: 지금 화면에서 보고 있는 피팅 기준으로 보고서, 그림, 내보내기를 받는다(채택한 피팅/v1과 다르면 Download (v3)처럼 표시).
 (2) Rerun…: 원래 패턴과 조건을 채운 Submit 화면 열기.
 (3) More actions 메뉴: Apply phase set to files…, Apply phase set to series…, Delete….
 (4) 종합 판정. 등급과 그 등급이 나온 이유.
 (5) ?: 판정 기준 설명(Tutorial의 Result confidence)을 브라우저로 여는 링크(툴팁: How confidence is assessed (opens in your web browser)).
 (6) Fits (N) 표. 행을 누르면 아래 그래프에 그 피팅 표시.
 (7) Open fit workspace: 피팅 창을 연다(6장).
-(8) 채택과 메모: 채택은 지금 종합 판정의 Adopt(또는 Fits·Versions 표의 Adopt), 메모는 페이지 끝 Lab notes.
+(8) 채택과 메모: 채택은 지금 종합 판정의 Adopt(또는 Fits 및 Versions 표의 Adopt), 메모는 페이지 끝 Lab notes.
 
 ### 종합 판정
 
@@ -283,7 +283,7 @@ GOF 조건은 강도가 카운트일 때만 적용된다.
 (1) Check recommended 판정.
 (2) 등급을 낮춘 이유: significant 미설명 피크의 위치와 크기.
 (3) Search unexplained peaks: 피팅 창과 Add phase 창을 함께 열고 그 피크들로 후보 검색을 시작하는 버튼.
-(4) Peak diagnostics(지금은 Run details 안)의 Unexplained 태그: significant·minor 피크 수.
+(4) Peak diagnostics(지금은 Run details 안)의 Unexplained 태그: significant 및 minor 피크 수.
 (5) 적합도: Rwp, GOF, DW(지금은 종합 판정 줄). Rwp에 마우스를 올리면 Rp, Rexp, χ², 2θ 범위, 데이터 점 수, 반복 수까지 표시.
 (6) Specimen displacement: 시료 변위(mm). 장비 반경을 모르면 대신 Peak shift(30° 2θ에서 피크 이동).
 (7) Cautions: 판정과 구분해서 보는 자동 점검 결과 모음. 종합 판정에 이미 나온 항목은 빼고 제목 옆에 "N more in the summary above"로 개수만 표시.
@@ -316,7 +316,7 @@ Unexplained 태그의 숫자는 관측 피크 가운데 계산 패턴이 재현�
 - Specimen displacement: 0.3 mm 이하 OK, 0.3 mm 초과 Info, 1.0 mm 초과 Warning, 2.0 mm 초과이거나 정밀화 한계에 닿으면 Severe. 장비 반경을 모르면 30° 2θ에서의 Peak shift로 같은 기준(0.17°, 0.55°, 1.1°)을 쓴다.
 - 변위가 크면 모든 피크가 한꺼번에 밀리므로 격자상수와 상 매칭 결과를 조심해서 읽고 시료 높이와 장비 프로파일부터 다시 살펴본다.
 
-## 03 결과 확인 · 피팅 목록과 채택
+## 03 결과 확인 (피팅 목록과 채택)
 
 ![그림 9. 작업 페이지의 Fits (N) 표(위)와 Phases 표(아래)(Task 41, v3 채택 뒤). 점선 위치에서 그 사이 부분(피팅 그래프 등) 생략.](images/task-high-lower.png){height=266}
 
@@ -359,7 +359,7 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 제출할 때 내부 표준을 넣었으면 Phases 표 아래에 Absolute quantification (internal standard …) 표가 나온다. 넣지 않았어도 Phases 표 제목 줄의 Add internal standard…로 나중에 넣을 수 있고(피팅된 상 목록을 먼저 보여 준다) 넣은 표준은 Edit로 고치거나 Remove standard로 지울 수 있다.
 
 - Of mixture (wt%): 표준물질을 포함한 혼합물 기준 양. Of sample (wt%): 표준물질을 뺀 시료 기준 양.
-- Amorphous and unidentified: 모델에 없는 비정질·미동정 성분의 양이며 불확도 2배 안에서 0과 같으면 0 (not detected)로 표시된다.
+- Amorphous and unidentified: 모델에 없는 비정질/미동정 성분의 양이며 불확도 2배 안에서 0과 같으면 0 (not detected)로 표시된다.
 - 표준물질이 피팅된 상에 없으면 절대량은 계산하지 않는다. 피팅된 표준물질 양이 넣은 양보다 많으면(비정질 분율이 0 미만) 칭량값, 표준물질 순도, 미세흡수를 확인한다. 표준물질 상이 제대로 정밀화되지 않았으면 절대량이 불확실하다는 경고가 뜬다.
 - 표준물질 화학식과 맞는 피팅된 상이 여러 개면 Choose phase로 표준 상을 고른다.
 
@@ -389,26 +389,26 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 - 결과 ZIP의 refined_cifs/에 들어가는 CIF는 정밀화된 격자를 넣은 것이고 원자 위치와 점유율은 참조 CIF 값 그대로다(구조 정밀화 버전은 6장). 정밀화 구조를 만들지 못한 상은 참조 CIF를 reference_cifs/에 넣는다.
 - Results 목록의 Export table (CSV)은 여러 작업을 한 표로 묶고 피팅 창 Peaks 탭의 Download CSV로는 반사 목록(hkl, 2θ, d, 강도, FWHM)을 저장한다.
 
-## 04 보고서와 내보내기 · 보고서 내용
+## 04 보고서와 내보내기 (보고서 내용)
 
 ![그림 10. 논문형 영문 보고서(HTML) 앞부분(Task 83). 제목, 1. Summary, 2. Experimental and methods, Table 1 순서.](images/report.png){height=290}
 
-(1) 제목 "XRD phase analysis — 파일 이름"과 작성 정보 줄(Task 번호 · 생성 날짜 · DARA 버전).
-(2) 1. Summary: 종합 판정, 상별 wt% ± esd, Rwp·GOF. 질량 균형이 어긋났을 때만 그 요약 추가.
-(3) 2. Experimental and methods: DB, 파장, 2θ 범위, 정밀화 조건을 문장으로 적고 참고문헌 번호를 붙인 측정·정밀화 방법 문단.
+(1) 제목 "XRD phase analysis — 파일 이름"과 작성 정보 줄(Task 번호, 생성 날짜, DARA 버전).
+(2) 1. Summary: 종합 판정, 상별 wt% ± esd, Rwp 및 GOF. 질량 균형이 어긋났을 때만 그 요약 추가.
+(3) 2. Experimental and methods: DB, 파장, 2θ 범위, 정밀화 조건을 문장으로 적고 참고문헌 번호를 붙인 측정 및 정밀화 방법 문단.
 (4) Table 1. Analysis conditions: 분석 모드, 원소, 전구체 화학식, 장비 프로파일, 장비(Reaction check면 예측 온도).
 
 <!-- widths: 150,337 -->
 | 절 | 내용 |
 | --- | --- |
-| 1. Summary | 종합 판정(High confidence가 아니면 강조 상자에 표시), 상별 wt% ± esd, Rwp·GOF. Lab notes 메모가 있으면 그 아래 1.1 User review notes로 바로 이어진다 |
-| 2. Experimental and methods | DARA·BGMN 버전, 파장, 장비, 데이터 범위, 정밀화 변수를 두 짧은 문단으로 정리한다. Table 1 Analysis conditions: 분석 모드, 원소, 전구체 화학식, 장비 프로파일, 장비(Reaction check면 예측 온도) |
+| 1. Summary | 종합 판정(High confidence가 아니면 강조 상자에 표시), 상별 wt% ± esd, Rwp 및 GOF. Lab notes 메모가 있으면 그 아래 1.1 User review notes로 바로 이어진다 |
+| 2. Experimental and methods | DARA 및 BGMN 버전, 파장, 장비, 데이터 범위, 정밀화 변수를 두 짧은 문단으로 정리한다. Table 1 Analysis conditions: 분석 모드, 원소, 전구체 화학식, 장비 프로파일, 장비(Reaction check면 예측 온도) |
 | 3. Results | 피팅 그림, Fit statistics 표(Rwp, Rp, Rexp, GOF, DW, 시료 변위), Phase quantification 표(상, 공간군, wt% ± esd, 격자상수, 결정 크기, 미세변형, 판정, 참조). 미세변형 값이 하나도 없으면 그 열은 빠진다. 내부 표준이나 구조 정밀화가 있으면 해당 소절이 따라붙는다 |
 | 4. Assessment | Phase verdicts, Mass balance, Unexplained peaks, Review cautions(경고 항목이 있으면 강조 상자). 원소 몰분율 표는 질량 균형이 허용 범위를 벗어났을 때만 들어간다 |
 | 5. Limitations | 상대 wt%, esd 범위 등 해석상 한계 |
 | 6. References | DARA, BGMN, COD, Materials Project, pymatgen 등 |
 
-보고서 표는 문자열·격자상수·판정 열은 왼쪽, 수치 열은 가운데·오른쪽으로 맞춰 읽기 쉽게 정렬하고 표 번호는 표가 들어간 순서대로 매긴다.
+보고서 표는 문자열, 격자상수, 판정 열은 왼쪽, 수치 열은 가운데 및 오른쪽으로 맞춰 읽기 쉽게 정렬하고 표 번호는 표가 들어간 순서대로 매긴다.
 
 ![그림 11. Figure…로 받은 PNG 그림 예시(Task 83).](images/figure.png){height=280}
 
@@ -453,15 +453,15 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 
 - 입력 문제부터 확인한다. 전구체 양과 파일 이름 속 계수가 실제 칭량과 같은지 대조한다. 파일 이름에서 숫자 없는 화학식은 계수 1로 읽으므로 Fe2O3-TiO2_800C_60min.xrdml은 1:1(몰)로 해석되고 실제 비율이 다르면 근거 없는 경고가 뜬다. 이때는 이름에 계수를 넣거나(예: Fe2O3-2TiO2_...) Rerun…에서 칸에 양을 직접 적어 다시 제출한다.
 - 고온에서 Bi, Pb, Li, Na, K 등이 일부 날아갔다면 편차는 휘발 손실이라는 실제 현상일 수 있다.
-- 비정질·미동정 상: 그 상에 들어간 원소가 계산에서 빠지므로 비율이 치우친다. 배경 언덕이나 significant 미설명 피크가 있는지 함께 본다.
-- 미반응·누락 상: 남은 전구체나 중간상이 모델에 없으면 편차가 커지므로 힌트가 있을 때 Add phase…로 넣어 비교한다.
+- 비정질 및 미동정 상: 그 상에 들어간 원소가 계산에서 빠지므로 비율이 치우친다. 배경 언덕이나 significant 미설명 피크가 있는지 함께 본다.
+- 미반응 및 누락 상: 남은 전구체나 중간상이 모델에 없으면 편차가 커지므로 힌트가 있을 때 Add phase…로 넣어 비교한다.
 - wt% 자체가 틀렸을 수도 있다. 우선 배향, 미세흡수, 잘못된 구조 모델이 이런 정량 문제를 일으키는데 Ambiguous 상이나 Durbin–Watson 주의가 함께 있으면 이쪽을 먼저 의심한다.
 
-## 06 결과 다듬기 · 피팅 창
+## 06 결과 다듬기 (피팅 창)
 
 이 장에서 다루는 기능은 자동 결과를 검토하고 고칠 때 필요하다. 처음이라면 3장까지만 읽어도 결과를 확인하고 보고서를 받을 수 있다.
 
-작업 페이지에서 Open fit workspace를 누르거나 피팅·버전 행의 Open을 누르면 피팅 창(Fit workspace)이 열린다. 맨 위 줄에 피팅 선택 상자, Adopt this fit(이미 채택됐으면 Adopted 옆 Remove adoption), Add phase…, Refine 메뉴(Choose reference phases…, Exclude 2θ intervals…, Structure…, 버전을 보고 있으면 Delete this version…), Parameters, Download this fit, Compare…가 있고 그 아래로 적합도 배지, 피팅 그래프, 높이 조절 막대와 Expand table 버튼, 탭(Phases, Peaks, 구조 정밀화 결과가 있으면 Structure)이 이어진다.
+작업 페이지에서 Open fit workspace를 누르거나 피팅/버전 행의 Open을 누르면 피팅 창(Fit workspace)이 열린다. 맨 위 줄에 피팅 선택 상자, Adopt this fit(이미 채택됐으면 Adopted 옆 Remove adoption), Add phase…, Refine 메뉴(Choose reference phases…, Exclude 2θ intervals…, Structure…, 버전을 보고 있으면 Delete this version…), Parameters, Download this fit, Compare…가 있고 그 아래로 적합도 배지, 피팅 그래프, 높이 조절 막대와 Expand table 버튼, 탭(Phases, Peaks, 구조 정밀화 결과가 있으면 Structure)이 이어진다.
 
 - 피팅 선택 상자에는 Automatic(v1 (automatic fit)), Fits(예: C2 — Rwp 6.24 %), Versions(예: v2 — Added Fe2O3 — Rwp 2.64 %) 묶음이 차례로 나온다. 같은 상을 다른 DB 항목으로 정밀화한 결과는 그 피팅 바로 뒤에 C1, other reference (…) 형태로 나온다.
 - Parameters: 오른쪽에 정밀화 조건 패널을 연다. Lattice tolerance(Default, Tight (±0.5 %), Loose (±5 %), Fixed (0 %), Custom), Preferred orientation, Peak broadening(Refine (size + strain), Instrument only), Background(Auto 또는 Polynomial과 Background polynomial terms, Edit points…)를 바꾸고 Apply & refine을 누르면 새 버전으로 다시 정밀화한다.
@@ -474,7 +474,7 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 (1) 피팅 선택 상자: v1 (automatic fit), 검색 피팅, 버전 가운데 하나 선택.
 (2) Add phase…: 상 추가 창을 연다(그림 17).
 (3) Refine 메뉴: Choose reference phases…, Exclude 2θ intervals…, Structure…(Advanced analysis tools를 켰을 때). 배경과 정밀화 조건은 Parameters 패널에서 변경.
-(4) Download this fit: 지금 보고 있는 피팅의 보고서·그림·내보내기.
+(4) Download this fit: 지금 보고 있는 피팅의 보고서, 그림, 내보내기.
 (5) Compare…: 비교 창을 연다(그림 18).
 (6) 그래프 도구: Scale, Auto-Y, Profiles, Bragg, hkl, Annotate, Display(d axis, Markers, Labels, Strip Kα2, Smooth). Auto-Y는 보이는 2θ 구간에 맞춰 강도 축을 조정하며 기본으로 켜진 상태.
 (7) Reset zoom: 전체 패턴 보기로 복귀. 그래프 더블클릭도 같은 동작.
@@ -489,15 +489,15 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 | --- | --- |
 | 왼쪽 버튼 끌기 | 확대 상자. Auto-Y가 켜져 있으면 2θ 범위만 바뀐다 |
 | Shift+끌기, 오른쪽 버튼 끌기 | 2θ 방향 이동 |
-| 마우스 휠 | 커서 위치 기준 2θ 확대·축소(한 칸에 1.25배) |
+| 마우스 휠 | 커서 위치 기준 2θ 확대/축소(한 칸에 1.25배) |
 | 더블클릭, Reset zoom | 전체 패턴 보기로 복귀 |
 | 범례의 상 이름 클릭 | 그 상의 프로파일과 Bragg 위치 표시 |
 | 점에 마우스 올리기 | 2θ, d(Å), 강도 표시. Bragg 반사 표시 위라면 hkl(음수 지수는 (112̄)처럼 overbar 표기)과 Intensity까지 보인다 |
 | 피크 클릭, Shift+클릭 | 그 피크로 참조 구조 검색(Add phase 창) |
 
-확대·축소와 이동은 측정 2θ 범위 안에서만 되고 비교 창도 피팅 창과 같은 방식으로 움직인다. 단축키 목록은 피팅 창에서 ?를 누르거나 Keyboard shortcuts를 누르면 열린다. 넓은 모니터에서는 작업 페이지 내용이 최대 1920 px 폭까지 펼쳐진다.
+확대/축소와 이동은 측정 2θ 범위 안에서만 되고 비교 창도 피팅 창과 같은 방식으로 움직인다. 단축키 목록은 피팅 창에서 ?를 누르거나 Keyboard shortcuts를 누르면 열린다. 넓은 모니터에서는 작업 페이지 내용이 최대 1920 px 폭까지 펼쳐진다.
 
-## 06 결과 다듬기 · 빠른 재정밀화와 버전
+## 06 결과 다듬기 (빠른 재정밀화와 버전)
 
 완료된 작업에서도 상을 더하거나 빼서 그 자리에서 다시 정밀화할 수 있다(빠른 재정밀화). 결과는 같은 작업 안에 v2, v3 … 버전으로 쌓이며 원래 자동 분석(v1)은 그대로 남는다.
 
@@ -546,7 +546,7 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 
 - 행을 누르면 작업 페이지 그래프가 그 버전의 피팅으로 바뀐다. v1의 Label은 Automatic fit이며 Origin 값은 Automatic search(v1. 모드에 따라 Known-phase refinement, Selected-phase refinement, Reaction check), Added from peak hint, Added from peak search, Phase swapped(예전 작업), Phase removed, Background edited, Phases or controls chosen(Choose reference phases…), All phases refined, Structure refined, Le Bail fit, Baseline (current code) 중 하나다.
 
-## 06 결과 다듬기 · 상 추가
+## 06 결과 다듬기 (상 추가)
 
 ![그림 17. Add phase 창(Task 41). 미설명 피크 두 개(33.44°, 35.89°)를 고르고 첫 힌트 Trace Fe2O3 (R-3c)의 반사 위치를 띄워 둔 상태.](images/add-phase-drawer.png){height=298}
 
@@ -555,7 +555,7 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 (3) Add a known phase: 화학식이나 COD 번호로 찾아 넣거나(Search) CIF를 올려 넣는다(Upload CIF and add…).
 (4) Suggestions: 미량상 힌트 목록(Trace-phase check). 줄마다 Preview ticks와 Add 버튼.
 (5) Clicked peaks …: 고른 피크 위치로 찾은 후보 목록.
-(6) 후보 정보: 화학식, 공간군, 출처(This task, Library, COD), 일치 강도 태그, 그리고 "2/2 peaks · 0 of 6 strong lines absent"처럼 맞은 피크 수와 측정에 없는 강한 반사 수.
+(6) 후보 정보: 화학식, 공간군, 출처(This task, Library, COD), 일치 강도 태그, 그리고 "2/2 peaks, 0 of 6 strong lines absent"처럼 맞은 피크 수와 측정에 없는 강한 반사 수.
 (7) Preview ticks / Hide ticks: 후보의 반사 위치를 그래프에 겹쳐 보기.
 (8) Add: 이 후보를 넣고 재정밀화.
 
@@ -576,7 +576,7 @@ Known-phase refinement 작업에서는 Phases 표 아래에 정량되지 않은 
 
 ### Quick check와 Refine all phases
 
-Add phase 창에서는 기본으로 Full fit(전체 정밀화)을 실행하며 상단 전환 버튼으로 Quick check를 고를 수도 있다. Stage 버튼이나 Parameters 패널에서 여러 상 추가·제거를 모아 한꺼번에 정밀화할 수도 있다. Quick check는 기존 상의 격자, 피크 폭, 시료 변위를 고정한 채 새 상만 맞춰 2~5배 빠르게 가늠하는 모드다. Quick check 버전에서도 다른 상을 추가하거나 파라미터를 고쳐 바로 전체 정밀화를 실행할 수 있다(채택과 보고서·내보내기는 Refine all phases로 전체 정밀화한 뒤에 열린다).
+Add phase 창에서는 기본으로 Full fit(전체 정밀화)을 실행하며 상단 전환 버튼으로 Quick check를 고를 수도 있다. Stage 버튼이나 Parameters 패널에서 여러 상 추가/제거를 모아 한꺼번에 정밀화할 수도 있다. Quick check는 기존 상의 격자, 피크 폭, 시료 변위를 고정한 채 새 상만 맞춰 2~5배 빠르게 가늠하는 모드다. Quick check 버전에서도 다른 상을 추가하거나 파라미터를 고쳐 바로 전체 정밀화를 실행할 수 있다(채택과 보고서/내보내기는 Refine all phases로 전체 정밀화한 뒤에 열린다).
 
 ### 상 제거와 대안 피팅 보기
 
@@ -585,7 +585,7 @@ Add phase 창에서는 기본으로 Full fit(전체 정밀화)을 실행하며 �
 - Refit without this phase…: 이 상만 빼고 다시 정밀화해 새 버전을 만든 뒤 비교 창을 연다. 상이 2개 이상일 때만 메뉴에 보인다.
 - View C2 등(대안 피팅 번호): Ambiguous로 판정된 상의 대안 피팅에 저장해 둔 결과로 화면만 바꾼다. 새 버전은 만들지 않는다.
 
-## 06 결과 다듬기 · 구조 정밀화와 비교
+## 06 결과 다듬기 (구조 정밀화와 비교)
 
 ### 구조 정밀화(Structure…)
 
@@ -649,7 +649,7 @@ Add phase 창에서는 기본으로 Full fit(전체 정밀화)을 실행하며 �
 작업 페이지 제목 줄 More actions 메뉴에서 Apply phase set to files…를 누르면 Known-phase refinement로 고정된 Submit 화면이 열리는데 화학식 칸 대신 Phases from Task N: 화학식(공간군) 목록이 보인다.
 
 - 채택한 결과가 있으면 그 상을, 없으면 자동 피팅의 상을 쓴다.
-- DB를 다시 찾지 않고 그 결과의 구조 그대로 모든 파일을 정밀화하므로 온도별·배치별 격자상수와 크기 추세가 서로 다른 참조 구조에서 나오는 일이 없다.
+- DB를 다시 찾지 않고 그 결과의 구조 그대로 모든 파일을 정밀화하므로 온도별/배치별 격자상수와 크기 추세가 서로 다른 참조 구조에서 나오는 일이 없다.
 - Apply phase set to series…를 고르면 같은 상 구성으로 시리즈를 실행한다.
 - 일반 입력으로 돌아가려면 Enter formulas instead를 누른다.
 - 새 작업에는 어느 작업에서 가져왔는지(phase set from Task N)가 기록되므로 다시 실행해도 저장된 구조를 그대로 쓴다. 저장된 구조를 유지한 채 제출하면 서버는 입력한 화학식을 무시하고 저장된 집합과 다르면 제출 직후 경고를 띄운다.
@@ -668,7 +668,7 @@ XRD pattern 칸에 파일 2~50개를 한꺼번에 끌어 놓으면 Files 표에 
 3. Files 표의 Order와 Variable 열에서 파일 이름으로 읽어 낸 변수(예: 300 °C)와 순서를 확인한다. 변수는 모든 이름의 같은 자리에 단위와 함께 있는 숫자이고 순서와 그래프 축에만 쓰인다.
 4. Run series (N files)를 누르면 각 파일이 같은 설정의 독립 작업으로 처리된다. Rietveld 모드에서 Sequential refinement를 켜면 각 패턴이 앞 패턴의 정밀화된 상에서 시작한다.
 
-상단 Series 메뉴의 목록은 Series name 칸으로 검색·정렬할 수 있다. 시리즈를 열면 Tasks, Stacked patterns(Tasks·Phases 전체 선택/해제와 Apply·Reset range 버튼 지원), Trends(점을 누르면 해당 작업으로 이동) 탭이 순서대로 나오며 더보기 메뉴(…)에서 진행 중 작업 중단, 실패 재시도, 시리즈 삭제를 바로 실행할 수 있다. 추세 그래프는 완료된 작업이 2개 이상일 때부터 그려진다.
+상단 Series 메뉴의 목록은 Series name 칸으로 검색 및 정렬할 수 있다. 시리즈를 열면 Tasks, Stacked patterns(Tasks/Phases 전체 선택/해제와 Apply/Reset range 버튼 지원), Trends(점을 누르면 해당 작업으로 이동) 탭이 순서대로 나오며 더보기 메뉴(…)에서 진행 중 작업 중단, 실패 재시도, 시리즈 삭제를 바로 실행할 수 있다. 추세 그래프는 완료된 작업이 2개 이상일 때부터 그려진다.
 
 - Phase fractions: 상별 wt%와 오차막대
 - Lattice parameters: 격자 변화
@@ -712,9 +712,9 @@ XRD pattern 칸에 파일 2~50개를 한꺼번에 끌어 놓으면 Files 표에 
 | 서버가 혼자 꺼질 때 | 창을 모두 닫으면 꺼지게 되어 있는 정상 동작이다(1장 종료). 열려 있던 화면에는 "The DARA server did not answer."로 시작하는 문구가 뜬다. START.cmd로 다시 실행하고 "Unexpected shutdown of the worker process"가 뜬 작업은 다시 제출한다. |
 | 웹 화면이 열리지 않을 때 | http://localhost:8898을 직접 입력해 보고 회사 프록시가 로컬 주소를 가로채지 않는지도 확인한다. |
 | 분석이 너무 느릴 때 | 전구체를 알면 Reaction check로 돌린다. 그렇지 않다면 Candidate pre-filter 켜기, MP 구조 수 줄이기, Maximum analysis time 지정, 2θ 범위 좁히기 순서로 시도해 본다. |
-| Database network error, CERTIFICATE_VERIFY_FAILED | 인터넷·프록시부터 확인한다. 기관망이 HTTPS를 검사하는 환경이면 START.cmd를 다시 실행할 때 인증서 묶음이 자동으로 만들어진다. 그래도 계속 실패하면 CIF를 직접 올려 분석한다. |
+| Database network error, CERTIFICATE_VERIFY_FAILED | 인터넷/프록시부터 확인한다. 기관망이 HTTPS를 검사하는 환경이면 START.cmd를 다시 실행할 때 인증서 묶음이 자동으로 만들어진다. 그래도 계속 실패하면 CIF를 직접 올려 분석한다. |
 | No candidate structures found | 원소 목록과 COD/MP 스위치를 다시 확인하고 그래도 후보가 없으면 참조 CIF를 올린다. |
-| Refinement failed (exit code …) | 흔한 원인은 이상한 CIF나 프로파일·파장 불일치이므로 의심 CIF를 빼고 장비 프로파일을 다시 확인한다. |
+| Refinement failed (exit code …) | 흔한 원인은 이상한 CIF나 프로파일/파장 불일치이므로 의심 CIF를 빼고 장비 프로파일을 다시 확인한다. |
 | Parallel worker (Ray) startup failed | 다른 DARA 창을 닫거나 PC를 다시 시작한다. 보안 프로그램이 로컬 포트를 막고 있지 않은지도 살펴본다. |
 | 질량 균형 경고가 뜰 때 | 5장 질량 균형 점검 읽기와 편차의 원인을 참고한다. |
 | 보고서 ZIP에 PDF 대신 HTML이 있을 때 | PC에 Edge나 Chrome이 없어 PDF로 인쇄하지 못한 경우이므로 HTML을 브라우저로 열어 PDF로 저장한다. |
@@ -738,9 +738,9 @@ MP API 키는 무료이며 가입하면 자동으로 만들어진다.
 - 키는 비밀번호처럼 다뤄야 하므로 공개 문서, 메신저, Git에 올리면 안 된다.
 - 키가 새어 나갔다면 같은 페이지 아래 dashboard 링크에서 새 키를 받고 예전 키는 폐기한다.
 
-### MP 키 바꾸기·나중에 넣기
+### MP 키 바꾸기 및 나중에 넣기
 
-키를 잘못 넣었거나 새로 받았거나 처음에 Skip for now를 눌렀다면 앱 오른쪽 위 Settings → Materials Project API key…(또는 Submit 카드의 Set key…)에서 바로 키를 입력·검증·저장할 수 있다.
+키를 잘못 넣었거나 새로 받았거나 처음에 Skip for now를 눌렀다면 앱 오른쪽 위 Settings → Materials Project API key…(또는 Submit 카드의 Set key…)에서 바로 키를 입력, 검증, 저장할 수 있다.
 
 - DARA를 재시작하지 않아도 다음 정밀화부터 새 키가 바로 적용된다.
 - 명령 창 방식으로 바꾸려면 설치형 앱은 `"<설치 폴더>\DARA.exe" --set-api-key`, START.cmd 방식은 `START.cmd -SetApiKey`를 사용한다.
@@ -759,7 +759,7 @@ Instrument profile 목록에 실제 장비, 검출기, 슬릿 조건에 맞는 �
 Instrument setup으로 만든 프로파일이나 기본 템플릿처럼 장비 설정 파일(.sav)이 있는 프로파일은 표준시료 측정 패턴으로 교정할 수 있다. 업로드한 .geq 프로파일에는 .sav가 없어서 교정할 수 없다.
 
 1. Instrument profile에서 교정할 프로파일을 고르고 Register profile… 옆의 Calibrate profile…을 누른다. 실험실 Bragg-Brentano 프로파일만 교정할 수 있다.
-2. Standard(LaB6, Si, Al2O3 corundum)와 Radiation을 고르고 Measured standard pattern에 같은 장비·슬릿 조건으로 측정한 표준시료 패턴 파일을 올린 뒤 Start calibration을 누른다. 파일 형식은 Submit과 같다.
+2. Standard(LaB6, Si, Al2O3 corundum)와 Radiation을 고르고 Measured standard pattern에 같은 장비/슬릿 조건으로 측정한 표준시료 패턴 파일을 올린 뒤 Start calibration을 누른다. 파일 형식은 Submit과 같다.
 3. DARA는 표준시료를 정밀화하며 검출기 폭(DetW)과 축 방향 솔러 슬릿 값을 맞춘다. 프로파일을 여러 번 다시 계산하므로(한 번에 몇 분 이상) 오래 걸리고 진행 막대가 나오며 창을 닫아도 서버에서 계속 진행된다.
 4. 끝나면 DetW(솔러 슬릿을 바꿨으면 그 배율도)와 Rwp의 교정 전후 값, 겉보기 결정 크기(Apparent crystallite size)가 표시된다. 결과는 "<원래 이름>, calibrated (LaB6, 2026-12-15 14:30)" 같은 이름의 새 프로파일로 저장되고 원래 프로파일은 그대로 남는다. 품질 점검을 모두 통과하면 새 프로파일이 바로 선택되고(Saved and selected) 하나라도 걸리면 저장만 되며(Saved, not selected) 걸린 점검이 목록으로 나온다.
 

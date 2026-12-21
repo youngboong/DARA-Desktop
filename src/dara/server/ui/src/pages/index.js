@@ -1603,9 +1603,9 @@ function Submission() {
         : `${grouped ? 'Run series' : 'Run analysis'} (${filesText(runFiles.length)})?`,
       width: 520,
       content: <dl className="dara-confirm-summary">
-        <dt>Mode</dt><dd>{[MODE_LABELS[values.analysis_mode], ...modeParts(values)].join(' · ')}</dd>
+        <dt>Mode</dt><dd>{[MODE_LABELS[values.analysis_mode], ...modeParts(values)].join(', ')}</dd>
         {!seriesMode ? <><dt>Pattern</dt><dd>{patternName}</dd></> : grouped ? <><dt>Series</dt><dd>{values.series_name}</dd></> : null}
-        {confirmModifiers.length ? <><dt>Modifiers</dt><dd>{confirmModifiers.join(' · ')}</dd></> : null}
+        {confirmModifiers.length ? <><dt>Modifiers</dt><dd>{confirmModifiers.join(', ')}</dd></> : null}
         {candidates != null ? <><dt>Candidates</dt><dd>{`~${candidates}`}</dd></> : null}
         {runtime ? <><dt>Run time</dt><dd>{`~${formatDuration(runtime.expected)} (${formatDuration(runtime.low)}–${formatDuration(runtime.high)})${seriesMode ? ' / file' : ''}`}</dd></> : null}
         {estimate?.suggestions?.length ? <><dt>To shorten</dt><dd>{estimate.suggestions[0]}</dd></> : null}
@@ -2000,7 +2000,7 @@ function Submission() {
                       <div className="dara-file-row">
                         <FileOutlined aria-hidden="true" />
                         <span className="name" title={watchedPattern.name}>{watchedPattern.name}</span>
-                        {patternMetaParts.length ? <span className="meta dara-num">{patternMetaParts.join(' · ')}</span> : null}
+                        {patternMetaParts.length ? <span className="meta dara-num">{patternMetaParts.join(', ')}</span> : null}
                         <UploadButton multiple={!cloneSource} showUploadList={false} onChange={inspectPattern} accept={PATTERN_ACCEPT} size="small"
                           beforeUpload={(file, list) => {
                             if (list.length >= 2 && !cloneSource) {
@@ -2246,7 +2246,7 @@ function Submission() {
             <Card name="instrument" title="Instrument & range">
               <Form.Item
                 label="Instrument profile"
-                tooltip={fieldHelp('Instrument profile', 'fds: fixed divergence slit · ads: automatic divergence slit')}
+                tooltip={fieldHelp('Instrument profile', 'fds: fixed divergence slit; ads: automatic divergence slit')}
                 extra={!searchOnly && selected && !selected.verified && !selected.calibration
                   ? 'Unverified instrument profile — calibrate against a standard before size/strain analysis.'
                   : null}
@@ -2430,8 +2430,8 @@ function Submission() {
             <Card name="run" title="Run">
               <dl className="dara-run-summary">
                 <dt>Pattern</dt><dd>{patternSummary}</dd>
-                <dt>Mode</dt><dd>{[MODE_LABELS[analysisMode] || analysisMode, ...modeParts(shown)].join(' · ')}</dd>
-                {activeModifiers.length ? <><dt>Modifiers</dt><dd>{activeModifiers.join(' · ')}</dd></> : null}
+                <dt>Mode</dt><dd>{[MODE_LABELS[analysisMode] || analysisMode, ...modeParts(shown)].join(', ')}</dd>
+                {activeModifiers.length ? <><dt>Modifiers</dt><dd>{activeModifiers.join(', ')}</dd></> : null}
               </dl>
               {searchOnly ? null : <EstimateAlert estimate={estimate} loading={estimating} prefilter={prefilterOn} />}
               {noDatabase ? <Alert type="warning" showIcon message="COD and MP disabled; only library and uploaded CIFs will be searched." /> : null}

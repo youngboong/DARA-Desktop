@@ -724,7 +724,7 @@ export function searchEmptyText(query, notDownloaded = 0) {
   return lines;
 }
 
-/** Miller indices of a line as the plot and the tables write them (plotLabels.mjs): "(311)", "(1 0 −2)"; null without them. */
+/** Miller indices of a line with crystallographic overbars (plotLabels.mjs): "(311)", "(102̄)"; null without them. */
 export function hklText(hkl) {
   if (!Array.isArray(hkl) || hkl.length !== 3 || !hkl.every(Number.isInteger)) return null;
   return millerText(...hkl);
@@ -732,7 +732,7 @@ export function hklText(hkl) {
 
 /** The selected phases with a line at a clicked peak (`explained_by` of a peak lookup), strongest first, at most three. */
 export const explainedRows = lookup => (lookup?.explained_by || []).slice(0, 3)
-  .map((item, index) => ({ key: `${item.source}|${index}`, source: item.source, formula: item.formula, hkl: hklText(item.hkl) }));
+  .map((item, index) => ({ key: `${item.source}|${index}`, source: item.source, formula: item.formula, hkl: hklText(item.hkl), hklRaw: item.hkl }));
 
 /**
  * The lines naming selected phases a new ranking could not bring back (`lost`: `{source, formula, reason}`,

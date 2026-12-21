@@ -352,7 +352,7 @@ export default function PeriodicTablePicker({
               type="button"
               className={`dara-pt-cell${isReq || (!showRequired && isAll) ? ' is-required' : isAll ? ' is-selected' : ''}`}
               style={{ gridRow: gridRow(row), gridColumn: col }}
-              title={`${name} (${state})${isAll ? ' · Right-click to remove' : ''}`}
+              title={`${name} (${state})${isAll ? ', right-click to remove' : ''}`}
               aria-label={`${name} (${symbol}), ${state}`}
               aria-pressed={state !== 'off'}
               data-symbol={symbol}

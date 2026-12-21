@@ -828,3 +828,69 @@ def test_create_identification_defaults_blank_user(server, monkeypatch):
         assert doc["user"] == "alice_os"
 
     asyncio.run(scenario())
+
+
+def test_build_submission_job_drops_identification_background_key(tmp_path):
+    from dara.server.api_router import build_submission_job
+    from dara.xrd import XYFile
+
+    pattern = XYFile(np.linspace(10.0, 50.0, 50), np.full(50, 100.0))
+    job = build_submission_job(
+        pattern,
+        "sample.xy",
+        analysis_mode="elemental",
+        elements='["Zn","O"]',
+        use_cod=True,
+        use_mp=False,
+        instrument_profile="Aeris-fds-Pixcel1d-Medipix3",
+        wavelength="Cu",
+        original_kwargs={
+            "search_kwargs": {
+                "instrument_profile": "Aeris-fds-Pixcel1d-Medipix3",
+                "wavelength": "Cu",
+                "background": {"method": "sonneveld_visser", "granularity": 20},
+            }
+        },
+    )
+    assert "background" not in job.function_kwargs["search_kwargs"]
+
+
+def test_phase_search_maker_filters_unknown_search_kwargs(tmp_path, monkeypatch):
+    from dara import jobs as jobs_mod
+    from dara.cif import Cif
+    from dara.xrd import XYFile
+
+    captured = {}
+
+    def fake_search_phases(**kwargs):
+        captured.update(kwargs)
+        return []
+
+    cif_path = tmp_path / "ZnO_186_(cod_1).cif"
+    cif_path.write_text(
+        "data_ZnO\n_cell_length_a 3.25\n_cell_length_b 3.25\n_cell_length_c 5.2\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 120\n"
+        "_symmetry_space_group_name_H-M 'P 63 m c'\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\nZn1 Zn 0.3333 0.6667 0\nO1 O 0.3333 0.6667 0.38\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(jobs_mod, "search_phases", fake_search_phases)
+    monkeypatch.chdir(tmp_path)
+    maker = jobs_mod.PhaseSearchMaker(run_final_refinement=False)
+    pattern = XYFile(np.linspace(10.0, 50.0, 50), np.full(50, 100.0))
+    maker.make.original(
+        maker,
+        xrd_data=pattern,
+        cifs=[Cif.from_file(cif_path)],
+        precursors=[],
+        elements=["Zn", "O"],
+        analysis_mode="elemental",
+        search_kwargs={
+            "instrument_profile": "Aeris-fds-Pixcel1d-Medipix3",
+            "wavelength": "Cu",
+            "background": {"method": "sonneveld_visser"},
+        },
+    )
+    assert "background" not in captured

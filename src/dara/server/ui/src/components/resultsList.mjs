@@ -236,7 +236,7 @@ const VERDICT_VIEW = {
   check: { text: 'Check', tone: 'review', title: 'Check recommended' },
   expert: { text: 'Expert review', tone: 'escalate', title: 'Expert review recommended' },
 };
-/** Verdict of a completed list row: `{text, tone, title}` (High · Check · Expert review · No fit), or null. */
+/** Verdict of a completed list row: `{text, tone, title}` (High, Check, Expert review, No fit), or null. */
 export function verdictView(entry) {
   if (entry?.state !== 'COMPLETED' || isIdentificationEntry(entry)) return null;
   const summary = entry.summary;

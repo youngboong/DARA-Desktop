@@ -115,7 +115,7 @@ export function stoppedRefinement(data) {
 }
 
 /** Status of an identification: its phases come from peak matching; a Rietveld fit verifies them. */
-export const NOT_VERIFIED = 'Peak matching only · not verified by a fit';
+export const NOT_VERIFIED = 'Peak matching only, not verified by a fit';
 
 /**
  * Line of a phase-agreement item (GET /task/{id}/phase-agreement): the other task is the Rietveld

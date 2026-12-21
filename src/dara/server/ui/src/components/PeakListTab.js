@@ -3,8 +3,9 @@ import Loadable from 'react-loadable';
 import { Alert, Button, InputNumber, Radio, Select, Spin, Table, Tooltip, Typography } from 'antd';
 import { DownloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { API, NOT_AVAILABLE, requestJson } from './QuickRefineProgress';
-import { anyValue, hklLabel, relIntensity } from './peakTable.mjs';
-import ChemicalFormula from './ChemicalFormula';
+import { anyValue, hklLabel, hklTokens, relIntensity } from './peakTable.mjs';
+import { hklPlotText } from './plotLabels.mjs';
+import ChemicalFormula, { HklIndex } from './ChemicalFormula';
 import { failureText, spacegroupOfPhase } from './versions.mjs';
 import { curveRangeText, curveText, instrumentQuery } from './instrumentCurve.mjs';
 import { FwhmCurveDialog } from './InstrumentFwhmCurve';
@@ -34,7 +35,7 @@ const FIT_NOTE_HELP = {
 // Why a peak has no FWHM of its own, beside the FWHM column (which holds numbers only).
 const noteColumn = key => ({ title: 'Note', key: 'note', sorter: (a, b) => String(a[key] ?? '').localeCompare(String(b[key] ?? '')),
   render: (_, row) => (row[key] ? <Tooltip title={FIT_NOTE_HELP[row[key]] || null}><Text type="secondary" className="dara-nowrap">{row[key]}</Text></Tooltip> : null) });
-const hklCell = value => <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{hklLabel(value) ?? <Text type="secondary">—</Text>}</span>;
+const hklCell = value => <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{value != null ? <HklIndex value={value} /> : <Text type="secondary">—</Text>}</span>;
 const QUIET_NOTE = 'Single-peak estimates; Rietveld phase sizes are the primary reported values.';
 const CONSTANT_NOTE = 'Constant instrument FWHM ignores 2θ dependence; sizes are approximate.';
 
@@ -469,7 +470,10 @@ function WilliamsonHallPlot({ entry }) {
   const labelOf = React.useContext(PhaseLabels);
   const xs = entry.points.map(point => point.x);
   const top = Math.max(...xs) * 1.05;
-  const data = [{ x: xs, y: entry.points.map(point => point.y), text: entry.points.map(point => hklLabel(point.hkl) ?? ''), type: 'scatter', mode: 'markers',
+  const data = [{ x: xs, y: entry.points.map(point => point.y), text: entry.points.map(point => {
+      const tok = hklTokens(point.hkl);
+      return tok ? hklPlotText(...tok.items.map(item => (item.overline ? -Number(item.text) : Number(item.text)))) : (hklLabel(point.hkl) ?? '');
+    }), type: 'scatter', mode: 'markers',
     error_y: { type: 'data', array: entry.points.map(point => point.y_err), visible: true, thickness: 1, width: 3, color: '#3f6c8f' },
     marker: { size: 7, color: '#3f6c8f' }, hovertemplate: 'hkl %{text}<br>4·sin θ %{x:.3f}<br>β·cos θ %{y:.5f} rad<extra></extra>' }];
   if (entry.intercept != null) {
@@ -520,7 +524,7 @@ function CalculatedReflections({ taskId, sel, active, widths = true, onFocusTwoT
       render: (_, row) => <ChemicalFormula formula={phaseText(row, labelOf)} /> },
     { title: <Tooltip title="Database-setting hkl (refined subgroup indices in brackets)"><span>hkl</span></Tooltip>, key: 'hkl',
       render: (_, row) => <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{row.hkl_database_setting
-        ? <>{hklLabel(row.hkl_database_setting)} <Text type="secondary">{hklLabel([row.h, row.k, row.l], true)}</Text></> : hklLabel([row.h, row.k, row.l])}</span> },
+        ? <><HklIndex value={row.hkl_database_setting} /> <Text type="secondary"><HklIndex value={[row.h, row.k, row.l]} brackets /></Text></> : <HklIndex value={[row.h, row.k, row.l]} />}</span> },
     { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
     { title: <Tooltip title={body.wavelength ? `Wavelength: ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
     { title: 'Intensity', dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },

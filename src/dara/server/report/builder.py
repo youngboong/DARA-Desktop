@@ -11,7 +11,7 @@ from html import escape
 import numpy as np
 
 from dara import known_phases
-from dara.miller import hkl_text
+from dara.miller import hkl_html, hkl_text
 from dara.server.report import html as H
 from dara.server.report.figures import fit_figure
 from dara.server.report.references import Citations
@@ -778,6 +778,25 @@ def _interpretation(entry: dict, anode) -> str:
     return "—"
 
 
+def _interpretation_html(entry: dict, anode) -> str:
+    """HTML interpretation of one classified unexplained peak with CSS overbars on negative hkl."""
+    attribution = entry.get("attribution")
+    if isinstance(attribution, dict):
+        parent = attribution.get("parent_two_theta")
+        hkl = attribution.get("parent_hkl") or []
+        line = (
+            f"{str(anode).capitalize()} Kβ" if attribution.get("type") == "kbeta" and anode
+            else "Kβ" if attribution.get("type") == "kbeta"
+            else "W Lα1"
+        )
+        label = _plain_label(str(attribution.get("parent_phase") or ""))
+        position = f" at {parent:.2f}°" if isinstance(parent, (int, float)) else ""
+        if hkl:
+            return f"{escape(line)} line of {escape(label)} {hkl_html(hkl)}{escape(position)}"
+        return escape(f"{line} line of {label}{position}")
+    return escape(_interpretation(entry, anode))
+
+
 def _unexplained_peaks_section(diagnostics, numbering: _Numbering | None = None) -> list[str]:
     """Significant and minor unexplained peaks; empty without classification data."""
     try:
@@ -798,7 +817,7 @@ def _unexplained_peaks_section(diagnostics, numbering: _Numbering | None = None)
                 escape(f"{100 * float(e['rel_height']):.1f}"),
                 escape(f"{float(e['snr']):.1f}"),
                 escape(str(e.get("class", ""))),
-                escape(_interpretation(e, anode)),
+                _interpretation_html(e, anode),
             ]
             for e in shown
         ]

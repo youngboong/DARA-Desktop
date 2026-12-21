@@ -24,13 +24,13 @@ export const HKL_APEX_DEG = 0.1;
 export const D_TICK_PX = 48;
 
 /**
- * Miller indices in plain text (tables, CSV, workspace): (110); a negative index takes a minus sign
- * (U+2212) and the indices are then spaced, as are indices above 9: (1 0 −2), (1 0 12).
+ * Miller indices in plain text (tables, notes, tooltips): crystallographic overbar via combining
+ * macron (U+0304), spaced only when an index has two digits: (110), (102̄), (1 0 12), (1̄0̄ 2 3).
  */
 export function hklText(h, k, l) {
   const values = [h, k, l].map(Number);
-  const spaced = values.some(value => value < 0 || value > 9);
-  return `(${values.map(value => (value < 0 ? `−${-value}` : String(value))).join(spaced ? ' ' : '')})`;
+  const spaced = values.some(value => Math.abs(value) > 9);
+  return `(${values.map(value => (value < 0 ? [...String(-value)].map(ch => `${ch}\u0304`).join('') : String(value))).join(spaced ? ' ' : '')})`;
 }
 
 /**
@@ -51,7 +51,7 @@ export function hklPlotText(h, k, l) {
  * and minus signs about 0.58 em, brackets and spaces 0.33 em (HTML tags from `hklPlotText` stripped).
  */
 export function hklLabelPx(text, fontPx = HKL_FONT_PX) {
-  const visible = String(text).replace(/<[^>]+>/g, '');
+  const visible = String(text).replace(/<[^>]+>/g, '').replace(/\u0304/g, '');
   return 3 + fontPx * [...visible].reduce((sum, char) => sum + (/[\d−]/.test(char) ? 0.58 : 0.33), 0);
 }
 

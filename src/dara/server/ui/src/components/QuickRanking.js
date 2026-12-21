@@ -4,7 +4,7 @@ import styled from 'styled-components';
 import { Alert, Button, Checkbox, Input, InputNumber, message, Popover, Progress, Radio, Select, Slider, Space, Spin, Switch, Table, Tag, Tooltip } from 'antd';
 import { ArrowLeftOutlined, CloseOutlined, DeleteOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, WarningOutlined, ZoomOutOutlined } from '@ant-design/icons';
 import { navigate } from 'gatsby';
-import ChemicalFormula from './ChemicalFormula';
+import ChemicalFormula, { HklIndex } from './ChemicalFormula';
 import PeriodicTablePicker from './PeriodicTablePicker.js';
 import UploadButton from './UploadButton';
 import { uploadLibraryCifs } from './libraryHelpers.mjs';
@@ -686,7 +686,7 @@ function PeakCandidates({ peak, lookup, rows, selected, onAdd, onPreview, onClos
       <Button type="text" size="small" icon={<CloseOutlined aria-hidden="true" />} aria-label="Close" onClick={() => onClose(true)} /></div>
     {explained.length && !peak.outside ? <p className="dara-qr-peak-none">{'Explained by '}
       {explained.map((item, index) => <React.Fragment key={item.key}>{index ? ', ' : ''}
-        <ChemicalFormula formula={item.formula} />{item.hkl ? ` ${item.hkl}` : ''}</React.Fragment>)}</p> : null}
+        <ChemicalFormula formula={item.formula} />{item.hkl ? <> <HklIndex value={item.hklRaw} /></> : ''}</React.Fragment>)}</p> : null}
     {content}
   </div>;
 }
@@ -801,7 +801,7 @@ const Workspace = styled.section`
     clip-path: inset(0); /* the dot of an item that starts a wrapped line falls outside: no line starts with one */
   }
   .dara-qr-context > span + span { position: relative; }
-  .dara-qr-context > span + span::before { content: '·'; position: absolute; right: calc(100% + 10px); color: var(--dara-text-hint); }
+  .dara-qr-context > span + span::before { content: ''; position: absolute; top: 50%; transform: translateY(-50%); right: calc(100% + 10px); width: 1px; height: 11px; background: var(--dara-border); }
   .dara-qr-context .dara-qr-file { font-weight: 600; }
   .dara-qr-context-label { color: var(--dara-text-secondary); }
   .dara-qr-head + * { margin-top: 8px; }
@@ -1705,7 +1705,7 @@ export default function QuickRankingWorkspace({
                 {previewRow
                   ? <><i className="dara-qr-preview-mark" style={{ borderColor: previewColor }} aria-hidden="true" />{'Preview '}
                     <b><ChemicalFormula formula={previewRow.formula} /></b>{`, ${previewRow.sourceLabel}`}</>
-                  : pointsEdit ? 'Drag points · click curve to add · Alt+click to delete' : null}
+                  : pointsEdit ? 'Drag points, click curve to add, Alt+click to delete' : null}
               </div>
               <span className="dara-qr-plot-key">
                 <span className="dara-qr-plot-key-item">
@@ -1721,7 +1721,7 @@ export default function QuickRankingWorkspace({
                 {pointsEdit ? <>
                   {(() => {
                     const issues = [pointsError, ...pointWarnings, ...(shownCurve?.error ? [shownCurve.error] : [])].filter(Boolean);
-                    return issues.length ? <Tooltip title={issues.join(' · ')}><WarningOutlined aria-label={issues.join(' ')}
+                    return issues.length ? <Tooltip title={issues.join('; ')}><WarningOutlined aria-label={issues.join(' ')}
                       style={{ color: pointsError ? 'var(--dara-fail)' : 'var(--dara-review)' }} /></Tooltip> : null;
                   })()}
                   <Tooltip title={pointsError || null}>

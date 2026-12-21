@@ -59,7 +59,7 @@ function HklBadge({ hkl, color }) {
     ({items.map((part, idx) => (
       <React.Fragment key={idx}>
         {spaced && idx > 0 ? '\u00A0' : null}
-        <span style={part.overline ? { textDecoration: 'overline' } : undefined}>{part.text}</span>
+        <span style={part.overline ? { display: 'inline-block', lineHeight: 0.9, borderTop: '1px solid currentColor' } : undefined}>{part.text}</span>
       </React.Fragment>
     ))})
   </span>;
@@ -803,7 +803,7 @@ export default function FigureExportDialog({
                               <span className="dara-figure-phase-dot" style={{ background: c.color }} aria-hidden="true" />
                               <HklBadge hkl={c.hkl} color={c.color} />
                               <span className="dara-figure-refl-phase">{c.phase_name}</span>
-                              <span className="dara-figure-refl-meta">{`${c.two_theta.toFixed(2)}° · ${c.rel_pct.toFixed(0)}%`}</span>
+                              <span className="dara-figure-refl-meta">{`${c.two_theta.toFixed(2)}°, ${c.rel_pct.toFixed(0)}%`}</span>
                             </button>;
                           })}
                         </div>

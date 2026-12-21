@@ -307,7 +307,7 @@ def visualize(
     relative = ", relative" if weight_fractions and len(weight_fractions) < len(plot_data.structs) else ""
 
     peak_data = result.peak_data
-    from dara.miller import FixedMetric, hkl_text, refined_lattice, space_group_number, usual_hkl
+    from dara.miller import FixedMetric, hkl_html, refined_lattice, space_group_number, usual_hkl
 
     max_y = max(observed + background)
     min_y_diff = min(diff)
@@ -360,7 +360,7 @@ def visualize(
             # the indices a paper writes, as in the report figures and the reflection list
             hkl = [usual_hkl(item, space_group_number(phase_name), metric) for item in listed]
             rows = [[*indices, value] for indices, value in zip(hkl, intensity)]
-            texts = [hkl_text(indices) for indices in hkl]
+            texts = [hkl_html(indices) for indices in hkl]
             if metric is not None:
                 # d of the refined cell, as the peak list prints it (d_source "lattice"); the tick's 2θ
                 # includes the specimen displacement, so Bragg's law on it gives another d

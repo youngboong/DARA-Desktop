@@ -198,7 +198,7 @@ class IdentificationDocument(MSONable):
         which are also marked under the pattern. No calculated curve or difference (no fit)."""
         import plotly.graph_objects as go
 
-        from dara.miller import hkl_text
+        from dara.miller import hkl_html
         from dara.plot import AXIS, FONT, GRID, PHASE_COLORS, TEXT, TEXT_SECONDARY
 
         fit = self.final_result
@@ -231,7 +231,7 @@ class IdentificationDocument(MSONable):
                 x=sx, y=sy, xaxis="x2", yaxis="y2", mode="lines", line=dict(color=colors[i], width=1.5),
                 name=label, legendgroup=phase["name"], showlegend=False, meta="reference-sticks",
                 customdata=[row for row in data for _ in range(3)],
-                text=[hkl_text(row[:3]) for row in data for _ in range(3)],
+                text=[hkl_html(row[:3]) for row in data for _ in range(3)],
                 hovertemplate=("2θ %{x:.4f}°<br>hkl %{text}"
                                "<br>Relative intensity: %{customdata[4]:.1f} %<extra>" + label + "</extra>"),
             ))

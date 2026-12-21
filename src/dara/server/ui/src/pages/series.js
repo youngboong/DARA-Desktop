@@ -807,7 +807,7 @@ function SeriesDetail({ id, onName }) {
       <div>
         <h1><Link to="/series/" style={{ fontWeight: 400 }}>Series</Link>{' › '}{data.name}</h1>
         <div className="dara-page-note" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 2 }}>
-          <span>{metaParts.join(' · ')}</span>
+          <span>{metaParts.join(', ')}</span>
           {data.sequential ? <Tooltip trigger={['hover', 'focus']} title="Each pattern starts from the refined phases and lattice parameters of the previous one.">
             <Tag color="blue" tabIndex={0} style={{ marginRight: 0, lineHeight: '18px' }}>Sequential</Tag>
           </Tooltip> : null}
@@ -830,11 +830,11 @@ function SeriesDetail({ id, onName }) {
       active ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <Progress percent={total ? Math.round((done / total) * 100) : 0} showInfo={false} style={{ flex: '1 1 160px', minWidth: 0, margin: 0 }} />
-          <Typography.Text style={{ whiteSpace: 'nowrap' }}>{`${done} / ${total} completed${failedCount ? ` · ${failedCount} failed or cancelled` : ''}`}</Typography.Text>
+          <Typography.Text style={{ whiteSpace: 'nowrap' }}>{`${done} / ${total} completed${failedCount ? `, ${failedCount} failed or cancelled` : ''}`}</Typography.Text>
         </div>
       ) : failedCount > 0 ? (
         <div className="dara-page-note" style={{ color: 'var(--dara-fail)' }}>
-          {`${done} / ${total} completed · ${failedCount} failed or cancelled`}
+          {`${done} / ${total} completed, ${failedCount} failed or cancelled`}
         </div>
       ) : null
     ) : null}
@@ -996,7 +996,7 @@ function SeriesList() {
         {
           title: 'Completed', key: 'completed', className: 'dara-num',
           sorter: (a, b) => (a.n_completed ?? 0) - (b.n_completed ?? 0),
-          render: (_, row) => `${row.n_completed ?? 0} / ${row.n_tasks ?? 0}${row.n_failed ? ` · ${row.n_failed} failed or cancelled` : ''}`,
+          render: (_, row) => `${row.n_completed ?? 0} / ${row.n_tasks ?? 0}${row.n_failed ? `, ${row.n_failed} failed or cancelled` : ''}`,
         },
         {
           title: 'Variable', dataIndex: 'unit',

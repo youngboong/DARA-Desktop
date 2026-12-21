@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, Button, Spin, Table, Tooltip, Typography } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { API, NOT_AVAILABLE, requestJson } from './QuickRefineProgress';
-import ChemicalFormula, { FormulaText } from './ChemicalFormula';
+import ChemicalFormula, { FormulaText, HklIndex } from './ChemicalFormula';
 import { failureText, spacegroupOfPhase } from './versions.mjs';
 import { cellQuery, cellText, parameterRows, peakCounts, shiftText, sigmaText } from './cellRefinement.mjs';
 import { hklLabel } from './peakTable.mjs';
@@ -30,7 +30,7 @@ const PARAMETER_COLUMNS = [
 ];
 
 const PEAK_COLUMNS = [
-  { title: 'hkl', dataIndex: 'hkl', render: (value, row) => <span style={{ whiteSpace: 'nowrap' }}>{hklLabel(row.hkl_database_setting || value)}</span> },
+  { title: 'hkl', dataIndex: 'hkl', render: (value, row) => <span style={{ whiteSpace: 'nowrap' }}><HklIndex value={row.hkl_database_setting || value} /></span> },
   { title: '2θ obs (°)', dataIndex: 'two_theta_obs', className: 'dara-num', render: value => angle(value) },
   { title: '2θ calc (°)', dataIndex: 'two_theta_calc', className: 'dara-num', render: value => angle(value) },
   { title: 'Δ (°)', dataIndex: 'delta', className: 'dara-num', render: value => angle(value) },

@@ -195,6 +195,8 @@ def html_to_docx(html: str, figure_png: bytes | None = None) -> bytes:
                         paragraph.add_run().add_break()
                     add_inline(paragraph, line, style, preserve)
                 return
+            if style.get("overline"):
+                text = "".join(ch if ch.isspace() else f"{ch}\u0304" for ch in text)
             run = paragraph.add_run(text)
             run.italic = style.get("italic") or None
             run.bold = style.get("bold") or None
@@ -219,6 +221,8 @@ def html_to_docx(html: str, figure_png: bytes | None = None) -> bytes:
             style["sup"] = True
         if "nw" in node.classes:
             style["nobreak"] = True
+        if re.search(r"text-decoration\s*:\s*overline", node.attrs.get("style") or "", re.I):
+            style["overline"] = True
         if "sub" in node.classes or "note" in node.classes:
             style["size"] = 9
         preserve = preserve or "notes" in node.classes

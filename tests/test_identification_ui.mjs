@@ -86,7 +86,7 @@ test('review marks of a matched phase: lattice shift of 1.0 % or more as printed
 
 {
   const { NOT_VERIFIED, agreementText } = await import('../src/dara/server/ui/src/components/identification.mjs');
-  assert.equal(NOT_VERIFIED, 'Peak matching only · not verified by a fit');
+  assert.equal(NOT_VERIFIED, 'Peak matching only, not verified by a fit');
   assert.equal(agreementText({ task_id: 9, agree: null, status: 'RUNNING' }, 'Rietveld'), 'Rietveld Task 9: running');
   assert.equal(agreementText({ task_id: 19, agree: null, status: 'READY' }, 'Rietveld'), 'Rietveld Task 19: queued');
   assert.equal(agreementText({ task_id: 18, agree: null, status: 'FIZZLED' }, 'Rietveld'), 'Rietveld Task 18: failed');

@@ -62,7 +62,7 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
       <div className="dara-caution-head">
         <span>
           <Text strong>{`Cautions (${items.length})`}</Text>
-          {inBanner ? <Text type="secondary">{` · ${inBanner} more in the summary above`}</Text> : null}
+          {inBanner ? <Text type="secondary">{` (${inBanner} more in the summary above)`}</Text> : null}
         </span>
         {actions && remedies.length >= 2 ? <Tooltip title={removeBlocked || 'Remove flagged phases and refine as a new version'}>
           <span><Button size="small" disabled={Boolean(removeBlocked)} onClick={() => setCleanUp(true)}>Remove flagged phases…</Button></span>

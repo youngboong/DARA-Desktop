@@ -288,7 +288,7 @@ function PlotSwitch({ label, ariaLabel = label, help, checked, onChange, spread 
   </Tooltip>;
 }
 
-const ANNOTATING_HINT = 'Click pattern to add label · drag to move · click label to edit/delete';
+const ANNOTATING_HINT = 'Click pattern to add label, drag to move, click label to edit/delete';
 const SCALE_OPTIONS = [
   { value: 'linear', label: 'Linear' },
   { value: 'sqrt', label: '√I' },
@@ -753,7 +753,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     : null;
   const residualButton = activeResidual ? <Tooltip
     title={residualIndex >= 0
-      ? `2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)}) · click for next`
+      ? `2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)}), click for next`
       : `Jump to largest residual: 2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)})`}>
     <Button size="small" icon={<AimOutlined aria-hidden />} onClick={jumpResidual}>
       {residualIndex >= 0 ? `Residual ${residualIndex + 1}/${residualPeaks.length}` : 'Max residual'}
@@ -784,7 +784,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   const hasDisplayMenu = wavelength > 0 || hasDiagnosticMarkers || annotations.length > 0 || Boolean(onDisplayChange);
   const hklSwitch = <PlotSwitch label="hkl" ariaLabel="hkl labels" help="hkl labels: Miller indices of the strongest visible reflections" checked={hklLabels}
     onChange={value => { setHklLabels(value); setYRange(null); }} />;
-  const helpText = `Drag: zoom · Shift/right-drag: pan · ${wheelNeedsCtrl ? 'Ctrl+wheel' : 'Wheel'}: zoom 2θ · Double-click: reset · Click legend: toggle phase${onPeakClick ? ' · Click peak: search (Shift: multi)' : ''} · ?: shortcuts`;
+  const helpText = `Drag: zoom; Shift/right-drag: pan; ${wheelNeedsCtrl ? 'Ctrl+wheel' : 'Wheel'}: zoom 2θ; Double-click: reset; Click legend: toggle phase${onPeakClick ? '; Click peak: search (Shift: multi)' : ''}; ?: shortcuts`;
   const helpId = `dara-plot-help-${compact ? 'inline' : identification ? 'ident' : 'ws'}`;
   const navigationHelp = <Tooltip trigger={['hover', 'focus']} open={helpOpen} onOpenChange={setHelpOpen} title={helpText}>
     <button type="button" className="dara-plot-help" aria-label="Plot navigation help" aria-describedby={helpId}
@@ -963,7 +963,7 @@ function PhaseIdentity({ reference, formulaHtml, metadata, compact = false, show
   const baseSecondary = [structure, spaceGroupLabel].filter(Boolean);
   const secondary = baseSecondary.length || dbNode ? <>
     {baseSecondary.map((item, index) => <React.Fragment key={index}>{index ? ', ' : ''}{item}</React.Fragment>)}
-    {dbNode ? <>{baseSecondary.length ? ' · ' : ''}{dbNode}</> : null}
+    {dbNode ? <>{baseSecondary.length ? ', ' : ''}{dbNode}</> : null}
   </> : null;
 
   return (
@@ -1567,7 +1567,7 @@ function RefinementParamsSidebar({
           const label = phaseLabel(phase);
           const wt = phaseDetails?.[phase]?.weight_percent;
           const tip = isRemoved ? `${label} (staged for removal)`
-            : `${label}${phaseDetails?.[phase]?.le_bail ? ' · Le Bail' : wt != null ? ` · ${Number(wt).toFixed(1)} wt%` : ''}`;
+            : `${label}${phaseDetails?.[phase]?.le_bail ? ', Le Bail' : wt != null ? `, ${Number(wt).toFixed(1)} wt%` : ''}`;
           return <div key={phase} className={`dara-ws-phase-item${isRemoved ? ' is-removed' : ''}`}>
             <Tooltip title={tip}>
               <span className="dara-ws-phase-name"><ChemicalFormula formula={label} /></span>
@@ -2238,7 +2238,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     : (shownSel === null ? (bestStandard !== undefined ? bestStandard : data.internal_standard) : (summary?.internal_standard ?? null));
   const shownLabel = selectionLabel(shownSel ?? 'best', { versions: store.versions, all_results: data.all_results }).split(' — ')[0];
   const shownIsAdopted = adoptedSel !== null && (shownSel === adoptedSel || (shownSel === null && adoptedSel === 'best'));
-  const summaryHeading = `Phases · ${[shownLabel.replace(/ \(automatic fit\)$/, ', automatic fit'), shownIsAdopted ? 'adopted' : null].filter(Boolean).join(', ')}`;
+  const summaryHeading = `Phases (${[shownLabel.replace(/ \(automatic fit\)$/, ', automatic fit'), shownIsAdopted ? 'adopted' : null].filter(Boolean).join(', ')})`;
   const shownRwp = shownSel === null ? data.final_result?.rwp
     : typeof shownSel === 'number' ? candidateRows.find(row => row.sel === shownSel)?.rwp
       : store.versions.find(item => `version:${item.version}` === shownSel)?.rwp;
@@ -2385,12 +2385,12 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}
         meta={data.identified_from ? <>
           <span>{'Refined from the identification '}<GuardedLink to={`/task/?id=${data.identified_from}`}>{`Task ${data.identified_from}`}</GuardedLink></span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true">|</span>
           <PhaseAgreement taskId={task_id} otherKind="Identification" deps={data.identified_from} bare /></>
           // Phases picked in the search-match workspace: one click back to it, with this pattern.
           : fromSearchMatch ? <>
             <span>Refined from a search-match</span>
-            <span aria-hidden="true">·</span>
+            <span aria-hidden="true">|</span>
             <GuardedLink to={`/?clone_task=${task_id}&search=1`}>Review matches</GuardedLink></> : null}>
         <Tooltip title={shownQuickCheck ? REFINE_ALL_FIRST : 'Download files for the displayed fit'} placement="left">
           <span><DownloadMenu taskId={task_id} selection={topSel}
@@ -3054,14 +3054,14 @@ function IdentificationPhaseTable({ phases, sizes, rir, onTellApart, busy }) {
           : null;
         const secondary = baseSecondary.length || dbNode ? <>
           {baseSecondary.map((item, index) => <React.Fragment key={index}>{index ? ', ' : ''}{item}</React.Fragment>)}
-          {dbNode ? <>{baseSecondary.length ? ' · ' : ''}{dbNode}</> : null}
+          {dbNode ? <>{baseSecondary.length ? ', ' : ''}{dbNode}</> : null}
         </> : null;
         return <>
           <span className="phase-identity" style={{ display: 'inline-flex', flexDirection: 'column', lineHeight: 1.35 }}>
             <span className="phase-identity-primary" style={{ fontWeight: 600 }}><ChemicalFormula formula={row.formula} /></span>
             {secondary ? <span className="phase-identity-secondary" style={{ fontSize: 'var(--dara-font-12)', color: 'var(--dara-text-secondary)' }}>{secondary}</span> : null}
           </span>
-          {marks.length ? <div className="dara-ident-verify">{marks.join(' · ')}</div> : null}
+          {marks.length ? <div className="dara-ident-verify">{marks.join(', ')}</div> : null}
           {row.alternatives?.length ? <div className="dara-ident-alt">
             <Tooltip title="Overlapping strong peaks; indistinguishable by peak matching"><span>Alternatives: </span></Tooltip>
             {row.alternatives.map((other, index) => <React.Fragment key={other.source}>{index ? ', ' : ''}
@@ -3296,7 +3296,7 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
       <span className="dara-ident-open">{NOT_VERIFIED}</span>
       <span>{phasesFoundText(phases)}</span>
       {/* Counts what the Peaks tab lists; the review tone stays for peaks the search-match left unexplained. */}
-      {status ? <span className={open.length ? 'dara-ident-open' : undefined}>{status}{unassigned ? <>{' · '}
+      {status ? <span className={open.length ? 'dara-ident-open' : undefined}>{status}{unassigned ? <>{', '}
         <Button type="link" size="small" onClick={showUnassigned}>{`${unassigned} unassigned`}</Button></> : null}</span> : null}
       {refined.length ? <span className="dara-ident-agreement">
         <PhaseAgreement taskId={task_id} otherKind="Rietveld" deps={refined.join()} fallbackIds={refined} />
@@ -3355,7 +3355,7 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
           </Descriptions.Item>
           {(data.elements || []).length ? <Descriptions.Item label="Elements">{data.elements.join(', ')}</Descriptions.Item> : null}
           {/* One span: the item is a flex box, which would drop the spaces around the dot. */}
-          <Descriptions.Item label="2θ range"><span>{twoThetaRange}{excludedRanges.length ? <>{' · '}
+          <Descriptions.Item label="2θ range"><span>{twoThetaRange}{excludedRanges.length ? <>{', '}
             <Tooltip title="Shaded in the plot; omitted from peak matching">
               <span>{`excluded ${excludedRanges.map(([lo, hi]) => `${lo}–${hi}°`).join(', ')}`}</span>
             </Tooltip></> : null}</span>

@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { anyValue, hklLabel, relIntensity } from '../src/dara/server/ui/src/components/peakTable.mjs';
 
-const minus = '−';
-// hkl as on the plot labels: a minus sign for negative indices, spaced then and above 9
+// hkl with crystallographic overbars (combining macron U+0304), spaced only for two-digit indices
 assert.equal(hklLabel('1 1 0'), '(110)');
-assert.equal(hklLabel('2 1 -1'), `(2 1 ${minus}1)`);
-assert.equal(hklLabel('-1 0 2'), `(${minus}1 0 2)`);
+assert.equal(hklLabel('2 1 -1'), '(211\u0304)');
+assert.equal(hklLabel('-1 0 2'), '(1\u030402)');
 assert.equal(hklLabel(' 0 16 2 '), '(0 16 2)');
-assert.equal(hklLabel([-1, 1, 0]), `(${minus}1 1 0)`);
-assert.equal(hklLabel([1, -1, 0], true), `[1 ${minus}1 0]`, 'subgroup indices in brackets');
+assert.equal(hklLabel([-1, 1, 0]), '(1\u030410)');
+assert.equal(hklLabel([1, -1, 0], true), '[11\u03040]', 'subgroup indices in brackets');
 // anything that is not three integers is shown as the server sent it
 assert.equal(hklLabel('1 0 -1 2'), '1 0 -1 2');
 assert.equal(hklLabel('110'), '110');

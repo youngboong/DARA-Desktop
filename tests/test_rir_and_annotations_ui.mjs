@@ -27,7 +27,7 @@ test('RIR rows carry RIR − Rietveld', () => {
   assert.deepEqual(rirRows(null), []);
   // the line's hkl as the tables and the plot write it
   assert.equal(lineText(body.phases[0]), '(101) 36.25°');
-  assert.equal(lineText({ line_hkl: '2 2 -1', line_two_theta: 29.2112 }), '(2 2 −1) 29.21°');
+  assert.equal(lineText({ line_hkl: '2 2 -1', line_two_theta: 29.2112 }), '(221\u0304) 29.21°');
   assert.equal(lineText({ line_hkl: '1 0 -1 2', line_two_theta: 30 }), '(1 0 -1 2) 30.00°', 'four indices as sent');
   assert.equal(lineText(incomplete.phases[1]), null);
   assert.equal(signedText(6.4), '+6.4');

@@ -76,12 +76,25 @@ def usual_hkl(hkl: tuple[int, int, int], number: int, lattice) -> tuple[int, int
 
 
 def hkl_text(indices) -> str:
-    """Miller indices in text for a person, the rule of the app (ui plotLabels.mjs ``hklText``): (110);
-    a negative index takes a minus sign (U+2212) and the indices are then spaced, as are indices above 9:
-    (2 2 −1), (1 0 10). The report figures bar a negative index instead; files for programs keep ASCII."""
+    """Miller indices in text for a person, using crystallographic overbars (combining macron U+0304):
+    (110), (221̄); indices are spaced only when an index has two digits: (1 0 10), (1̄0̄ 0 2).
+    Files for programs keep ASCII."""
     values = [int(value) for value in indices]
-    spaced = any(value < 0 or value > 9 for value in values)
-    return "(" + (" " if spaced else "").join(f"−{-value}" if value < 0 else str(value) for value in values) + ")"
+    spaced = any(abs(value) > 9 for value in values)
+    return "(" + (" " if spaced else "").join(
+        "".join(f"{ch}\u0304" for ch in str(-value)) if value < 0 else str(value) for value in values
+    ) + ")"
+
+
+def hkl_html(indices) -> str:
+    """Miller indices as HTML with CSS overline spans for negative indices, matching Plotly labels
+    and report HTML: (110), (10<span style="text-decoration:overline">4</span>); spaced only when an
+    index has two digits."""
+    values = [int(value) for value in indices]
+    spaced = any(abs(value) > 9 for value in values)
+    return "(" + (" " if spaced else "").join(
+        f'<span style="text-decoration:overline">{-value}</span>' if value < 0 else str(value) for value in values
+    ) + ")"
 
 
 def space_group_number(name: str) -> int:

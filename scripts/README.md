@@ -1,7 +1,7 @@
 # 내부 실행 및 개발 스크립트
 
 일반 사용자는 저장소 루트의 **START.cmd**만 실행합니다. Python은 미리 설치하지 않아도 됩니다.
-검증·데이터 준비 도구는 Optional(선택)이며 저장소 루트에서 실행합니다.
+검증/데이터 준비 도구는 Optional(선택)이며 저장소 루트에서 실행합니다.
 
 | 파일 | 용도 |
 | --- | --- |
@@ -12,7 +12,7 @@
 | `materials_project_key.ps1` | 최초 MP API 키 입력과 저장된 선택 재사용 |
 | `serve_workflow_qa.py` | 8899 포트의 합성 데이터 UI 검증 서버 |
 | `check_workflow_browser.mjs` | 위 검증 서버의 화면 흐름 확인; Node.js와 스크립트에 지정된 Chrome 설치 필요 |
-| `smoke_worker_controls.py` | 임시 DB에서 작업 완료·중단 확인 |
+| `smoke_worker_controls.py` | 임시 DB에서 작업 완료/중단 확인 |
 | `worker_fixture_job.py` | 작업 제어 검증에 사용하는 합성 작업 |
 | `filter_cod.py`, `filter_icsd.py` | 로컬 구조 DB에서 후보 색인을 재생성하는 유지보수 도구 |
 | `run_binary_reaction.py` | 논문 데이터 배치 분석; 로컬 ICSD 설정 필요 |

@@ -91,7 +91,7 @@ export function NameCell({
   </div>;
 }
 
-/** Verdict of a completed task (High · Check · Expert review · No fit · Identification); otherwise the job state. */
+/** Verdict of a completed task (High, Check, Expert review, No fit, Identification); otherwise the job state. */
 export function VerdictCell({ entry }) {
   const verdict = verdictView(entry);
   if (verdict) {
@@ -115,7 +115,7 @@ export function PhasesCell({ entry }) {
     <span className="dara-row-phases" tabIndex={0}>
       {amounts
         ? amounts.map((item, index) => <React.Fragment key={index}>
-          {index ? ' · ' : ''}<ChemicalFormula formula={item.text} />{item.amount ? ` ${item.amount}` : ''}</React.Fragment>)
+          {index ? ', ' : ''}<ChemicalFormula formula={item.text} />{item.amount ? ` ${item.amount}` : ''}</React.Fragment>)
         // A label is "formula, space group": phases are split by "; " so the comma stays inside one phase.
         : labels.map((item, index) => <React.Fragment key={index}>{index ? '; ' : ''}<ChemicalFormula formula={item} /></React.Fragment>)}
     </span>

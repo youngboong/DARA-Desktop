@@ -1,6 +1,7 @@
 import React from 'react';
 import { tidyFormula } from './composition.mjs';
 import { spaceGroupParts } from './versions.mjs';
+import { hklTokens } from './peakTable.mjs';
 
 // "P2_12_12_1", "Ia-3", "C12/c1", "P-3c1", "Pbcm" or a bare "P212121": a space-group symbol, not a
 // formula. Also one already written by formatSpaceGroup ("P2₁2₁2₁": subscript digits). A lattice letter,
@@ -34,6 +35,23 @@ export function SpaceGroupSymbol({ symbol }) {
     if (part.kind === 'bar') return <span key={index} style={OVERBAR}>{part.text}</span>;
     return <React.Fragment key={index}>{part.text}</React.Fragment>;
   })}</span>;
+}
+
+/** Miller indices with CSS overbars hugging negative digits (matches SpaceGroupSymbol). */
+export function HklIndex({ value, brackets = false }) {
+  if (value == null) return null;
+  const tokens = hklTokens(value);
+  if (!tokens) return <>{String(value)}</>;
+  const open = brackets ? '[' : '(';
+  const close = brackets ? ']' : ')';
+  return <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+    {open}{tokens.items.map((part, index) => (
+      <React.Fragment key={index}>
+        {tokens.spaced && index > 0 ? '\u00A0' : null}
+        {part.overline ? <span style={OVERBAR}>{part.text}</span> : part.text}
+      </React.Fragment>
+    ))}{close}
+  </span>;
 }
 
 /** A formula with its digits as subscripts: "Li2CO3" -> Li<sub>2</sub>CO<sub>3</sub>. Plain text in, nodes out.

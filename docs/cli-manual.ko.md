@@ -1,6 +1,6 @@
 # DARA 터미널(CLI) 및 자동화 사용 매뉴얼
 
-> 기준 버전: DARA Desktop **1.3.21** · 기본 단축어: **`xrd`** · 대상 환경: Windows PowerShell 5.1 / CMD / Linux·macOS bash  
+> 기준 버전: DARA Desktop **1.3.22** | 기본 단축어: **`xrd`** | 대상 환경: Windows PowerShell 5.1 / CMD / Linux, macOS bash  
 > 웹 UI 조작 설명서는 [manual-ko.pdf](../manual-ko.pdf)를 참고하세요.
 
 ---
@@ -9,9 +9,9 @@
 
 DARA CLI는 짧은 단축어 **`xrd`** 하나로 서버 실행, 상 동정, Rietveld 정밀화, 일괄 분석, 구조 라이브러리 관리를 모두 수행할 수 있습니다. (기존 `dara` 명령어도 동일한 별칭으로 계속 동작합니다.)
 
-### 1.1 Windows 설치형 앱(`DARA-Setup-1.3.21.exe`) 초기 설치 시 자동 설정 (권장)
+### 1.1 Windows 설치형 앱(`DARA-Setup-1.3.22.exe`) 초기 설치 시 자동 설정 (권장)
 
-- **1) 설치 마법사 실행**: `DARA-Setup-1.3.21.exe`를 실행합니다. 관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\DARA`)에 설치됩니다.
+- **1) 설치 마법사 실행**: `DARA-Setup-1.3.22.exe`를 실행합니다. 관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\DARA`)에 설치됩니다.
 - **2) Structure library 단계**: **Starter structures: elements, oxides, hydroxides & carbonates** (`essentials`, 97개 원소 COD `1,310`개 구조, 약 `19.8 MB` / 디스크 `47 MB`, MP 키 불필요)가 기본 체크되어 있습니다. 전체 68원소 COD+MP 추천 라이브러리가 필요하면 **Full recommended library**를 추가로 체크하세요.
 - **3) Select Additional Tasks 단계**: **Add the 'xrd' command-line shortcut to PATH** 항목이 **기본 체크**되어 있습니다. 설치가 끝나면 `%LOCALAPPDATA%\Programs\DARA\bin\xrd.cmd`가 생성되고 사용자 `PATH`에 자동 등록됩니다. (원하지 않을 때만 체크 해제하세요.)
 - **4) Materials Project API key 단계**: 선택 사항입니다. 입력하면 사용자 환경변수 `MP_API_KEY`에 저장되며, 건너뛰어도 COD와 `essentials` 팩은 정상 동작합니다.
@@ -22,9 +22,9 @@ where.exe xrd      # 예상 출력: C:\Users\<사용자>\AppData\Local\Programs\
 xrd --help         # 사용 가능한 명령: server, library, health, inspect, profiles, cancel, identify, run, batch, watch, status
 ```
 
-> **참고**: `xrd.cmd`는 사내 프록시·HTTPS 재서명 환경에서 `tools\certs\dara-ca-bundle.pem`이 존재하면 `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE`을 자동으로 설정합니다. 또한 앱 제거(Uninstall) 시 사용자 `PATH`에서 `%LOCALAPPDATA%\Programs\DARA\bin` 항목도 자동 삭제됩니다.
+> **참고**: `xrd.cmd`는 사내 프록시 및 HTTPS 재서명 환경에서 `tools\certs\dara-ca-bundle.pem`이 존재하면 `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `CURL_CA_BUNDLE`을 자동으로 설정합니다. 또한 앱 제거(Uninstall) 시 사용자 `PATH`에서 `%LOCALAPPDATA%\Programs\DARA\bin` 항목도 자동 삭제됩니다.
 
-### 1.2 이미 설치된 PC 수동 등록 · PowerShell 프로필 · 소스(`.venv`) / Linux·macOS
+### 1.2 이미 설치된 PC 수동 등록, PowerShell 프로필, 소스(`.venv`) / Linux, macOS
 
 설치 시 체크를 해제했거나 구버전에서 업데이트해 `xrd`가 잡히지 않을 때, 또는 소스 체크아웃(`.venv`)을 직접 쓸 때 아래 중 한 가지를 선택하세요.
 
@@ -45,9 +45,9 @@ Add-Content $PROFILE "`nfunction xrd { & 'C:\경로\DARA-Desktop\.venv\Scripts\x
 # 적용: . $PROFILE
 ```
 
-**소스 체크아웃 / 개발 환경 / Linux·macOS**:
+**소스 체크아웃 / 개발 환경 / Linux, macOS**:
 
-- 저장소 루트에서 `.\START.cmd -SetupOnly` 또는 `uv pip install -e .`를 실행하면 `pyproject.toml`의 `xrd = "dara.cli:main"` 설정에 따라 Windows는 `.venv\Scripts\xrd.exe`, Linux·macOS는 `.venv/bin/xrd`가 자동 생성됩니다.
+- 저장소 루트에서 `.\START.cmd -SetupOnly` 또는 `uv pip install -e .`를 실행하면 `pyproject.toml`의 `xrd = "dara.cli:main"` 설정에 따라 Windows는 `.venv\Scripts\xrd.exe`, Linux 및 macOS는 `.venv/bin/xrd`가 자동 생성됩니다.
 - 가상환경을 활성화하면 바로 `xrd`를 쓸 수 있습니다. 활성화 없이 쓰려면 bash/zsh 프로필에 `alias`를 등록하세요.
 
 ```bash
@@ -65,11 +65,11 @@ xrd --help
 | --- | --- | --- |
 | **서버 URL** | `--server` > 레시피 `server_url` > `$DARA_SERVER_URL` > `http://127.0.0.1:8898` | 다른 PC나 포트의 DARA 서버에 붙을 때만 지정 (`localhost`/`127.0.0.1`은 프록시 자동 우회) |
 | **MP API 키** | `MP_API_KEY` (사용자 환경변수 / 현재 셸) | Materials Project 구조 검색용 API 키 (생략 시 `--cod-only` 사용) |
-| **LAN 인증** | `--token` > `$DARA_API_TOKEN` (서버·클라이언트 동일 설정) | `--host 0.0.0.0` 원격 운영 시 선택적 Bearer / `X-API-Key` 인증 (`/api/health` 제외) |
+| **LAN 인증** | `--token` > `$DARA_API_TOKEN` (서버/클라이언트 동일 설정) | `--host 0.0.0.0` 원격 운영 시 선택적 Bearer / `X-API-Key` 인증 (`/api/health` 제외) |
 | **SDK 직접 호출** | `DaraClient()` 기본값 `http://127.0.0.1:8000` | Python 코드 하위 호환용; 웹 서버(`8898`) 연결 시 URL 명시 권장 |
 
 ```powershell
-# 다른 호스트·포트 서버에 연결하거나 MP 키를 현재 세션에만 지정할 때
+# 다른 호스트/포트 서버에 연결하거나 MP 키를 현재 세션에만 지정할 때
 $env:DARA_SERVER_URL = "http://192.168.0.10:8898"
 $env:MP_API_KEY = "여기에_MP_API_키"
 ```
@@ -81,7 +81,7 @@ export DARA_SERVER_URL="http://192.168.0.10:8898"
 
 ---
 
-## 02. 런처 · 서버 · 업데이터 명령어
+## 02. 런처, 서버, 업데이터 명령어
 
 ### 2.1 `xrd server` (웹 서버 직접 실행)
 
@@ -102,7 +102,7 @@ xrd server --host 127.0.0.1 --port 8898
 | `--mongodb_database` | `DARA_SERVER_MONGODB_DATABASE` | `dara_server` | MongoDB 데이터베이스 이름 |
 | `--mongodb_username` / `--mongodb_password` | `DARA_SERVER_MONGODB_USERNAME` / `_PASSWORD` | `null` | MongoDB 인증 정보 |
 
-> **참고**: `START.cmd`는 유휴 자동 종료(`DARA_IDLE_SHUTDOWN=1`)를 켜고 실행하지만, `xrd server` 직접 실행 시에는 꺼져 있어 터미널에서 `Ctrl+C`로 끌 때까지 상주합니다. (자동화·CLI 작업에 적합)
+> **참고**: `START.cmd`는 유휴 자동 종료(`DARA_IDLE_SHUTDOWN=1`)를 켜고 실행하지만, `xrd server` 직접 실행 시에는 꺼져 있어 터미널에서 `Ctrl+C`로 끌 때까지 상주합니다. (자동화 및 CLI 작업에 적합)
 
 ### 2.2 `START.cmd` / `start_dara_web.ps1` 스위치 (소스 체크아웃 전용)
 
@@ -118,7 +118,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start_dara_web.ps1 -
 | `-SetApiKey` | Materials Project(`MP_API_KEY`) 입력 창을 다시 열어 키 저장/교체 |
 | `-SkipApiKeySetup` | 첫 실행 시 MP 키 입력 창을 건너뜀 (`COD`만 사용 가능) |
 | `-NoUpdateCheck` | 시작 전 GitHub 최신 커밋 확인 생략 |
-| `-SetupOnly` | `.venv` · 의존성 · BGMN 점검만 수행하고 서버를 켜지 않고 종료 |
+| `-SetupOnly` | `.venv`, 의존성, BGMN 점검만 수행하고 서버를 켜지 않고 종료 |
 | `-Offline` | 네트워크 접속 없이 실행 (`UV_OFFLINE=1` 적용, BGMN 다운로드 불가) |
 | `-Reinstall` | `.venv`를 초기화(`uv venv --clear`)하고 패키지 재설치 |
 | `-StartupTimeoutSeconds <초>` | 서버 기동 대기 제한시간 (기본값 `180`) |
@@ -144,14 +144,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\update_dara.ps1 -Yes
 
 ## 03. 헤드리스 분석 CLI (`xrd identify`, `run`, `batch`, `watch`, `status`)
 
-모든 분석·운영 서브커맨드는 결과를 **JSON**으로 표준 출력(stdout)하며, `--out <파일>`로 저장하거나 `-q`(`--quiet`)로 화면 출력을 끌 수 있습니다.
+모든 분석 및 운영 서브커맨드는 결과를 **JSON**으로 표준 출력(stdout)하며, `--out <파일>`로 저장하거나 `-q`(`--quiet`)로 화면 출력을 끌 수 있습니다.
 
-### 3.0 서버 점검 · 파일 검사 · 작업 제어 명령
+### 3.0 서버 점검, 파일 검사, 작업 제어 명령
 
 ```powershell
-xrd health                                # 서버·워커 생존 및 인증 활성화 여부 확인
+xrd health                                # 서버/워커 생존 및 인증 활성화 여부 확인
 xrd profiles                              # 사용 가능한 장비 프로파일 목록 조회
-xrd inspect sample.xrdml                  # 파일 유효성 · 파장 · 프로파일 추천 · 품질 진단
+xrd inspect sample.xrdml                  # 파일 유효성, 파장, 프로파일 추천, 품질 진단
 xrd cancel 6                              # 대기/실행 중인 작업 취소
 ```
 
@@ -175,7 +175,7 @@ xrd cancel 6                              # 대기/실행 중인 작업 취소
 | `--profile <프로파일명>` | `identify`, `run`, `batch`, `watch` | 장비 프로파일 이름 (예: `Aeris-fds-Pixcel1d-Medipix3`) |
 | `--wavelength <값>` | `identify`, `run`, `batch`, `watch` | X선 선원(`Cu`, `Co`, `Cr`, `Fe`, `Mo`) 또는 **nm** 수치 (예: Cu = `0.15406`) |
 | `--confirm-wavelength` | `identify`, `run`, `batch`, `watch` | 파일 내 기록 파장과 다를 때도 확인 없이 진행 |
-| `--no-mp`, `--cod-only` | `identify`, `run`, `batch`, `watch` | Materials Project 미사용 (오프라인·`MP_API_KEY` 없는 장비 PC 필수) |
+| `--no-mp`, `--cod-only` | `identify`, `run`, `batch`, `watch` | Materials Project 미사용 (오프라인 및 `MP_API_KEY` 없는 장비 PC 필수) |
 | `--no-cod` | `identify`, `run`, `batch`, `watch` | COD 미사용 |
 | `--excluded <구간>` | `identify`, `run`, `batch`, `watch` | 피팅 제외 2θ 구간 (예: `"28-29.5,43-45"`) |
 | `--max-wait <초>` | `identify`, `run`, `batch`, `watch`, `status` | 완료 폴링 최대 대기 시간 |
@@ -220,7 +220,7 @@ xrd batch "data\anneal_series\*.xrdml" `
 
 전용 옵션:
 - `--mode {identification,elemental,reaction,known_mixture}`
-- `--per-file-chemistry`: 파일명에서 원소·화학식을 자동 추출(이종 시료 트레이용)
+- `--per-file-chemistry`: 파일명에서 원소 및 화학식을 자동 추출(이종 시료 트레이용)
 - `--external-id <ID>` / `--idempotency-key <키>`: 다중 파일 비순차 배치 시 파일별 멱등성 키 접미사 자동 부여
 - `--escalate`, `--follow-escalation` (`identification` 모드에서 사용)
 - `--sequential`: 온도/시간 시리즈를 이전 패턴의 정밀화 상으로 시드(Seed) 연동 (**최대 50개 파일**)
@@ -232,7 +232,7 @@ xrd batch "data\anneal_series\*.xrdml" `
 
 > **참고**: `.xrdml`, `.xy`, `.xye`, `.txt`, `.scn`, `.csv`, `.dat`, `.asc`, `.ras`, `.rasx`, `.brml`, `.raw`(RAW2)를 자동 인식합니다. (최신 Bruker `RAW4`/`RAW1`은 장비 SW에서 `.brml`/`.xy`로 내보내기 필요; Rigaku `.rasx` 감쇠기(attenuator) 계수 및 `.xrdml` `Mo` 아노드 자동 인식 지원; 다중 스캔 파일은 첫 스캔만 로드.)
 
-### 3.5 `xrd status` — 진행 중·완료 작업 조회
+### 3.5 `xrd status` — 진행 중/완료 작업 조회
 
 ```powershell
 xrd status 6 --wait --follow-escalation
@@ -246,8 +246,8 @@ xrd status --external-id "ROBOT-RUN-042" --wait --out status.json
 | 종료 코드 | 의미 | 자동화 파이프라인 처리 |
 | --- | --- | --- |
 | **`0`** | 모든 작업이 `COMPLETED`이며 `needs_human_review == false` (또는 `--no-wait` 제출 성공) | 다음 공정으로 자동 진행 |
-| **`1`** | 서버 오류, `FIZZLED` / `CANCELLED` / `FAILED` / `ERROR`, 또는 입력·접속 오류 | 재시도 또는 알림 후 중단 |
-| **`2`** | 분석은 완료되었으나 하나 이상의 작업이 `needs_human_review == true` | 사람이 웹 UI에서 검토·채택 필요 |
+| **`1`** | 서버 오류, `FIZZLED` / `CANCELLED` / `FAILED` / `ERROR`, 또는 입력/접속 오류 | 재시도 또는 알림 후 중단 |
+| **`2`** | 분석은 완료되었으나 하나 이상의 작업이 `needs_human_review == true` | 사람이 웹 UI에서 검토 및 채택 필요 |
 | **`3`** | `--wait` 없이 조회한 작업이 아직 `READY` / `QUEUED` / `RUNNING` / `CANCELLING` 진행 중 | 잠시 후 다시 `xrd status` 폴링 |
 
 ```powershell
@@ -262,7 +262,7 @@ switch ($LASTEXITCODE) {
 
 ### 3.7 `xrd watch` — 장비 드롭 폴더 자동 감시
 
-XRD 장비 SW가 저장하는 폴더를 감시하며, 파일 크기·수정시각이 `--settle` 초 이상 변하지 않고 잠금이 해제된 파일만 자동으로 제출합니다. 상태 파일(`.xrd-watch-state.json`)을 기록하므로 재시작해도 중복 제출되지 않습니다.
+XRD 장비 SW가 저장하는 폴더를 감시하며, 파일 크기와 수정시각이 `--settle` 초 이상 변하지 않고 잠금이 해제된 파일만 자동으로 제출합니다. 상태 파일(`.xrd-watch-state.json`)을 기록하므로 재시작해도 중복 제출되지 않습니다.
 
 ```powershell
 # 장비 공유 폴더를 2초 주기로 감시(신규 파일만, 파일 안정화 3초 대기, 파일명 기반 원소 추출)
@@ -327,7 +327,7 @@ auto_adopt_high: true
 
 ## 05. 오프라인 구조 라이브러리 관리 (`xrd library`)
 
-`xrd library`는 `python -m dara.structure_library`와 완전히 동일하게 동작하며, 서버가 꺼져 있어도 로컬 캐시 조회·다운로드·Bragg stick 사전 계산이 가능합니다.
+`xrd library`는 `python -m dara.structure_library`와 완전히 동일하게 동작하며, 서버가 꺼져 있어도 로컬 캐시 조회, 다운로드, Bragg stick 사전 계산이 가능합니다.
 
 ```powershell
 # 1) 제공 팩 목록 및 설명 확인
@@ -337,10 +337,10 @@ xrd library packs
 xrd library status --packs essentials --json
 xrd library status --packs recommended --json
 
-# 3) 다운로드 용량·시간 예상치 계산
+# 3) 다운로드 용량 및 시간 예상치 계산
 xrd library estimate --packs recommended --elements Li Co O
 
-# 4) 초기 스타터 팩(전 원소·이원 산화물·수산화물·탄산염, COD 전용) 또는 추천 팩 다운로드
+# 4) 초기 스타터 팩(전 원소, 이원 산화물, 수산화물, 탄산염, COD 전용) 또는 추천 팩 다운로드
 xrd library download --packs essentials --sources cod --workers 4
 xrd library download --packs recommended --elements Bi V --sources cod,mp --workers 4
 ```
@@ -351,9 +351,9 @@ xrd library download --packs recommended --elements Bi V --sources cod,mp --work
 
 ## 06. REST API 터미널 직접 호출 (PowerShell / curl)
 
-서버가 `http://127.0.0.1:8898`에서 동작 중일 때 브라우저 없이 모든 분석·Figure·보고서·내보내기 엔드포인트를 직접 호출할 수 있습니다. (대화형 API 문서: `http://127.0.0.1:8898/docs`)
+서버가 `http://127.0.0.1:8898`에서 동작 중일 때 브라우저 없이 모든 분석, Figure, 보고서, 내보내기 엔드포인트를 직접 호출할 수 있습니다. (대화형 API 문서: `http://127.0.0.1:8898/docs`)
 
-### 6.1 상태 확인 · 작업 조회 · CSV 다운로드
+### 6.1 상태 확인, 작업 조회, CSV 다운로드
 
 ```powershell
 # 서버 상태 및 작업 목록 확인
@@ -367,7 +367,7 @@ Invoke-WebRequest http://127.0.0.1:8898/api/task/6/observed-peaks.csv -OutFile t
 Invoke-WebRequest http://127.0.0.1:8898/api/task/6/cell-refinement.csv -OutFile task6_cell.csv
 ```
 
-### 6.2 고해상도 Figure · 편집 반영 Figure · 보고서 · 외부 포맷 내보내기
+### 6.2 고해상도 Figure, 편집 반영 Figure, 보고서, 외부 포맷 내보내기
 
 ```powershell
 # 1) 기본 Publication Figure 다운로드 (png | svg | pdf)
@@ -412,7 +412,7 @@ curl -X POST http://127.0.0.1:8898/api/submit \
 
 ## 07. Python SDK (`DaraClient`) 빠른 레퍼런스
 
-> `DaraClient()`는 하위 호환성 때문에 기본 URL이 `http://127.0.0.1:8000`입니다. `DARA.exe` · `START.cmd` · `xrd server`에 연결할 때는 `"http://127.0.0.1:8898"` 또는 `DARA_SERVER_URL` 환경변수를 지정하세요.
+> `DaraClient()`는 하위 호환성 때문에 기본 URL이 `http://127.0.0.1:8000`입니다. `DARA.exe`, `START.cmd`, `xrd server`에 연결할 때는 `"http://127.0.0.1:8898"` 또는 `DARA_SERVER_URL` 환경변수를 지정하세요.
 
 ```python
 from pathlib import Path
@@ -439,9 +439,9 @@ Path("batch_summary.csv").write_text(summaries_to_csv(results), encoding="utf-8"
 
 ---
 
-## 08. 개발 · 검증 · 정확도 벤치마크 · Windows 패키징
+## 08. 개발, 검증, 정확도 벤치마크, Windows 패키징
 
-### 8.1 UI 빌드 · 단위 테스트 · BGMN 점검
+### 8.1 UI 빌드, 단위 테스트, BGMN 점검
 
 ```powershell
 # BGMN 실행파일 존재 확인 (필요 시 다운로드, 오프라인 시 --offline)
@@ -477,12 +477,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_dist.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_dist.ps1 -SkipInstaller
 
 # 무인 설치 예시 (기본: xrd PATH 자동 등록 포함)
-Start-Process .\dist\DARA-Setup-1.3.21.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CLOSEAPPLICATIONS","/NOLIBRARY" -Wait
-Start-Process .\dist\DARA-Setup-1.3.21.exe -ArgumentList "/VERYSILENT","/NORESTART","/ESSENTIALS" -Wait
-Start-Process .\dist\DARA-Setup-1.3.21.exe -ArgumentList "/VERYSILENT","/NORESTART","/LIBRARY","/LIBRARYELEMENTS=Bi,V,O" -Wait
+Start-Process .\dist\DARA-Setup-1.3.22.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CLOSEAPPLICATIONS","/NOLIBRARY" -Wait
+Start-Process .\dist\DARA-Setup-1.3.22.exe -ArgumentList "/VERYSILENT","/NORESTART","/ESSENTIALS" -Wait
+Start-Process .\dist\DARA-Setup-1.3.22.exe -ArgumentList "/VERYSILENT","/NORESTART","/LIBRARY","/LIBRARYELEMENTS=Bi,V,O" -Wait
 
 # xrd PATH 등록 제외가 필요한 경우: /MERGETASKS="!addtopath"
-Start-Process .\dist\DARA-Setup-1.3.21.exe -ArgumentList "/VERYSILENT","/NORESTART","/NOLIBRARY",'/MERGETASKS="!addtopath"' -Wait
+Start-Process .\dist\DARA-Setup-1.3.22.exe -ArgumentList "/VERYSILENT","/NORESTART","/NOLIBRARY",'/MERGETASKS="!addtopath"' -Wait
 ```
 
 ---
@@ -498,4 +498,4 @@ Start-Process .\dist\DARA-Setup-1.3.21.exe -ArgumentList "/VERYSILENT","/NORESTA
 | **`Connection refused` (`127.0.0.1:8898`)** | `DARA.exe`, `START.cmd`, 또는 `xrd server`가 실행 중인지 확인하세요. 다른 포트를 쓴다면 `--server http://127.0.0.1:<포트>` 또는 `$env:DARA_SERVER_URL`을 지정하세요. |
 | **PowerShell 5.1에서 `&&` 문법 오류** | Windows PowerShell 5.1은 `&&`를 지원하지 않습니다. 세미콜론 `;`으로 연결하고 `$LASTEXITCODE`를 확인하세요. |
 | **`pytest` `[WinError 5]` 액세스 거부** | `--basetemp=<쓰기 가능한 임시 폴더>` 옵션을 함께 전달하세요. |
-| **데이터베이스 및 로그 위치** | 분석 DB/작업 체크포인트: `%USERPROFILE%\.dara-server` · 구조 라이브러리 캐시: `%USERPROFILE%\.dara` · 런처 로그: `<repo>\artifacts\launcher` 또는 `%LOCALAPPDATA%\DARA\logs` |
+| **데이터베이스 및 로그 위치** | 분석 DB/작업 체크포인트: `%USERPROFILE%\.dara-server` / 구조 라이브러리 캐시: `%USERPROFILE%\.dara` / 런처 로그: `<repo>\artifacts\launcher` 또는 `%LOCALAPPDATA%\DARA\logs` |

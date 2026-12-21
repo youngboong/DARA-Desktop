@@ -915,10 +915,25 @@ class PhaseSearchMaker(Maker):
         report_progress("Peak detection, reference screening and phase-combination search")
         screening_timeouts = candidate_cost.resolve_screening_timeouts(screening_timeout_s)
         runtime_report: dict = {}
+        _explicit_search_keys = {
+            "pattern_path",
+            "phases",
+            "screening_timeouts",
+            "screening_deadline",
+            "screening_priority",
+            "search_deadline",
+            "expansion_bgmn_timeout",
+            "search_report",
+        }
+        search_phase_kwargs = {
+            key: value
+            for key, value in search_kwargs.items()
+            if key in signature(search_phases).parameters and key not in _explicit_search_keys
+        }
         results = search_phases(
             pattern_path=pattern_path,
             phases=cif_paths,
-            **search_kwargs,
+            **search_phase_kwargs,
             screening_timeouts=screening_timeouts,
             screening_deadline=screening_deadline,
             screening_priority=(outcome.scores or None) if budget else None,

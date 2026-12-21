@@ -336,10 +336,11 @@ def test_report_lists_classified_unexplained_peaks(monkeypatch):
 
 
 def test_unexplained_peak_interpretation_writes_miller_indices_as_the_app():
-    from dara.server.report.builder import _interpretation
+    from dara.server.report.builder import _interpretation, _interpretation_html
 
     entry = {"attribution": {"type": "kbeta", "parent_phase": A, "parent_hkl": [2, 2, -1], "parent_two_theta": 36.0}}
-    assert _interpretation(entry, "Cu").endswith(" (2 2 −1) at 36.00°")
+    assert _interpretation(entry, "Cu").endswith(" (221\u0304) at 36.00°")
+    assert '<span style="text-decoration:overline">1</span>' in _interpretation_html(entry, "Cu")
     entry["attribution"]["parent_hkl"] = [1, 0, 1]
     assert _interpretation(entry, "Cu").endswith(" (101) at 36.00°")
 
@@ -765,6 +766,25 @@ def test_docx_export_of_a_report_with_trimmed_tables():
     assert headers[0] == ["Condition", "Value"]
     assert headers[1] == ["Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "DW", "Displacement (mm)"]
     assert len(headers[2]) == 7 and "Microstrain (%)" not in headers[2]
+
+
+def test_docx_export_preserves_overline_in_space_groups_and_hkl():
+    import io
+
+    from docx import Document
+
+    from dara.server.report.export import html_to_docx
+
+    sample = (
+        "<html><body>"
+        '<p><i>R</i><span style="text-decoration:overline">3</span><i>c</i></p>'
+        '<p>(22<span style="text-decoration:overline">1</span>)</p>'
+        "</body></html>"
+    )
+    document = Document(io.BytesIO(html_to_docx(sample)))
+    texts = [p.text for p in document.paragraphs]
+    assert "R3\u0304c" in texts
+    assert "(221\u0304)" in texts
 
 
 def test_rietveld_caption_mentions_shading_only_with_excluded_intervals():

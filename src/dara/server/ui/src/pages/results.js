@@ -650,7 +650,7 @@ function ResultsPage({ location }) {
           {hasNote ? (
             <span className="dara-page-note" aria-live="polite">
               {total !== null ? plural(total, 'task') : null}
-              {total !== null && paused ? ' · ' : null}
+              {total !== null && paused ? ', ' : null}
               {paused ? <>Updates paused <Button type="link" size="small" style={{ padding: 0, height: 'auto' }} onClick={reload}>Retry</Button></> : null}
             </span>
           ) : null}

@@ -2,7 +2,8 @@ import React from 'react';
 import { Alert, Button, Collapse, Spin, Table, Tooltip, Typography } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { API, NOT_AVAILABLE, requestJson } from './QuickRefineProgress';
-import ChemicalFormula, { FormulaText } from './ChemicalFormula';
+import ChemicalFormula, { FormulaText, HklIndex } from './ChemicalFormula';
+import { hklTokens } from './peakTable.mjs';
 import { failureText, spacegroupOfPhase } from './versions.mjs';
 import { rirWithheldText } from './identification.mjs';
 import { lineText, missingPhases, rirRows, signedText } from './rirView.mjs';
@@ -35,7 +36,10 @@ function RirTable({ taskId, sel, identification, phaseLabel = null }) {
     { title: 'Line used', key: 'line', render: (_, row) => {
       const text = lineText(row);
       if (!text) return <Text type="secondary">{row.note || 'no usable line'}</Text>;
-      return <span style={{ whiteSpace: 'nowrap' }}>{text}{row.scaled_from_strongest
+      const hklNode = hklTokens(row.line_hkl)
+        ? <HklIndex value={row.line_hkl} />
+        : (String(row.line_hkl).startsWith('(') ? String(row.line_hkl) : `(${row.line_hkl})`);
+      return <span style={{ whiteSpace: 'nowrap' }}>{hklNode} {Number(row.line_two_theta).toFixed(2)}°{row.scaled_from_strongest
         ? <Tooltip title={row.note || 'The strongest line is not clean: scaled from this line by the calculated relative intensities'}>
           <Text type="secondary"> (scaled)</Text></Tooltip> : null}</span>;
     } },

@@ -250,7 +250,7 @@ assert.equal(searchEmptyText('COD 1514113', 0).length, 1, 'an id is no formula')
 assert.equal(searchEmptyText('O', 0).length, 1, 'one capital is a symbol');
 // a clicked peak the selection explains says by which phase and line
 assert.equal(hklText([3, 1, 1]), '(311)');
-assert.equal(hklText([1, 0, -2]), '(1 0 −2)');
+assert.equal(hklText([1, 0, -2]), '(102\u0304)');
 assert.equal(hklText([10, 0, 2]), '(10 0 2)');
 assert.equal(hklText(null), null);
 assert.deepEqual(explainedRows({ explained_by: [{ source: 'cod:9005291', formula: 'Mn9.544Cr14.456O32', hkl: [3, 1, 1], two_theta: 35.461, intensity: 100 }] })

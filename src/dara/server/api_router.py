@@ -1616,6 +1616,7 @@ def build_submission_job(
             "instrument_profile": instrument_profile,
             "wavelength": wavelength,
         }}
+        search_kwargs.pop("background", None)  # identification-only key; search_phases does not accept it
         inherited_refine = dict(search_kwargs.get("refinement_params") or {})
         for key in ("wmin", "wmax", "excluded_ranges"):
             inherited_refine.pop(key, None)

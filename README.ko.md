@@ -59,7 +59,7 @@ Known-phase refinement에서는 적어 넣은 상을 함께 정밀화합니다. 
 
 ![결과 목록](docs/images/readme/results.png)
 
-목록에는 분석마다 판정, Rwp, GOF, 최종 상이 표시됩니다(채택한 피팅 기준이며, 채택 전에는 자동 피팅 기준입니다). 시료·파일 이름, 사용자, 상태, 판정으로 필터링할 수 있습니다. 여러 줄을 골라 패턴을 겹쳐 보거나 표 하나로 내보낼 수도 있습니다.
+목록에는 분석마다 판정, Rwp, GOF, 최종 상이 표시됩니다(채택한 피팅 기준이며, 채택 전에는 자동 피팅 기준입니다). 시료/파일 이름, 사용자, 상태, 판정으로 필터링할 수 있습니다. 여러 줄을 골라 패턴을 겹쳐 보거나 표 하나로 내보낼 수도 있습니다.
 
 ## 3. 결과 확인
 
@@ -82,7 +82,7 @@ Known-phase refinement에서는 적어 넣은 상을 함께 정밀화합니다. 
 
 ![보고서](docs/images/readme/report.png)
 
-**Download → Report → PDF + Word**를 누르면 논문 형식의 영문 보고서를 PDF와 편집 가능한 `.docx`로 받을 수 있습니다(**HTML**은 웹 페이지로 받습니다). 그 밖에 그림(**Figure…**: PNG 300·600 dpi, SVG, PDF, 폭 85·170 mm), CSV 표, Profex/BGMN·TOPAS·GSAS-II·HighScore용 프로젝트 파일도 제공합니다.
+**Download → Report → PDF + Word**를 누르면 논문 형식의 영문 보고서를 PDF와 편집 가능한 `.docx`로 받을 수 있습니다(**HTML**은 웹 페이지로 받습니다). 그 밖에 그림(**Figure…**: PNG 300/600 dpi, SVG, PDF, 폭 85/170 mm), CSV 표, Profex/BGMN, TOPAS, GSAS-II, HighScore용 프로젝트 파일도 제공합니다.
 
 ## 더 보기
 

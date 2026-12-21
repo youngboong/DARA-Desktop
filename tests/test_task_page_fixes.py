@@ -72,14 +72,17 @@ def test_usual_hkl_is_shared_by_plot_list_and_figures():
 
 
 def test_miller_index_text_is_the_rule_of_the_app():
-    """Text for a person writes Miller indices as the app does (plotLabels.mjs hklText): a minus sign
-    (U+2212), the indices spaced when one is negative or above 9."""
-    from dara.miller import hkl_text
+    """Text for a person uses crystallographic overbars (combining macron U+0304), spaced only for
+    two-digit indices; HTML output uses CSS overline spans."""
+    from dara.miller import hkl_html, hkl_text
 
-    assert hkl_text((2, 2, -1)) == "(2 2 −1)"
+    assert hkl_text((2, 2, -1)) == "(221\u0304)"
     assert hkl_text([1, 0, 1]) == "(101)"
     assert hkl_text([1, 0, 10]) == "(1 0 10)"
-    assert hkl_text("1 1 -2".split()) == "(1 1 −2)"  # the text of a peak-list row
+    assert hkl_text("1 1 -2".split()) == "(112\u0304)"  # the text of a peak-list row
+    assert hkl_text((-10, 0, 2)) == "(1\u03040\u0304 0 2)"
+    assert hkl_html((1, 0, -4)) == '(10<span style="text-decoration:overline">4</span>)'
+    assert hkl_html((-10, 0, -2)) == '(<span style="text-decoration:overline">10</span> 0 <span style="text-decoration:overline">2</span>)'
 
 
 def test_table_counts_unexplained_peaks_like_the_report():

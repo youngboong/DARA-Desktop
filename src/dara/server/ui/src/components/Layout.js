@@ -417,7 +417,7 @@ function Layout({ children, hasSider, title, current }) {
         <Helmet htmlAttributes={{ lang: 'en' }}>
           <meta charSet="utf-8" />
           <meta httpEquiv="X-UA-Compatible" content="chrome=1" />
-          {/* Short: the desktop window title shows the start ("Results | DARA", "Task 41 · … | DARA"). */}
+          {/* Short: the desktop window title shows the start ("Results | DARA", "Task 41 | DARA"). */}
           <title>{title ? `${title} | DARA` : 'DARA | XRD phase analysis'}</title>
           <link rel="icon" href={favicon} />
           <meta name="keywords" content="DARA, XRD, Rietveld refinement, phase identification" />

@@ -181,7 +181,7 @@ def build(blocks, target=TARGET):
                 story.append(PageBreak())
             story.append(Paragraph(payload, styles['page']))
         elif kind == 'bullet':
-            story.append(Paragraph(payload, styles['bullet'], bulletText='·'))
+            story.append(Paragraph(payload, styles['bullet'], bulletText='-'))
         elif kind == 'step':
             number, text = payload
             story.append(Paragraph(text, styles['step'], bulletText=f'{number}.'))
@@ -228,7 +228,7 @@ def build(blocks, target=TARGET):
         canvas.line(54, 45, A4[0] - 54, 45)
         canvas.setFont('Korean', 8)
         canvas.setFillColor(grey)
-        canvas.drawString(54, 30, 'DARA · 한글 사용 설명서')
+        canvas.drawString(54, 30, 'DARA - 한글 사용 설명서')
         canvas.drawRightString(A4[0] - 54, 30, str(doc.page))
         canvas.restoreState()
 

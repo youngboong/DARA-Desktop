@@ -9,13 +9,13 @@ import { buildRefinementView } from '../src/dara/server/ui/src/components/refine
 assert.equal(hklText(1, 1, 0), '(110)');
 assert.equal(hklText(3, 1, 1), '(311)');
 assert.equal(hklText(1, 0, 12), '(1 0 12)');
-// One notation app-wide (tables, plot labels, workspace): a negative index takes a minus sign (U+2212),
-// and the indices are then spaced, so (1 −1 0) never reads as a subtraction.
-assert.equal(hklText(-1, 0, 2), '(−1 0 2)');
-assert.equal(hklText(1, 0, -4), '(1 0 −4)');
-assert.equal(hklText(-10, 2, 3), '(−10 2 3)');
-assert.equal(hklText('2', '2', '-1'), '(2 2 −1)', 'numbers given as text');
-assert(!/[̀-ͯ<]/.test(hklText(-1, -1, -2)), 'no combining bar, no markup');
+// One notation app-wide (tables, plot labels, workspace): negative indices carry crystallographic overbars
+// (combining macron U+0304 in plain text), spaced only when an index has two digits.
+assert.equal(hklText(-1, 0, 2), '(1\u030402)');
+assert.equal(hklText(1, 0, -4), '(104\u0304)');
+assert.equal(hklText(-10, 2, 3), '(1\u03040\u0304 2 3)');
+assert.equal(hklText('2', '2', '-1'), '(221\u0304)', 'numbers given as text');
+assert(!/[<>]/.test(hklText(-1, -1, -2)) && /\u0304/.test(hklText(-1, -1, -2)), 'combining overbar, no markup');
 assert.equal(hklPlotText(1, 1, 0), '(110)');
 assert.equal(hklPlotText(1, 0, -4), '(10<span style="text-decoration: overline">4</span>)');
 assert.equal(hklPlotText(-10, 0, -2), '(<span style="text-decoration: overline">10</span> 0 <span style="text-decoration: overline">2</span>)');
@@ -147,7 +147,7 @@ const calcAt = (plot, x) => curveValueAt({ xs: plot.data[1].x, ys: plot.data[1].
 {
   // hklLabelPx: digits and minus signs 0.58 em, brackets and spaces 0.33 em, plus the 3 px gap.
   assert(Math.abs(hklLabelPx('(102)', 10) - (3 + 10 * (2 * 0.33 + 3 * 0.58))) < 1e-9);
-  assert(Math.abs(hklLabelPx(hklText(-1, 0, 2), 10) - (3 + 10 * (4 * 0.33 + 4 * 0.58))) < 1e-9);
+  assert.equal(hklLabelPx(hklText(-1, 0, 2), 10), hklLabelPx('(102)', 10), 'combining overbar adds no width');
   // Room above each label: the top is raised until the label fits inside the frame.
   const top = topForLabels([{ y: 100, px: 40 }, { y: 50, px: 40 }], [0, 105], 200);
   assert(Math.abs((top - 100) / top * 200 - 40) < 1e-9, 'the tallest label just fits');
