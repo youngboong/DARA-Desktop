@@ -1,12 +1,15 @@
 import asyncio
+import hmac
 import importlib
 import logging
 import multiprocessing
+import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from dara.server import peak_significance, presence
@@ -152,6 +155,23 @@ async def _count_requests(request, call_next):
         return await call_next(request)
     finally:
         peak_significance.REQUESTS_IN_FLIGHT -= 1
+
+
+@app.middleware("http")
+async def _enforce_api_token(request, call_next):
+    """Enforce optional Bearer / X-API-Key authentication for remote LAN API access."""
+    expected = (os.environ.get("DARA_API_TOKEN") or "").strip()
+    path = request.url.path
+    if expected and path.startswith("/api/") and path != "/api/health":
+        auth = request.headers.get("authorization") or ""
+        supplied = ""
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:].strip()
+        if not supplied:
+            supplied = (request.headers.get("x-api-key") or "").strip()
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            return JSONResponse({"detail": "Invalid or missing API token."}, status_code=401)
+    return await call_next(request)
 
 
 _OPTIONAL_ROUTERS = (

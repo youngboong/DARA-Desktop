@@ -91,6 +91,18 @@ def load_symmetrized_structure(
     return symmetrized_structure, spg
 
 
+def standardized_lattice(structure: Structure):
+    """Lattice of the standardized conventional cell of ``structure`` in its space group's own
+    setting: the cell ``cif2str`` writes (see ``load_symmetrized_structure``), so the one BGMN refines
+    or holds. A Materials Project CIF holds the primitive cell (spinel a = 5.98 Å, α = 60°). The
+    structure's own lattice when no symmetry is found.
+    """
+    try:
+        return SpacegroupAnalyzer(structure).get_refined_structure().lattice
+    except Exception:  # noqa: BLE001 - symmetry not found: the CIF's own cell
+        return structure.lattice
+
+
 def get_optimal_max_two_theta(
     peak_data: pd.DataFrame,
     fraction: float = 0.7,

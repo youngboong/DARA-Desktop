@@ -29,13 +29,22 @@ export function showUpdateTag(status) {
   return Boolean(status?.packaged && status.available && compareVersions(status.latest, status.current) === 1);
 }
 
+/** Label of the one-click update action inside Settings. */
+export function settingsUpdateLabel(status) {
+  if (isBusy(status)) {
+    return status?.state === 'downloading' ? `Updating app (${status.progress ?? 0}%)…` : 'Updating app…';
+  }
+  if (showUpdateTag(status)) return `Update app (${status.latest})`;
+  return 'Update app';
+}
+
 /** One line for the dialog: progress, the outcome of the check, or what went wrong. */
 export function updateStateText(status) {
-  if (!status) return 'Checking...';
+  if (!status) return 'Checking…';
   switch (status.state) {
-    case 'checking': return 'Checking...';
+    case 'checking': return 'Checking…';
     case 'downloading': return `Downloading ${status.progress ?? 0} %`;
-    case 'verifying': return 'Verifying...';
+    case 'verifying': return 'Verifying…';
     case 'installing': return 'Installing: DARA will close and reopen';
     case 'error': return status.error || 'The update failed.';
     default: break;
@@ -43,6 +52,25 @@ export function updateStateText(status) {
   if (status.available) return `DARA ${status.latest} is available (you have ${status.current}).`;
   if (status.error) return status.error;
   return status.current ? `DARA ${status.current} is up to date` : 'The installed version could not be read.';
+}
+
+/** Release notes (GitHub markdown) as plain lines: marks dropped, link texts kept; still shown as text, never as HTML. */
+export function plainNotes(text) {
+  return String(text ?? '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split(/\r?\n/)
+    .filter(line => !/^\s*(```|~~~)/.test(line) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) // code fences, rules
+    .map(line => line
+      .replace(/^\s{0,3}#{1,6}\s+/, '')
+      .replace(/^(\s*)>\s?/, '$1')
+      .replace(/^(\s*)[-*+]\s+/, '$1• ')
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/<(https?:[^>\s]+)>/g, '$1')
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/`([^`]*)`/g, '$1'))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /** A refused install (HTTP 409): its message and whether "Update anyway" may retry with force=1. */

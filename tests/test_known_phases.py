@@ -96,6 +96,29 @@ def test_trial_outcomes_have_their_own_reasons_and_texts():
     assert kp.not_detected_text(empty[0]) == "ZnO: not detected (no phase combination fitted the pattern)"
 
 
+def test_a_listed_phase_that_fits_as_well_as_a_kept_one_is_not_distinguishable():
+    # "Resolve via Rietveld" of two spinel records: both candidate fits reach Rwp 2.64 %
+    spinel, mn_cr, cr = "Mn9.544Cr14.456O32_227_(cod_9005291)", "MnCr2O4_227_(cod_9012051)", "Cr2O3_167_(cod_2)"
+    groups = [kp.Group("Mn9.544Cr14.456O32", (spinel,)), kp.Group("MnCr2O4", (mn_cr,))]
+    report = kp.known_phase_report(groups, {spinel: 1.0}, {mn_cr: ("no_unexplained_peaks", None)})
+    final = ([spinel], 2.6431)
+    kept, other = kp.with_same_fit(report, final, [([spinel], 2.6431), ([mn_cr], 2.6402)])
+    assert kept == report[0] and (other["reason"], other["alternative"]) == ("same_fit", "Mn9.544Cr14.456O32")
+    assert kp.not_detected_text(other) == (
+        "MnCr2O4: not distinguishable from Mn9.544Cr14.456O32 with this pattern (same fit quality)"
+    )
+    assert report[1]["reason"] == "no_unexplained_peaks"  # the stored report is not changed
+    # tolerance: within 1 % of the adopted Rwp (2.64 % -> 0.026)
+    assert kp.with_same_fit(report, final, [([mn_cr], 2.6431 * 1.011)])[1] == report[1]
+    assert kp.same_fit_alternative("MnCr2O4", final, [([mn_cr], 2.6431 * 1.009)]) == spinel
+    # instead of one kept phase, the other phases the same (by formula): Q is the replaced one
+    two = ([spinel, cr], 5.0)
+    assert kp.same_fit_alternative("MnCr2O4", two, [([mn_cr, "Cr2O3_167_(cod_9)"], 5.02)]) == spinel
+    assert kp.same_fit_alternative("MnCr2O4", two, [([mn_cr, spinel, cr], 5.0)]) is None  # in addition
+    assert kp.same_fit_alternative("MnCr2O4", two, [([mn_cr], 5.0)]) is None  # replaces two phases
+    assert kp.same_fit_alternative("MnCr2O4", ([], None), [([mn_cr], 5.0)]) is None  # no adopted fit
+
+
 def test_screening_report_exposes_the_single_phase_rwp_of_every_reference(monkeypatch):
     from dara.search import tree
 
@@ -207,6 +230,27 @@ def test_report_states_missing_phases_and_the_mp_fallback():
     assert "La(OH)3: structure taken from Materials Project (no COD structure)." in text
     # an adopted re-refinement is not the automatic fit the summary describes
     assert "ZrO2" not in " ".join(_known_phase_notes(document, False))
+
+
+def test_report_says_when_a_listed_phase_fits_as_well_as_a_kept_one():
+    from dara.server.report.builder import _known_phase_notes
+
+    spinel, mn_cr = "Mn9.544Cr14.456O32_227_(cod_9005291)", "MnCr2O4_227_(cod_9012051)-0"
+
+    def fit(name, rwp):
+        return [], SimpleNamespace(lst_data=SimpleNamespace(phases_results={name: None}, rwp=rwp))
+
+    results = [fit(spinel, 2.6431), fit(mn_cr, 2.6402)]  # task 9: C1 and C2, both Rwp 2.64 %
+    document = SimpleNamespace(
+        search_summary={"known_phases": [
+            {"formula": "Mn9.544Cr14.456O32", "status": "refined", "phases": [spinel]},
+            {"formula": "MnCr2O4", "status": "not_detected", "removed_weight_percent": None, "reason": "no_unexplained_peaks"},
+        ]},
+        final_result=results[0][1], results=results, candidate_summary=None,
+    )
+    text = " ".join(_known_phase_notes(document, True))
+    assert "MnCr2O4: not distinguishable from Mn9.544Cr14.456O32 with this pattern (same fit quality)." in text
+    assert "not detected" not in text
 
 
 def test_known_mode_warning_names_the_materials_project_instead_of_suggestions(monkeypatch):

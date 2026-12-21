@@ -80,6 +80,11 @@ def test_treated_pattern_endpoints(loaded):  # noqa: F811
     data = np.loadtxt(response.body.decode().splitlines()[1:])
     net = np.asarray(loaded.plot_data.y_obs) - np.asarray(loaded.plot_data.y_bkg)
     assert np.allclose(data[:, 1], smooth(net, 7), atol=1e-4)
+    # the plot's treated curve is in the measured file's units, as the fit plot draws the observed (P28)
+    from dara.export.pattern_data import BGMN_DIA_OFFSET
+
+    plotted = asyncio.run(api_router.task_pattern_treated(5, None, False, 7))["intensity"]
+    assert np.allclose(plotted, smooth(np.asarray(loaded.plot_data.y_obs) - BGMN_DIA_OFFSET, 7))
     for args in ((True, 4), (False, 27)):
         with pytest.raises(HTTPException) as error:
             asyncio.run(api_router.task_pattern_treated(5, None, *args))

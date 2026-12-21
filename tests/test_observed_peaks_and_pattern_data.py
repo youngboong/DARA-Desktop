@@ -33,6 +33,16 @@ def test_observed_peaks_are_assigned_within_tolerance():
     assert rows[2]["hkl"] == "2 1 1"
 
 
+def test_a_peak_without_a_usable_profile_fit_has_no_relative_intensity():
+    # the strongest found peak is a failed fit (a broad feature): it is neither shown nor the reference
+    fits = [{"fit_note": None, "fwhm_deg": 0.1}, {"fit_note": "fit failed"}, {"fit_note": "too weak"},
+            {"fit_note": "overlapped"}]
+    rows = observed_peak_rows(_frame([20.0, 30.0, 40.0, 50.0], [50.0, 400.0, 5.0, 25.0]), [], wavelength="Cu", profiles=fits)
+    assert [row["intensity_rel_percent"] for row in rows] == [100.0, None, None, 50.0]
+    assert [row["intensity"] for row in rows] == [50.0, 400.0, 5.0, 25.0]  # the found intensity stays
+    assert all("rel_height_percent" in row and row["rel_height_percent"] is None for row in rows)
+
+
 def test_assignment_window_is_the_calculated_fwhm_when_wider_than_0_1_deg():
     reflections = peak_rows(_refinement([30.0]), wavelength="Cu")  # FWHM 0.30
     rows = observed_peak_rows(_frame([30.25, 30.4], [1.0, 1.0]), reflections, wavelength="Cu")

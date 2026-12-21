@@ -1,6 +1,7 @@
 import React from 'react';
 import { message } from 'antd';
 import { API } from './QuickRefineProgress';
+import { failureText } from './versions.mjs';
 
 // One list per task, shared by every plot of the task on the page (preview and fit workspace).
 const lists = new Map();
@@ -43,11 +44,11 @@ export default function useTaskAnnotations(taskId) {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${response.status}`);
+        throw new Error(typeof body.detail === 'string' ? body.detail : '');
       }
     } catch (failure) {
       publish(taskId, previous);
-      message.error(`The annotation could not be saved: ${failure.message}`);
+      message.error(`The annotation could not be saved. ${failureText(failure, 'Try again.')}`);
     }
   }, [taskId]);
   return [list, save];

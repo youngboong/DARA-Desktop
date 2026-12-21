@@ -14,7 +14,7 @@ This is a Windows desktop edition of [CederGroupHub/dara](https://github.com/Ced
 It adds a one-click installer and a web interface built for checking results, not only producing
 them.
 
-![Result page: verdict, candidate fits and the refined pattern](docs/images/readme/result.png)
+![Result page: verdict, fits and the refined pattern](docs/images/readme/result.png)
 
 ## Start
 
@@ -44,18 +44,24 @@ Drop the measured file, then say what the sample is.
 
 - **File formats**: `.xrdml` (wavelength and instrument are read from the file), `.xy`, `.xye`,
   `.txt`, `.csv`, `.dat`, `.asc`, `.scn`, `.ras`, `.rasx`, `.brml`, `.raw`.
-- **Elements and formulas** are filled from the file name when it contains them
-  (`Li2CO3-ZrO2_900C.xrdml`).
-- **The Run panel** shows how many reference structures will be tried and how long that should
-  take, before you submit.
+- **Elements and formulas** are filled from the file name when it contains them and the fields are
+  empty (`Li2CO3-ZrO2_900C.xrdml`; Known-phase refinement only offers the formulas). In Reaction
+  check the temperature is filled too (900 °C here). A file that replaces another replaces them,
+  typed ones included, when its name contains a chemistry.
+- **The Run card** sums up what will run. In the Rietveld modes it warns before you start when the
+  run is expected to take long, with the number of reference structures and how to shorten it.
 
 Choose the analysis mode by what you already know:
 
 | Mode | Use it when | You enter |
 | --- | --- | --- |
-| **Phase identification** | You do not know which phases formed. | The elements in the sample |
+| **Search-match** (default) | You want to see in seconds which database phases match the peaks; no amounts. | The elements in the sample |
+| **Rietveld phase search** | You do not know which phases formed and want them with their amounts. | The elements in the sample |
 | **Known-phase refinement** | You know the phases and want their amounts: synthesis yield, residual precursor, batch checks, a firing series. | The phase formulas |
 | **Reaction check** | You fired precursors and want to see which products appeared. | Precursors, temperature, atmosphere |
+
+Elements typed in or read from the file name define the chemical system searched. In **Search-match**,
+clicking a selected element in the **Periodic table** marks it **Required** so only phases containing it are kept.
 
 In Known-phase refinement the phases you list are refined together, one structure per formula and space
 group: polymorphs of one formula (anatase and rutile TiO2) can both be in the fit, while several records
@@ -63,17 +69,17 @@ of the same structure type collapse to the best one. A phase stays in the fit on
 is refit without it, and a listed phase the search did not pick is tried by adding it. Otherwise it is
 reported as not detected, never dropped silently. A formula with no COD
 structure is taken from Materials Project for that run. A finished result's exact structures can be
-applied to other files (**⋯ → Use these phases for other files…**), so a series is quantified with
+applied to other files (**⋯ → Apply phase set to files…**), so a series is quantified with
 the same references throughout.
 
 **Instrument profile.** Pick the profile that matches your diffractometer. If none does, use
 **Register profile… → Instrument setup** and enter the datasheet values: goniometer radius, slits,
 Soller angles and detector. DARA computes the profile from them in a few minutes. A profile is not
-a calibration: check it against a standard (Si, LaB₆) before you trust sizes or strain. **Calibrate with a
-standard…** fits the detector width (DetW) of such a profile to a measured Si, LaB₆ or Al₂O₃
-pattern and saves the result as a new profile.
+a calibration: check it against a standard (Si, LaB₆) before you trust sizes or strain. **Calibrate
+profile…** fits such a profile to a measured LaB₆, Si or Al₂O₃ pattern and saves the result as a new
+profile; the original stays unchanged.
 
-**Series.** Turn on **Submit as a series** to send 2 to 50 patterns with the same settings. The
+**Series.** Drop 2 to 50 patterns and switch on **Series** to run them with the same settings. The
 Series page plots phase fractions, lattice parameters and fit quality against the variable in the
 file names (temperature, time).
 
@@ -81,24 +87,25 @@ file names (temperature, time).
 
 ![Results list](docs/images/readme/results.png)
 
-The list shows the best Rwp, GOF, final phases and the verdict of every analysis. Filter by sample
-or file name, or by user. Select several rows to overlay their patterns or export one table.
+The list shows the verdict, Rwp, GOF and final phases of every analysis (of the adopted fit, or of
+the automatic fit until you adopt one). Filter by sample or file name, by user, by status or by
+verdict. Select several rows to overlay their patterns or export one table.
 
 ## 3. Check the result
 
-The result page puts the verdict first, then the candidate fits, then the pattern.
+The result page puts the verdict first, then the fits, then the pattern.
 
 | Verdict | Meaning | What to do |
 | --- | --- | --- |
-| **High** | Every phase passes every check. | Use the result. |
-| **Check** | Usable, with one or two things to look at: an ambiguous phase, two to four unexplained peaks, a near-duplicate structure. | Read the listed reasons. |
-| **Expert** | Not to be used as it is: weak evidence for a main phase, many unexplained peaks, a failed refinement, Rwp above 25 %. | Have someone who knows the system review it. |
+| **High confidence** (High in the list) | Every phase passes every check. | Use the result. |
+| **Check recommended** (Check) | Usable, with one or two things to look at: an ambiguous phase, one to three significant unexplained peaks, a near-duplicate structure. | Read the listed reasons. |
+| **Expert review recommended** (Expert review) | Not to be used as it is: weak evidence for a phase of 5 wt% or more, four or more significant unexplained peaks, a failed refinement, Rwp above 25 %. | Have someone who knows the system review it. |
 
 Each phase also gets its own verdict (Confident, Ambiguous, Weak evidence) with the reasons. The
 rules are in [docs/user-guide/results-confidence.md](docs/user-guide/results-confidence.md).
 
-- **Candidates**: DARA keeps several phase combinations that fit about equally well (C1, C2, …).
-  Click one and the whole page shows that fit. **Compare fits** puts two side by side.
+- **Fits**: DARA keeps several phase combinations that fit about equally well (C1, C2, …).
+  Click one to show its fit. **Compare fits** puts two side by side.
 - **Unexplained peaks** are marked on the pattern and graded significant, minor, instrument or
   noise.
 - **Fit workspace**: add, remove or swap a phase and refine again. Each attempt is saved as a
@@ -109,9 +116,10 @@ rules are in [docs/user-guide/results-confidence.md](docs/user-guide/results-con
 
 ![Report](docs/images/readme/report.png)
 
-**Download → Report (PDF + Word)** gives a paper-style report in English as a PDF and an editable
-`.docx`. Other downloads: PNG (600 dpi) and SVG figures, CSV tables, and project files for
-Profex/BGMN, TOPAS, GSAS-II and HighScore.
+**Download → Report → PDF + Word** gives a paper-style report in English as a PDF and an editable
+`.docx` (**HTML** gives it as a web page). Other downloads: figures (**Figure…**: PNG at 300 or
+600 dpi, SVG or PDF, 85 or 170 mm wide), CSV tables, and project files for Profex/BGMN, TOPAS,
+GSAS-II and HighScore.
 
 ## More
 

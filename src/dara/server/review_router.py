@@ -10,8 +10,6 @@ import asyncio
 import json
 import math
 import re
-import threading
-from collections import OrderedDict
 from datetime import datetime, timezone
 from html import escape
 from typing import Annotated, Literal, Optional
@@ -405,9 +403,10 @@ async def download_report_bundle(
             fit_figure,
             refinement, fmt="png", dpi=300, width_mm=170,
             excluded_ranges=(meta.get("refinement_params") or {}).get("excluded_ranges"),
-            counts_like=_counts_like(document), hkl_labels=hkl is True, annotations=task.get("annotations"),
+            counts_like=_counts_like(document), hkl_labels=hkl is True,
+            peaks="hkl" if hkl is True else "none",
+            annotations=task.get("annotations"),
             radiation=figure_radiation(document),
-            references=_identification_references(document, refinement, task_uuid=task.get("uuid")),
         )
     except Exception:  # noqa: BLE001 - the Word file is written without the figure
         figure_png = None
@@ -435,9 +434,6 @@ async def download_report_bundle(
 
 
 _FIGURE_MEDIA = {"png": "image/png", "svg": "image/svg+xml", "pdf": "application/pdf"}
-_IDENT_REF_CACHE_LOCK = threading.Lock()
-_IDENT_REF_CACHE: "OrderedDict[tuple[str, float, float], dict]" = OrderedDict()
-_IDENT_REF_CACHE_MAX = 32
 
 
 def figure_radiation(document) -> str | None:
@@ -447,37 +443,8 @@ def figure_radiation(document) -> str | None:
     return radiation_text((getattr(document, "search_kwargs", None) or {}).get("wavelength"))
 
 
-def _identification_references(document, refinement, *, task_uuid: str | None = None) -> dict | None:
-    """Reference strips of an identification's figure; ``None`` for a Rietveld fit."""
-    if getattr(refinement.plot_data, "y_calc", None) is not None:
-        return None
-    cache_key = None
-    if task_uuid:
-        try:
-            x = np.asarray(refinement.plot_data.x, dtype=float)
-            finite = x[np.isfinite(x)]
-            if finite.size:
-                cache_key = (str(task_uuid), round(float(finite.min()), 2), round(float(finite.max()), 2))
-        except Exception:  # noqa: BLE001
-            cache_key = None
-    if cache_key is not None:
-        with _IDENT_REF_CACHE_LOCK:
-            cached = _IDENT_REF_CACHE.get(cache_key)
-            if cached is not None:
-                _IDENT_REF_CACHE.move_to_end(cache_key)
-                return cached
-    refs = figure_references(document, refinement)
-    if cache_key is not None:
-        with _IDENT_REF_CACHE_LOCK:
-            _IDENT_REF_CACHE[cache_key] = refs
-            _IDENT_REF_CACHE.move_to_end(cache_key)
-            while len(_IDENT_REF_CACHE) > _IDENT_REF_CACHE_MAX:
-                _IDENT_REF_CACHE.popitem(last=False)
-    return refs
-
-
 def figure_references(document, refinement, names=None) -> dict:
-    """``{phase: (2θ, relative intensity)}`` of the reference strips of an identification figure: the
+    """``{phase: (2θ, relative intensity)}`` of the reference strips of a series figure: the
     calculated pattern of each phase's database structure at the task's Kα1 wavelength. A phase whose
     structure is not at hand is left out (its strip then shows the reflections of the result)."""
     import logging
@@ -510,6 +477,105 @@ def figure_references(document, refinement, names=None) -> dict:
     return out
 
 
+class FigureInteractiveRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    format: Literal["preview", "png", "svg", "pdf"] = "preview"
+    idx: int | None = Field(default=None, ge=0)
+    best: bool = False
+    dpi: int = 600
+    width_mm: float = 170
+    sel: str | None = None
+    hkl: bool = False
+    peaks: Literal["hkl", "symbols", "none"] = "hkl"
+    names: Literal["legend", "strips"] = "legend"
+    bars: bool = True
+    two_theta_min: float | None = None
+    two_theta_max: float | None = None
+    custom: dict | None = None
+
+
+async def _render_task_figure(
+    task_id: int,
+    fmt: str,
+    *,
+    idx: int | None = None,
+    best: bool = False,
+    dpi: int = 600,
+    width_mm: float = 170,
+    sel: str | None = None,
+    hkl: bool = False,
+    peaks: str = "hkl",
+    names: str = "legend",
+    bars: bool = True,
+    two_theta_min: float | None = None,
+    two_theta_max: float | None = None,
+    custom: dict | None = None,
+    with_meta: bool = False,
+):
+    if fmt not in _FIGURE_MEDIA:
+        raise HTTPException(404, "Unsupported figure format; use png, svg or pdf")
+    if idx is not None and best:
+        raise HTTPException(422, "Choose either idx or best, not both")
+    lo = float(two_theta_min) if isinstance(two_theta_min, (int, float)) and not isinstance(two_theta_min, bool) else None
+    hi = float(two_theta_max) if isinstance(two_theta_max, (int, float)) and not isinstance(two_theta_max, bool) else None
+    if lo is not None and hi is not None and hi <= lo:
+        raise HTTPException(422, "two_theta_max must be greater than two_theta_min")
+    task, document = await _load_completed_task(task_id)
+    review = _review_metadata(task)
+    selection = _report_selection(idx, best, review, sel)
+    refinement, meta = _resolve(document, selection, task)
+    from dara.server.api_router import _counts_like
+    from dara.server.report.figures import DPI_RANGE, WIDTH_MM_RANGE, _crop_window, fit_figure
+
+    window = None
+    if lo is not None or hi is not None:
+        x = np.asarray(refinement.plot_data.x, dtype=float)
+        x = x[np.isfinite(x)]
+        if x.size >= 2:  # data without a usable range: the renderer says so
+            try:
+                window = _crop_window(float(x.min()), float(x.max()), lo, hi)
+            except ValueError:
+                window = None
+            if window is None or np.count_nonzero((x >= window[0]) & (x <= window[1])) < 2:
+                raise HTTPException(
+                    422, f"Choose a 2θ window inside the measured range {x.min():.2f}–{x.max():.2f}°."
+                )
+    excluded = (meta.get("refinement_params") or {}).get("excluded_ranges")
+    counts_like = _counts_like(document)
+    radiation = figure_radiation(document)
+    annotations = task.get("annotations")
+    meta_out: dict | None = {} if with_meta else None
+
+    def _render() -> bytes:
+        return fit_figure(
+            refinement, fmt=fmt, dpi=dpi, width_mm=width_mm, excluded_ranges=excluded,
+            counts_like=counts_like, hkl_labels=hkl is True, annotations=annotations,
+            radiation=radiation,
+            peaks=peaks, names=names, bars=bars,
+            two_theta_min=lo, two_theta_max=hi,
+            custom=custom, meta_out=meta_out,
+        )
+
+    try:
+        content = await asyncio.to_thread(_render)
+    except Exception as exc:
+        raise HTTPException(500, f"Figure rendering failed: {exc}") from exc
+
+    kind = f"figure_{min(max(float(width_mm), WIDTH_MM_RANGE[0]), WIDTH_MM_RANGE[1]):g}mm"
+    if window is not None:
+        kind += f"_{round(window[0], 2):g}-{round(window[1], 2):g}deg"
+    if getattr(refinement.plot_data, "y_calc", None) is None:  # an identification: its own style options
+        kind += {"symbols": "_symbols", "none": "_nolabels"}.get(peaks, "")
+        kind += ("_strips" if names == "strips" else "") if bars else "_nobars"
+    elif hkl is not True:
+        kind += "_nolabels"
+    if fmt == "png":
+        kind += f"_{min(max(int(dpi), DPI_RANGE[0]), DPI_RANGE[1])}dpi"
+    filename = download_name(task_id, task["job"]["name"], kind, _download_selection(selection), fmt)
+    return content, meta_out, filename
+
+
 @router.get("/task/{task_id}/figure.{fmt}")
 async def download_figure(
     task_id: int,
@@ -530,44 +596,10 @@ async def download_figure(
     85 for a single journal column, 170 for a double one. An identification's figure takes its style
     from ``peaks`` (hkl, symbols or none), ``names`` (legend or strips) and ``bars`` (reference strips);
     a fit's from ``hkl``."""
-    if fmt not in _FIGURE_MEDIA:
-        raise HTTPException(404, "Unsupported figure format; use png, svg or pdf")
-    if idx is not None and best:
-        raise HTTPException(422, "Choose either idx or best, not both")
-    lo = float(two_theta_min) if isinstance(two_theta_min, (int, float)) and not isinstance(two_theta_min, bool) else None
-    hi = float(two_theta_max) if isinstance(two_theta_max, (int, float)) and not isinstance(two_theta_max, bool) else None
-    if lo is not None and hi is not None and hi <= lo:
-        raise HTTPException(422, "two_theta_max must be greater than two_theta_min")
-    task, document = await _load_completed_task(task_id)
-    review = _review_metadata(task)
-    selection = _report_selection(idx, best, review, sel)
-    refinement, meta = _resolve(document, selection, task)
-    from dara.server.api_router import _counts_like
-    from dara.server.report.figures import fit_figure
-
-    excluded = (meta.get("refinement_params") or {}).get("excluded_ranges")
-    counts_like = _counts_like(document)
-    radiation = figure_radiation(document)
-    annotations = task.get("annotations")
-    task_uuid = task.get("uuid")
-
-    def _render() -> bytes:
-        refs = _identification_references(document, refinement, task_uuid=task_uuid)
-        return fit_figure(
-            refinement, fmt=fmt, dpi=dpi, width_mm=width_mm, excluded_ranges=excluded,
-            counts_like=counts_like, hkl_labels=hkl is True, annotations=annotations,
-            radiation=radiation, references=refs,
-            peaks=peaks, names=names, bars=bars,
-            two_theta_min=lo, two_theta_max=hi,
-        )
-
-    try:
-        content = await asyncio.to_thread(_render)
-    except Exception as exc:
-        raise HTTPException(500, f"Figure rendering failed: {exc}") from exc
-    # one file name per column width: the 85 mm and the 170 mm figure no longer overwrite each other
-    filename = download_name(
-        task_id, task["job"]["name"], f"figure_{width_mm:g}mm", _download_selection(selection), fmt
+    content, _, filename = await _render_task_figure(
+        task_id, fmt, idx=idx, best=best, dpi=dpi, width_mm=width_mm, sel=sel,
+        hkl=hkl, peaks=peaks, names=names, bars=bars,
+        two_theta_min=two_theta_min, two_theta_max=two_theta_max,
     )
     return Response(
         content,
@@ -576,5 +608,28 @@ async def download_figure(
             "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, max-age=60",
+        },
+    )
+
+
+@router.post("/task/{task_id}/figure-interactive")
+async def interactive_figure(task_id: int, body: FigureInteractiveRequest):
+    """Render an editable figure with live SVG preview metadata (``format='preview'``) or download binary."""
+    render_fmt = "svg" if body.format == "preview" else body.format
+    content, meta_out, filename = await _render_task_figure(
+        task_id, render_fmt,
+        idx=body.idx, best=body.best, dpi=body.dpi, width_mm=body.width_mm, sel=body.sel,
+        hkl=body.hkl, peaks=body.peaks, names=body.names, bars=body.bars,
+        two_theta_min=body.two_theta_min, two_theta_max=body.two_theta_max,
+        custom=body.custom, with_meta=(body.format == "preview"),
+    )
+    if body.format == "preview":
+        return {"svg": content.decode("utf-8"), "meta": meta_out or {}, "filename": filename}
+    return Response(
+        content,
+        media_type=_FIGURE_MEDIA[render_fmt],
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
         },
     )

@@ -1,5 +1,6 @@
-// Crystallite-size cell of the phase table: the refined size, or one short reason.
-// `crystallite_size_status` comes from the server (_phase_refinement_details).
+// Crystallite-size cell of the phase table: the refined size, or one short reason (and the
+// microstrain and preferred-orientation cells). `crystallite_size_status` comes from the server
+// (_phase_refinement_details).
 
 const STATUS_TEXT = {
   not_resolvable: {
@@ -22,14 +23,30 @@ const STATUS_TEXT = {
 
 const FAILED = {
   text: 'Refinement failed',
-  tooltip: 'BGMN could not refine this phase (see the status next to its amount); no size is reported.',
+  tooltip: 'The refinement of this phase failed (see the status next to its amount); no size is reported.',
 };
 
 const isFailed = row => row?.refinement_status?.level === 'failed' || row?.size_strain?.size_state === 'failed';
 
+/** `47.7 ± 0.5`: nm is in the column title; another unit stays with the number. */
 export function formatGrainSize(value) {
   const esd = value.esd == null ? '' : ` ± ${Number(value.esd).toFixed(1)}`;
-  return `${Number(value.value).toFixed(1)}${esd} ${value.unit}`;
+  return `${Number(value.value).toFixed(1)}${esd}${!value.unit || value.unit === 'nm' ? '' : ` ${value.unit}`}`;
+}
+
+/**
+ * Preferred-orientation cell of the phase table from a row's `preferred_orientation`: `{text, tooltip}`,
+ * or null when the fit says nothing about it. `Spherical harmonics, order 4` or `None`; an order the
+ * fit lowered from the requested one adds `(reduced during the fit)`.
+ */
+export function orientationCell(po) {
+  if (!po || !(po.corrected || po.requested || po.reduced_by_bgmn)) return null;
+  const orderOf = model => /^SPHAR(\d+)$/i.exec(String(model || ''))?.[1] ?? null;
+  const order = po.spherical_harmonics_order ?? orderOf(po.model);
+  const text = !po.corrected ? 'None' : order ? `Spherical harmonics, order ${order}` : String(po.model || 'None');
+  if (!po.reduced_by_bgmn) return { text, tooltip: null };
+  const requested = orderOf(po.requested);
+  return { text: `${text} (reduced during the fit)`, tooltip: requested ? `Order ${requested} was requested; the fit lowered it.` : null };
 }
 
 /** `{ text, tooltip }` for one phase-details row; tooltip is null for a refined size. */

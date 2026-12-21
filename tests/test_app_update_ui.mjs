@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
-  compareVersions, isBusy, parseVersion, refusal, showUpdateTag, updateStateText,
+  compareVersions, isBusy, parseVersion, plainNotes, refusal, settingsUpdateLabel, showUpdateTag, updateStateText,
 } from '../src/dara/server/ui/src/components/appUpdate.mjs';
 
 // Numeric per component, leading "v" ignored, missing parts count as 0.
@@ -20,16 +21,43 @@ assert.equal(showUpdateTag(null), false);
 
 assert.equal(updateStateText({ ...base, available: false, latest: '1.3.1' }), 'DARA 1.3.1 is up to date');
 assert.equal(updateStateText({ ...base, state: 'downloading', progress: 42 }), 'Downloading 42 %');
-assert.equal(updateStateText({ ...base, state: 'verifying' }), 'Verifying...');
+assert.equal(updateStateText({ ...base, state: 'verifying' }), 'Verifying…');
 assert.equal(updateStateText({ ...base, state: 'installing' }), 'Installing: DARA will close and reopen');
 assert.equal(updateStateText({ ...base, state: 'error', error: 'damaged' }), 'damaged');
 assert.equal(updateStateText({ ...base, available: false, error: 'offline' }), 'offline');
-assert.equal(updateStateText(null), 'Checking...');
+assert.equal(updateStateText(null), 'Checking…');
 assert.ok(isBusy({ state: 'verifying' }) && !isBusy({ state: 'error' }) && !isBusy(null));
 
 assert.deepEqual(refusal({ detail: { message: 'Analyses are running', force: true } }), { message: 'Analyses are running', force: true });
 assert.deepEqual(refusal({ detail: 'Up to date' }), { message: 'Up to date', force: false });
 assert.equal(refusal(null).force, false);
+
+// Release notes: markdown marks go, list bullets keep "• ", identifiers in code spans keep underscores.
+assert.equal(plainNotes([
+  "## What's new", '', '- **Faster** search ([#12](https://example.org/12))', '  * `quick_rank` and `__init__` cached',
+  '', '---', '<!-- generated -->', '> Note: see <https://example.org>', '```', 'pip install dara', '```', '1. Unchanged numbering',
+].join('\r\n')), "What's new\n\n• Faster search (#12)\n  • quick_rank and __init__ cached\n\nNote: see https://example.org\npip install dara\n1. Unchanged numbering");
+assert.equal(plainNotes('Fixes a crash.'), 'Fixes a crash.');
+assert.equal(plainNotes(null), '');
+
+const dialogSrc = readFileSync(new URL('../src/dara/server/ui/src/components/UpdateDialog.js', import.meta.url), 'utf8');
+const headerSrc = readFileSync(new URL('../src/dara/server/ui/src/components/HeaderMenu.js', import.meta.url), 'utf8');
+
+assert.equal(settingsUpdateLabel({ ...base, available: false, latest: '1.3.1' }), 'Update app');
+assert.equal(settingsUpdateLabel({ ...base, packaged: false }), 'Update app');
+assert.equal(settingsUpdateLabel(base), 'Update app (1.3.2)');
+assert.equal(settingsUpdateLabel({ ...base, state: 'downloading', progress: 42 }), 'Updating app (42%)…');
+assert.equal(settingsUpdateLabel({ ...base, state: 'verifying' }), 'Updating app…');
+
+assert.ok(dialogSrc.includes('refreshOnOpen = false') && dialogSrc.includes('!busy && (refreshOnOpen || !status?.available)'),
+  'UpdateDialog refreshes only when asked or not yet available');
+assert.ok(dialogSrc.includes('autoInstall = false'), 'UpdateDialog supports one-click autoInstall');
+assert.ok(headerSrc.includes('settingsUpdateLabel') && headerSrc.includes('autoInstall={auto_install}'),
+  'HeaderMenu Settings item triggers one-click update with autoInstall');
+assert.ok(dialogSrc.includes("footer={[<Button key=\"close\" onClick={onClose}>{busy ? 'Hide' : 'Close'}</Button>, ...actions]}"),
+  'UpdateDialog uses explicit footer with Hide/Close');
+assert.ok(dialogSrc.includes('{busy ? <Progress') && dialogSrc.includes("type={refused ? 'default' : 'primary'}"),
+  'UpdateDialog shows active progress for all busy states and demotes Retry when refused');
 
 console.log('app update UI helpers ok');
 assert.equal(updateStateText({ state: 'ready', available: false }), 'The installed version could not be read.', 'never "DARA undefined"');

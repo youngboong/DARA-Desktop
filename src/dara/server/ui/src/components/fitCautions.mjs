@@ -1,4 +1,4 @@
-import { distinctPhaseLabel, formatSymbolsInText } from './versions.mjs';
+import { distinctPhaseLabel, formatSymbolsInText, formulaOfPhase, spacegroupOfPhase } from './versions.mjs';
 
 const LEVEL_ORDER = { warning: 0, info: 1 };
 
@@ -41,8 +41,42 @@ export function cautionDisplay(item, fit = {}) {
     const parts = label.split(/ · |, /).slice(0, 2);
     const plain = [parts.join(', '), parts.join(' · ')].find(head => text.startsWith(`${head}:`));
     if (plain && label !== parts.join(', ')) text = `${label}${text.slice(plain.length)}`;
+    // "Ambiguous evidence for MnCr2O4, Fd3̄m." tied to one entry by `reasonItems`
+    else if (!plain && label !== parts.join(', ')) text = text.replace(`evidence for ${parts.join(', ')}.`, `evidence for ${label}.`)
+      .replace(`evidence for ${parts.join(', ')} (`, `evidence for ${label} (`);
   }
   return splitUndefinedParameters(text);
+}
+
+const SIBLING_KINDS = ['duplicate', 'near_duplicate'];
+const EVIDENCE_REASON = { ambiguous: /^Ambiguous evidence for /, weak: /^Weak evidence for / };
+const compound = name => `${formulaOfPhase(name)}_${spacegroupOfPhase(name)}`;
+
+/**
+ * Verdict reasons tied to the entry they are about where a fit holds two entries of one compound,
+ * so `cautionDisplay` can name each by its database record: the pair's sibling sentence becomes
+ * `{code: 'duplicate_phase', phase, message}`, and the k-th "Ambiguous/Weak evidence for …" of such
+ * a compound `{phase, message}` (the server lists them in phase order). A text is tied only when its
+ * count matches the entries it can be about; everything else stays the server's string.
+ * `phaseConfidence` = `confidence.phases` of the same fit.
+ */
+export function reasonItems(reasons, phaseConfidence = {}) {
+  const entries = Object.entries(phaseConfidence || {});
+  const twins = name => entries.filter(([other]) => compound(other) === compound(name)).length > 1;
+  const list = Array.isArray(reasons) ? reasons : [];
+  return list.map((text, index) => {
+    const pair = entries.find(([, item]) => SIBLING_KINDS.includes(item?.evidence?.sibling?.kind) && item.evidence.sibling.message === text);
+    if (pair) return { code: 'duplicate_phase', phase: pair[0], message: text };
+    const level = Object.keys(EVIDENCE_REASON).find(key => EVIDENCE_REASON[key].test(String(text)));
+    if (!level) return text;
+    const weight = /\(([\d.]+) wt%\)\.$/.exec(text)?.[1];
+    const about = entries.filter(([name, item]) => item?.level === level && twins(name)
+      && String(text).includes(`for ${formulaOfPhase(name)}`)
+      && (weight === undefined || Number(item?.evidence?.weight_percent).toFixed(1) === weight)).map(([name]) => name);
+    const same = list.filter(other => other === text).length;
+    if (about.length !== same) return text;
+    return { phase: about[list.slice(0, index).filter(other => other === text).length], message: text };
+  });
 }
 
 /**
@@ -120,16 +154,28 @@ export function cautionTooltip(cautions) {
   return sortCautions(cautions).map(item => item.message).join('\n');
 }
 
-// Unexplained peaks, instrument lines and the mass balance are already stated by the confidence banner.
-const BANNER_CODES = new Set(['missing_peaks_remain', 'minor_unexplained_peaks', 'instrument_lines', 'mass_balance']);
+// The reason of the confidence banner that states the same as a caution, by caution code. The
+// server caps the banner at four reasons: a caution is left out only when its reason is there.
+const BANNER_REASON = {
+  missing_peaks_remain: /significant unexplained peak|observed peaks are not explained/,
+  minor_unexplained_peaks: /minor unexplained peak/,
+  instrument_lines: /weak peaks? match/,
+  mass_balance: /^Mass balance: /,
+  poor_fit: /^(GOF|Rwp) is /,
+  refinement_failed: /failed; its amount is not reliable/i,
+  weight_uncertain: /^(Weak|Ambiguous) evidence for /,
+  duplicate_phase: /Same (?:compound|formula) as |weight split between entries unreliable/i,
+  sample_displacement: /^Specimen displacement from the fit/,
+  broad_background: /^Broad background hump/,
+  correlated_residuals: /Durbin–Watson|\(DW /i,
+};
 
-/**
- * Cautions to list next to a confidence banner: the ones the banner does not already state.
- * `bannerReasons` (its bullet texts) also drops the high-residual caution when it names GOF or Rwp.
- */
-export function cautionsBesideBanner(cautions, hasBanner = true, bannerReasons = []) {
+/** Cautions to list next to a confidence banner: the ones none of its reasons (`bannerReasons`) states. */
+export function cautionsBesideBanner(cautions, hasBanner = true, bannerReasons = [], { hasDwChip = false } = {}) {
   const items = sortCautions(cautions);
-  if (!hasBanner) return items;
-  const statesResiduals = bannerReasons.some(text => /^(GOF|Rwp) is /.test(String(text)));
-  return items.filter(item => !BANNER_CODES.has(item.code) && !(statesResiduals && item.code === 'poor_fit'));
+  const stated = code => (BANNER_REASON[code] && bannerReasons.some(text => BANNER_REASON[code].test(String(text))))
+    || (hasDwChip && code === 'correlated_residuals');
+  if (!hasBanner && !hasDwChip) return items;
+  if (!hasBanner) return items.filter(item => !(hasDwChip && item.code === 'correlated_residuals'));
+  return items.filter(item => !stated(item.code));
 }

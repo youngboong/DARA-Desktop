@@ -119,7 +119,7 @@ def test_overlapped_strongest_line_falls_back_to_the_next_line(mixture):
     result = rir_quantification(structures, observed, reflections + [intruder], wavelength="Cu")
     rows = _by_phase(result)
     assert rows["ZnO"]["scaled_from_strongest"] is True and rows["ZnO"]["line_hkl"] != "1 0 1"
-    assert "not usable" in rows["ZnO"]["note"]
+    assert rows["ZnO"]["note"].startswith("strongest line (101) not usable")
     for phase, weight in WEIGHTS.items():
         assert rows[phase]["weight_percent_rir"] == pytest.approx(100 * weight, rel=0.05)
 
@@ -134,7 +134,10 @@ def test_phase_without_usable_line_is_reported_and_incomplete(mixture):
     assert rows["TiO2"]["weight_percent_rir"] is None and rows["TiO2"]["note"].startswith("no usable line")
     assert rows["TiO2"]["rir"] is not None  # I/Ic is known, the measured line is not
     assert rows["Missing"]["rir"] is None and rows["Missing"]["note"].startswith("no structure")
-    assert rows["ZnO"]["weight_percent_rir"] == 100.0  # normalised among the phases with a result
+    # Chung's normalisation needs every phase: a fraction of the others would read as the sample's amount
+    assert rows["ZnO"]["weight_percent_rir"] is None and rows["ZnO"]["strongest_line_intensity"] > 0
+    assert result["missing"] == ["TiO2", "Missing"]
+    assert rir_quantification(structures, observed, reflections, wavelength="Cu")["missing"] == []
 
 
 def test_rir_endpoint_and_csv(loaded, monkeypatch, tmp_path):
@@ -153,7 +156,7 @@ def test_rir_endpoint_and_csv(loaded, monkeypatch, tmp_path):
     (row,) = body["phases"]
     assert row["phase"] == PHASE and row["line_hkl"] == "1 1 1" and row["scaled_from_strongest"] is False
     assert row["rir"] > 0 and row["weight_percent_rir"] == 100.0 and row["weight_percent_rietveld"] == 100.0
-    assert body["complete"] is True and body["assumptions"]
+    assert body["complete"] is True and body["missing"] == [] and body["assumptions"]
     assert list((tmp_path / "rir").glob("*.json"))  # cached per fit
     assert asyncio.run(api_router.task_rir_quantification(5, None)) == body
     response = asyncio.run(api_router.task_rir_quantification_csv(5, None))

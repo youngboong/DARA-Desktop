@@ -103,6 +103,25 @@ def test_inspect_pattern_reports_quality_fields():
     assert payload["preview"]["two_theta"][0] == 10.0 and len(payload["preview"]["two_theta"]) == angles.size
 
 
+def test_inspect_pattern_reads_the_temperature_from_the_file_name():
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "dataset" / "binary_reactions" / "Cr2O3-2MnO_1100C_60min.xrdml"
+    payload = asyncio.run(api_router.inspect_pattern(_upload(path.read_bytes(), path.name)))
+    assert payload["temperature_c"] == 1100.0
+    angles, intensities = _clean_pattern(step=0.1, low=10, high=20)
+    text = "\n".join(f"{a:.3f} {int(i)}" for a, i in zip(angles, intensities)).encode()
+
+    def temperature(name):
+        return asyncio.run(api_router.inspect_pattern(_upload(text, name)))["temperature_c"]  # always present
+
+    assert temperature("NCM811_sample.xy") is None
+    assert temperature("LiCoO2_1073K_2h.xy") == 799.9  # 1073 − 273.15 = 799.85 °C
+    assert temperature("ZnO-500C-2h_500C.xy") == 500.0  # the same temperature twice
+    assert temperature("ZnO_500C_600C.xy") is None  # two different temperatures
+    assert temperature("Cr2O3_1100c.xy") is None  # a small c is no unit (series parser rule)
+
+
 def test_pattern_preview_keeps_peak_maxima():
     import numpy as np
 

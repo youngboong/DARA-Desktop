@@ -77,7 +77,7 @@ def test_displacement_levels_for_known_radius():
     assert ok["displacement_mm_esd"] == pytest.approx(0.0048, abs=0.0001)
     assert ok["two_theta_shift_deg_at_30"] == pytest.approx(0.183, abs=0.002)
     assert ok["level"] == "ok" and not ok["at_bound"]
-    assert ok["message"] == "Refined specimen displacement: -0.24 mm (EPS2 = -0.00166)."
+    assert ok["message"] == "Specimen displacement from the fit: −0.24 mm (shifts peaks by +0.18° at 30° 2θ)."
     assert cf.sample_displacement(_lst(0.0055), AERIS)["level"] == "info"
     assert cf.sample_displacement(_lst(0.0055), AERIS)["displacement_mm"] == pytest.approx(0.7975)
     warning = cf.sample_displacement(_lst(0.0100), AERIS)
@@ -86,7 +86,9 @@ def test_displacement_levels_for_known_radius():
     bound = cf.sample_displacement(_lst((0.046, 0.001)), AERIS)
     assert bound["level"] == "severe" and bound["at_bound"] is True
     assert "refinement limit" in bound["message"]
-    assert "convention" in bound and bound["convention"].startswith("s = EPS2 x R")
+    assert "convention" in bound and bound["convention"].startswith("Δ2θ = −2 (s/R) cos θ")
+    for text in (ok["message"], warning["message"], bound["message"], bound["convention"]):
+        assert "EPS2" not in text and "BGMN" not in text
 
 
 def test_displacement_without_radius_or_eps2():
@@ -94,7 +96,7 @@ def test_displacement_without_radius_or_eps2():
     assert user["radius_mm"] is None and user["displacement_mm"] is None
     assert user["level"] == "warning"  # 0.0060 -> about 0.66 deg at 30 deg
     assert cf.sample_displacement(_lst(0.0100), "user-abc")["level"] == "severe"
-    assert "goniometer radius" in user["message"]
+    assert "goniometer radius" in user["message"] and "EPS2" not in user["message"]
     assert cf.sample_displacement(_lst(0.0005), "user-abc")["level"] == "ok"
     missing = cf.sample_displacement(SimpleNamespace(), AERIS)
     assert missing["level"] == "unknown" and missing["eps2"] is None
@@ -190,6 +192,21 @@ def test_single_candidate_ignores_presence_and_is_high():
     assert set(block) == {"schema", "overall", "phases", "sample_displacement", "broad_background"}
 
 
+def test_high_verdict_says_when_correlated_residuals_underestimate_the_esd():
+    target = _evidence("final", {A: (60.0, 0.5), B: (40.0, 0.5)}, 7.0)
+    target.durbin_watson = 0.58  # the fit cautions' correlated_residuals caution is active (< 1)
+    overall = _evaluate(target, [])["overall"]
+    assert overall["level"] == "high"
+    assert overall["reasons"] == [
+        "All 2 phases are supported by every criterion; e.s.d. values are likely underestimated (DW 0.58)."
+    ]
+    target.durbin_watson = 1.2
+    assert _evaluate(target, [])["overall"]["reasons"] == ["All 2 phases are supported by every criterion."]
+    built = cf.build_evidence("final", None, None, _refinement(), {"rwp": 7.0, "durbin_watson": 0.58},
+                              {A: {"weight_percent": 100.0, "weight_esd_percent": 0.5}}, {})
+    assert built.durbin_watson == 0.58
+
+
 def test_presence_fraction_and_ambiguity():
     target = _evidence("final", {A: (60.0, 0.5), B: (40.0, 0.5)}, 7.0)
     displayed = [
@@ -203,7 +220,7 @@ def test_presence_fraction_and_ambiguity():
     evidence = block["phases"][A]["evidence"]
     assert evidence["presence_fraction"] == pytest.approx(0.4) and evidence["n_candidates"] == 5
     assert block["phases"][A]["level"] == "ambiguous"
-    assert block["phases"][A]["reasons"][0] == "Present in 2 of 5 candidate models."
+    assert block["phases"][A]["reasons"][0] == "Present in 2 of 5 fits."
     assert block["overall"]["level"] == "check"
     assert block["overall"]["reasons"][0] == f"Ambiguous evidence for {cf._label(A)}."
 
@@ -218,7 +235,9 @@ def test_alternative_within_rwp_tolerance_makes_phase_ambiguous():
     alternative = phase_b["evidence"]["alternative"]
     assert alternative["candidate_number"] == 2 and alternative["delta_rwp"] == pytest.approx(0.3)
     assert alternative["replaced_by"] == [cf._label(C)]
-    assert "Candidate 2 without this phase gives comparable fit (Rwp 7.90% vs 7.60%)." in phase_b["reasons"]
+    assert "Fit 2 without this phase gives comparable fit (Rwp 7.90 % vs 7.60 %)." in phase_b["reasons"]
+    unnumbered = _evidence("candidate:1", {A: (50.0, 1.0), C: (50.0, 1.0)}, 7.9, number=None, source_index=None)
+    assert "Another fit without this phase gives comparable fit (Rwp 7.90 % vs 7.60 %)." in _evaluate(target, [same, unnumbered])["phases"][B]["reasons"]
     # A is also in the near candidate -> no alternative for A
     assert block["phases"][A]["evidence"]["alternative"] is None
     # Beyond max(0.5, 5%) -> no longer an alternative
@@ -252,7 +271,7 @@ def test_weak_phase_rules_and_expert_overall():
 def test_overall_expert_criteria():
     base = {A: (60.0, 0.5), B: (40.0, 0.5)}
     assert _evaluate(_evidence("final", base, 27.3), [])["overall"]["level"] == "expert"
-    assert "Rwp is 27.3%." in _evaluate(_evidence("final", base, 27.3), [])["overall"]["reasons"]
+    assert "Rwp is 27.30 %." in _evaluate(_evidence("final", base, 27.3), [])["overall"]["reasons"]
     assert _evaluate(_evidence("final", base, 7.0), [], missing_peaks=5)["overall"]["level"] == "expert"
     assert "5 observed peaks are not explained." in _evaluate(
         _evidence("final", base, 7.0), [], missing_peaks=5)["overall"]["reasons"]
@@ -265,6 +284,7 @@ def test_overall_expert_criteria():
     failed = _evaluate(_evidence("final", base, 7.0), [],
                        search_summary={"final_refinement_attempted": 4, "final_refinement_failed": 2})
     assert failed["overall"]["level"] == "expert"
+    assert "The final refinement failed for 2 of 4 fits." in failed["overall"]["reasons"]
     few = _evaluate(_evidence("final", base, 7.0), [],
                     search_summary={"final_refinement_attempted": 4, "final_refinement_failed": 1})
     assert few["overall"]["level"] == "high"
@@ -357,7 +377,7 @@ def test_computed_structure_lattice_change():
     assert evidence["computed_structure"] is True
     assert evidence["lattice_change_pct"] == pytest.approx(2.1, abs=0.05)
     assert block["phases"][mp_phase]["level"] == "ambiguous"
-    assert any("changed by 2.1%" in reason for reason in block["phases"][mp_phase]["reasons"])
+    assert any("changed by 2.1 %" in reason for reason in block["phases"][mp_phase]["reasons"])
     target.phase_details[mp_phase]["lattice_parameters"]["a"]["value"] = 5.02
     assert _evaluate(target, [])["phases"][mp_phase]["level"] == "confident"
     cod = _evidence("final", {A: (100.0, 0.5)}, 7.0)
@@ -480,7 +500,7 @@ def test_setting_and_subgroup_variants_do_not_make_a_phase_ambiguous():
     model = block["phases"][Y_IA3]["evidence"]["structure_model_alternative"]
     assert model["spacegroup_number"] == 199 and model["own_spacegroup_number"] == 206
     assert model["polymorph"] is False and model["candidate_number"] == 2
-    assert any("another structure model" in r and "SG 199 vs 206" in r
+    assert any(r.startswith("Fit 2 gives comparable fit") and "another structure model" in r and "SG 199 vs 206" in r
                for r in block["phases"][Y_IA3]["reasons"])
     hematite = block["phases"][FE_167]["evidence"]["structure_model_alternative"]
     assert hematite["spacegroup_number"] == 166
@@ -653,12 +673,12 @@ def test_minor_unexplained_peaks_do_not_lower_the_verdict():
     assert overall["level"] == "high"
     assert overall["reasons"] == [
         "All 2 phases are supported by every criterion.",
-        "3 minor unexplained peaks (up to 3.8% of the strongest peak) do not affect the verdict.",
+        "3 minor unexplained peaks (up to 3.8 % of the strongest peak) do not affect the verdict.",
     ]
     hinted = _summary([_entry(33.44, 0.0375, "minor")], hints=[
         {"formula": "Fe2O3", "spacegroup_symbol": "R-3c"}])
     assert _overall_with(hinted)["reasons"][-1] == (
-        "1 minor unexplained peak (3.8% of the strongest peak) does not affect the verdict. "
+        "1 minor unexplained peak (3.8 % of the strongest peak) does not affect the verdict. "
         "Positions are consistent with trace Fe2O3 (R-3c)."
     )
     bare = _summary([_entry(33.44, 0.0375, "minor")], hints=[{"formula": "Fe2O3"}])
@@ -669,7 +689,7 @@ def test_one_significant_peak_asks_for_a_check():
     overall = _overall_with(_summary([_entry(31.93, 0.028, "significant", 16.3)]))
     assert overall["level"] == "check"
     assert overall["reasons"] == [
-        "1 significant unexplained peak at 31.93° (2.8% of the strongest peak)."
+        "1 significant unexplained peak at 31.93° (2.8 % of the strongest peak)."
     ]
 
 
@@ -678,23 +698,23 @@ def test_three_significant_peaks_still_check_but_four_or_a_large_sum_is_expert()
     overall = _overall_with(three)
     assert overall["level"] == "check"
     assert overall["reasons"][0] == (
-        "3 significant unexplained peaks at 30.00°, 31.00°, 32.00° (largest 3.0% of the strongest peak)."
+        "3 significant unexplained peaks at 30.00°, 31.00°, 32.00° (largest 3.0 % of the strongest peak)."
     )
     many = _summary([_entry(30.0 + i, 0.03 - i * 0.001, "significant") for i in range(4)])
     four = _overall_with(many)
     assert four["level"] == "expert"
-    assert four["reasons"][0] == "4 significant unexplained peaks (largest 3.0% of the strongest peak)."
+    assert four["reasons"][0] == "4 significant unexplained peaks (largest 3.0 % of the strongest peak)."
     long = _summary([_entry(30.0 + i, 0.021, "significant") for i in range(3)])
-    assert _overall_with(long)["reasons"][0].endswith("30.00°, 31.00°, 32.00° (largest 2.1% of the strongest peak).")
+    assert _overall_with(long)["reasons"][0].endswith("30.00°, 31.00°, 32.00° (largest 2.1 % of the strongest peak).")
     five = _summary([_entry(30.0 + i, 0.021, "significant") for i in range(5)])
     assert _overall_with(five)["level"] == "expert"
     big_sum = _summary([_entry(30.0, 0.11, "significant"), _entry(31.0, 0.10, "significant")])
     overall = _overall_with(big_sum)
     assert overall["level"] == "expert"
-    assert overall["reasons"][0] == "2 significant unexplained peaks (largest 11.0% of the strongest peak)."
+    assert overall["reasons"][0] == "2 significant unexplained peaks (largest 11.0 % of the strongest peak)."
     single = _overall_with(_summary([_entry(30.0, 0.25, "significant")]))
     assert single["level"] == "expert"
-    assert single["reasons"][0] == "1 significant unexplained peak at 30.00° (25.0% of the strongest peak)."
+    assert single["reasons"][0] == "1 significant unexplained peak at 30.00° (25.0 % of the strongest peak)."
     sum_below = _summary([_entry(30.0, 0.10, "significant"), _entry(31.0, 0.099, "significant")])
     assert _overall_with(sum_below)["level"] == "check"
 
@@ -798,14 +818,26 @@ CA_B = "CaCO3_14_(cod_21)-0"
 
 def test_same_compound_same_space_group_is_a_duplicate():
     block = _flagged({CR_A: (60.0, 0.5), CR_B: (40.0, 0.5)})
-    for name, other in ((CR_A, CR_B), (CR_B, CR_A)):
+    for name, other, record in ((CR_A, CR_B, "COD 11"), (CR_B, CR_A, "COD 10")):
         phase = block["phases"][name]
         assert phase["level"] == "ambiguous" and phase["weight_flag"] == "uncertain"
         assert phase["evidence"]["sibling"]["kind"] == "duplicate"
-        assert phase["reasons"][0].startswith("Same compound as ")
-        assert "R-3c" in phase["reasons"][0]
+        # the entries read the same, so the other one is named by its database record
+        assert phase["reasons"][0] == (
+            f"Same compound as {cf._label(other)}, {record}; weight split between entries unreliable."
+        )
     assert block["overall"]["level"] in ("check", "expert")
     assert any("Same compound as" in r for r in block["overall"]["reasons"])
+    ambiguous = [r for r in block["overall"]["reasons"] if r.startswith("Ambiguous evidence for")]
+    assert len(ambiguous) == 2 and len(set(ambiguous)) == 2
+    # one space group, no bracket repeating it; the record as in the phase list of the bar
+    cod, mp = "MnCr2O4_227_(cod_9012051)-0", "MnCr2O4_227_(mp-28226)-0"
+    spinel = _flagged({cod: (60.0, 0.5), mp: (40.0, 0.5)})
+    assert spinel["phases"][cod]["reasons"][0] == (
+        "Same compound as MnCr2O4, Fd-3m, MP mp-28226; weight split between entries unreliable."
+    )
+    assert {"Ambiguous evidence for MnCr2O4, Fd-3m, COD 9012051.",
+            "Ambiguous evidence for MnCr2O4, Fd-3m, MP mp-28226."} <= set(spinel["overall"]["reasons"])
 
 
 def test_same_family_other_number_is_a_near_duplicate_and_other_family_a_polymorph():
@@ -840,7 +872,7 @@ def test_refinement_status_drives_weight_flag_and_overall():
     assert block["phases"][A]["weight_flag"] == "unreliable"
     assert block["phases"][B]["weight_flag"] is None
     assert block["overall"]["level"] == "expert"
-    assert block["overall"]["reasons"][0].endswith("failed (k1 undefined); its amount is not reliable.")
+    assert block["overall"]["reasons"][0] == f"Refinement of {cf._label(A)} failed; its amount is not reliable."
     fixed = {"level": "limited", "codes": ["lattice_fixed"], "undefined": {}}
     block = _flagged({A: (28.0, 0.5), B: (72.0, 0.5)}, {A: fixed})
     assert block["phases"][A]["weight_flag"] == "uncertain"

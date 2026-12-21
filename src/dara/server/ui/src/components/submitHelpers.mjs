@@ -1,3 +1,18 @@
+import { detailMessage as plainDetail } from './dataQuality.mjs';
+
+/**
+ * Text of a server error `detail`. FastAPI's validation list ([{loc: ['body', 'field'], msg}, ...])
+ * reads "field: message; ..."; a detail of no known shape gives `fallback`, never JSON.
+ */
+export function detailMessage(detail, fallback = '') {
+  if (!Array.isArray(detail)) return plainDetail(detail, fallback);
+  const lines = detail.filter(item => typeof item?.msg === 'string').map(item => {
+    const field = Array.isArray(item.loc) ? item.loc.slice(1).join('.') : ''; // loc[0] is the request part ("body")
+    return field ? `${field}: ${item.msg}` : item.msg;
+  });
+  return lines.length ? lines.join('; ') : fallback;
+}
+
 /**
  * Run UI follow-up work after the server has confirmed a change (e.g. a submission).
  *
@@ -68,22 +83,23 @@ export const ADVANCED_DEFAULTS = {
   candidate_prefilter: true, screening_timeout_s: 300, max_analysis_minutes: null,
 };
 
+// The three switches are on by default: changed means off, and the label says so.
 const ADVANCED_LABELS = {
-  use_cod: 'COD', use_mp: 'MP', mp_e_hull_cutoff: 'E-hull cutoff', max_mp_structures: 'MP limit',
-  candidate_prefilter: 'pre-filter', screening_timeout_s: 'screening limit', max_analysis_minutes: 'time limit',
+  use_cod: 'COD off', use_mp: 'MP off', mp_e_hull_cutoff: 'E-hull cutoff', max_mp_structures: 'MP limit',
+  candidate_prefilter: 'pre-filter off', screening_timeout_s: 'screening limit', max_analysis_minutes: 'time limit',
 };
 
 const sameControls = (a, b) => Object.keys({ ...a, ...b }).every(key => a?.[key] === b?.[key]);
 
 /** Labels of the advanced options that differ from their defaults. Fields not yet in the form
- * (``undefined``) count as default; a blank screening limit (``null``) is a change. */
+ * (``undefined``) and a number left blank (``null``: the run takes the default) count as default. */
 export function advancedChanges(values, controls = null, defaultControls = null) {
   const v = values || {};
   const changed = [];
   for (const [key, fallback] of Object.entries(ADVANCED_DEFAULTS)) {
     const value = v[key];
     if (value === undefined) continue;
-    if ((value ?? null) !== fallback) changed.push(ADVANCED_LABELS[key]);
+    if ((value ?? fallback) !== fallback) changed.push(ADVANCED_LABELS[key]);
   }
   if (controls && defaultControls && !sameControls(controls, defaultControls)) changed.push('refinement controls');
   if (Array.isArray(v.library_cif_ids) && v.library_cif_ids.length) changed.push('library CIFs');
@@ -133,7 +149,7 @@ export function checkElements(value) {
 // --- recent element sets (per browser) ------------------------------------------------------
 export const RECENT_ELEMENTS_KEY = 'dara.recentElements.v1';
 const MAX_RECENT = 5;
-const setKey = symbols => [...symbols].sort().join(',');
+export const setKey = symbols => [...symbols].sort().join(',');
 
 /** The last element sets used in this browser, most recent first ([] when unavailable or corrupt). */
 export function readRecentElements(storage) {
@@ -154,26 +170,6 @@ export function rememberElements(storage, symbols) {
   const list = [[...symbols], ...current.filter(item => setKey(item) !== setKey(symbols))].slice(0, MAX_RECENT);
   try { storage?.setItem(RECENT_ELEMENTS_KEY, JSON.stringify(list)); } catch (_) { /* storage unavailable */ }
   return list;
-}
-
-// --- file name chemistry --------------------------------------------------------------------
-// Measurement conditions and counters that never name a phase: 800C, 60min, 2h, 5K, 10x...
-const CONDITION = /^\d+(?:\.\d+)?(?:°?c|k|min|mins|h|hr|hrs|s|sec|d|day|days|rpm|bar|mbar|atm|pa|mm|um|nm|mg|g|ml|wt|at|pct|x)?$/i;
-
-/**
- * Tokens of the file name that the server's file-name chemistry did not turn into a formula
- * ("SnO2_Pt_cat.xrdml" → ["Pt", "cat"]), split as `dara.filename_chemistry` splits them.
- */
-export function unrecognisedTokens(filename, chemistry) {
-  const stem = String(filename || '').replace(/[\\]/g, '/').split('/').pop().replace(/\.[^.]*$/, '');
-  const formulas = new Set(chemistry?.formulas || []);
-  const tokens = [];
-  for (const token of stem.split(/[\s_+,;-]+/)) {
-    const bare = token.replace(/^\d+(?:\.\d+)?(?=[A-Z])/, '');
-    if (!bare || !/[A-Za-z]/.test(bare) || formulas.has(bare) || CONDITION.test(token) || tokens.includes(bare)) continue;
-    tokens.push(bare);
-  }
-  return tokens;
 }
 
 // --- pattern preview ------------------------------------------------------------------------
@@ -245,8 +241,17 @@ export function batchName(names) {
   if (!stems.length) return '';
   let common = stems[0];
   stems.forEach(stem => { while (!stem.startsWith(common)) common = common.slice(0, -1); });
+  // A start that ends inside a word or number ("V2O5_0p" of V2O5_0p30…, V2O5_0p40…) goes back to the separator before it.
+  if (stems.some(stem => stem.length > common.length && !/[\s_\-.,;+]/.test(stem[common.length]))) common = common.replace(/[^\s_\-.,;+]*$/, '');
   common = common.replace(/[\s_\-.,;+]+$/, '');
   return common.length >= 3 ? common : `Batch of ${stems.length} files`;
+}
+
+/** Why a file could not be read, without what its alert already says: the server's "Could not read pattern: <name>: " goes. */
+export function readFailure(error, filename) {
+  const reason = String(error || '').replace(/^Could not read pattern:\s*/, '');
+  const trimmed = filename && reason.startsWith(`${filename}: `) ? reason.slice(String(filename).length + 2) : reason;
+  return trimmed ? trimmed[0].toUpperCase() + trimmed.slice(1) : trimmed;
 }
 
 /**
@@ -329,4 +334,135 @@ export function newestCalibration(profile, details = {}) {
     if (newest === null || String(item.created_at || '') > String(details[newest].created_at || '')) newest = id;
   }
   return newest ?? profile;
+}
+
+// Required elements of the search-match. Every entered element is required unless the analyst marked
+// it optional; the server may drop the filter (fallback) until the analyst insists on it (`strict`).
+
+/** Symbols written in one formula entry, in order ("La(OH)3" → La, O, H); an amount after ":" ("TiO2:0.2g") is not part of it. */
+export const formulaSymbols = formula => String(formula || '').replace(/:[^:]*$/, '').match(/[A-Z][a-z]?/g) || [];
+
+/** Distinct elements of a formula list ("Cr2O3, MnO" → Cr, O, Mn), as the server derives them when no element
+ * is entered; [] when a symbol is not in the element table (the server reads such formulas itself: D counts as H). */
+export function formulaElements(formulas) {
+  const found = [...new Set(String(formulas || '').split(',').flatMap(formulaSymbols))];
+  return found.every(symbol => SYMBOLS.has(symbol)) ? found : [];
+}
+
+/**
+ * The first entry of a formula list with a symbol that is not an element, in the words of the server's
+ * refusal ("MmO: Mm is not an element."), or null. Read as the server reads an entry: without the
+ * coefficient ("2 TiO2") and the amount ("TiO2:0.2g"); D and T are hydrogen isotopes there.
+ */
+export function formulaError(formulas) {
+  for (const entry of String(formulas || '').split(',')) {
+    const formula = entry.replace(/:[^:]*$/, '').replace(/^\s*(\d+(?:\.\d+)?|\.\d+)\s*\*?\s*(?=[A-Z(\[])/, '').trim();
+    const unknown = (formula.match(/[A-Z][a-z]*/g) || []).find(symbol => !SYMBOLS.has(symbol) && symbol !== 'D' && symbol !== 'T');
+    if (unknown) return `${formula}: ${unknown} is not an element.`;
+    const stray = formula.match(/(?:^|[^A-Za-z])([a-z]+)/);
+    if (stray) return `${formula}: ${stray[1]} is not an element.`;
+  }
+  return null;
+}
+
+/** `required` without elements no longer in `symbols`; returns the same array when unchanged. */
+export function keptRequired(required = [], symbols = []) {
+  const kept = required.filter(symbol => symbols.includes(symbol));
+  return kept.length === required.length ? required : kept;
+}
+
+/** State after a periodic-table change `{allowed, required}`: the field's elements and those marked required. */
+export function pickerChemistry({ allowed = [], required = [] }) {
+  return { elements: [...allowed], required: required.filter(symbol => allowed.includes(symbol)) };
+}
+
+/**
+ * Required-element state of a cloned task's `settings`. Restores any explicit `must_elements` saved on
+ * an identification task; every other task starts with no required elements.
+ */
+export function clonedChemistry(settings) {
+  if (settings?.analysis_mode !== 'identification') return { required: [] };
+  const elements = Array.isArray(settings.elements) ? settings.elements : [];
+  const must = Array.isArray(settings.must_elements) ? settings.must_elements : [];
+  return { required: must.filter(symbol => elements.includes(symbol)) };
+}
+
+/**
+ * `must_elements` and `must_auto` of a search-match request: only the elements the analyst explicitly
+ * marked required (default none; per-file filename chemistry also starts with none required).
+ */
+export function mustRequest({ symbols = [], required = [], chemistry = null }) {
+  const must = chemistry ? [] : keptRequired(required, symbols);
+  return { must, auto: false };
+}
+
+/**
+ * The cell an arrow `key` moves to from `symbol` in a periodic table of `cells` ([symbol, row, column]):
+ * the nearest one in that direction in the same row or column (empty positions are passed over);
+ * null at an edge of the table and for any other key.
+ */
+export function pickerNeighbour(cells, symbol, key) {
+  const [down, right] = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[key] || [0, 0];
+  const from = cells.find(cell => cell[0] === symbol);
+  if (!from || (!down && !right)) return null;
+  let nearest = null;
+  for (const [name, row, column] of cells) {
+    const along = down ? (row - from[1]) * down : (column - from[2]) * right;
+    const across = down ? column - from[2] : row - from[1];
+    if (across === 0 && along > 0 && (!nearest || along < nearest[0])) nearest = [along, name];
+  }
+  return nearest ? nearest[1] : null;
+}
+
+/**
+ * Validation error of an analysis 2θ range (`start`, `end`) against the pattern's `measured`
+ * `{min, max, text}` bounds, or null when valid.
+ */
+export function rangeError(start, end, measured = null) {
+  if (end != null && start != null && end <= start) return 'End angle must exceed start angle.';
+  const lower = start ?? measured?.min;
+  const upper = end ?? measured?.max;
+  if (measured && (start != null || end != null) && (lower >= upper || upper < measured.min || lower > measured.max)) {
+    return `Outside the measured range ${measured.text}.`;
+  }
+  return null;
+}
+
+/** Short Run-card / workspace summary of a valid 2θ range, or null when unset or invalid. */
+export function rangeSummaryText(start, end, measured = null) {
+  if (start == null && end == null) return null;
+  if (rangeError(start, end, measured)) return null;
+  if (start != null && end != null) return `2θ ${start}–${end}°`;
+  return start != null ? `2θ from ${start}°` : `2θ up to ${end}°`;
+}
+
+/**
+ * Rule suffix for the Submit Run card's Elements line: quiet when no element is required;
+ * names explicitly marked required elements when set for a Search-match.
+ */
+export function elementRuleNote({ searchOnly, seriesMode = false, required = [] }) {
+  if (!required.length || (!searchOnly && seriesMode)) return '';
+  const scope = searchOnly ? '' : ' in Search-match';
+  return ` (required${scope}: ${required.join(', ')})`;
+}
+
+/**
+ * Whether a Tab key press (`shiftKey`) on `active` leaves a popup whose tab stops are `stops`.
+ * True on Tab from the last stop, Shift+Tab from the first stop (or from the popup box itself),
+ * or whenever the popup has no tab stops.
+ */
+export function tabLeavesStops(stops, active, shiftKey) {
+  if (!stops.length) return true;
+  const index = stops.indexOf(active);
+  if (index === -1) return Boolean(shiftKey);
+  return shiftKey ? index === 0 : index === stops.length - 1;
+}
+
+const TAB_STOP_SELECTOR = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/** Visible, enabled, keyboard-reachable tab stops inside `box`, in DOM order. */
+export function tabStops(box) {
+  if (!box?.querySelectorAll) return [];
+  return [...box.querySelectorAll(TAB_STOP_SELECTOR)]
+    .filter(node => !node.disabled && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' && node.getClientRects().length > 0);
 }

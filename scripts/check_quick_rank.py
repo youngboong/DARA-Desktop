@@ -1,10 +1,12 @@
 """Benchmark the quick ranking (search-match) on the dataset ground truth.
 
-    python scripts/check_quick_rank.py [--mp] [--include-theoretical] [--json out.json] [id ...]
+    python scripts/check_quick_rank.py [--mp] [--include-theoretical] [--must-default] [--json out.json] [id ...]
 
 For each sample (the 2-min scans are skipped) the app's own path runs
 (:func:`dara.search.quick_rank.quick_ranking`: pool with missing CIFs downloaded, ranking, and
 structures of unphysical density left out), with COD plus Materials Project with ``--mp``.
+With ``--must-default`` every element of the sample is required, with the automatic fallback
+(the Submit page's default).
 Reported per run:
 
 * major phase in the top 3 of the first ranking,
@@ -77,6 +79,7 @@ def run(args) -> dict:
             pattern.angles, pattern.intensities, elements=sub["elements"], precursors=sub["precursors"],
             wavelength=sub.get("wavelength", "Cu"), e_hull_cutoff=args.e_hull, use_mp=args.mp,
             include_theoretical=args.include_theoretical, background=args.background,
+            **({"must_elements": sub["elements"], "must_auto": True} if args.must_default else {}),
         )
         pool_s = ranked["pool_s"]
         score_s = ranked["elapsed_s"] - pool_s
@@ -108,6 +111,7 @@ def run(args) -> dict:
             "pick_kinds": [("weak" if c["weak"] else "auto") + ("_true" if is_true(c) else "_false")
                            for c in combination],
             "false_picks": false_picks,
+            "must_relaxed": ranked["must_relaxed"],
         }
         results.append(row)
         print(json.dumps(row), flush=True)
@@ -140,6 +144,7 @@ def summarize(results) -> dict:
         "pool_size_median": sorted(r["pool"]["candidates"] for r in results)[len(results) // 2] if results else None,
         "pool_size_max": max((r["pool"]["candidates"] for r in results), default=None),
         "simulated": sum(r["pool"]["simulated"] for r in results),
+        "relaxed": sum(1 for r in results if r["must_relaxed"]),
     }
     return summary
 
@@ -150,6 +155,8 @@ def main(argv=None) -> int:
     parser.add_argument("--mp", action="store_true", help="add Materials Project candidates")
     parser.add_argument("--include-theoretical", action="store_true", help="rank computed-only MP entries")
     parser.add_argument("--e-hull", type=float, default=0.05, help="e-hull cutoff (search default 0.05)")
+    parser.add_argument("--must-default", action="store_true",
+                        help="require every element of the sample, falling back as the app does")
     parser.add_argument("--json", type=Path, help="write the summary here")
     parser.add_argument("--background", type=json.loads, default=None,
                         help='background settings (JSON), e.g. {"method": "sonneveld_visser", "granularity": 20}')

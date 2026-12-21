@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
-import { Layout as LayoutAntd } from 'antd';
+import { Button, Layout as LayoutAntd } from 'antd';
 import styled from 'styled-components';
 import HeaderMenu, { GuardedLink } from './HeaderMenu';
 import { Link } from 'gatsby';
-import Halmet from 'react-helmet';
+import Helmet from 'react-helmet';
 import favicon from '../images/favicon.ico';
 import { startPresence } from './presence.mjs';
 
@@ -15,14 +15,156 @@ const BREAK_POINT = 768;
 
 const {
   Header: HeaderAntd,
-  Sider: SiderAntd,
   Content: ContentAntd,
 } = LayoutAntd;
+
+// shortcut: antd 4 has no option to keep its icons out of a control's name (the sorter's carets join a sortable
+// column's name, the loading icon a button's, InputNumber steppers expose "up"/"down" images), and Plotly names its
+// mode-bar buttons in data-title only: fixed in the DOM as nodes arrive. Drop on antd 5 and a Plotly that names them.
+const UNNAMED = [
+  '.ant-table-column-sorter:not([aria-hidden])',
+  '.ant-btn-loading-icon:not([aria-hidden])',
+  '.ant-input-number-handler .anticon:not([aria-hidden])',
+  'a.modebar-btn[data-title]:not([href]):not([aria-label])',
+].join(', ');
+function nameControls(root) {
+  const nodes = [...root.querySelectorAll(UNNAMED)];
+  if (root.matches(UNNAMED)) nodes.push(root);
+  nodes.forEach(node => {
+    if (!node.matches('a.modebar-btn')) { node.setAttribute('aria-hidden', 'true'); return; }
+    node.setAttribute('role', 'button');
+    node.setAttribute('aria-label', node.getAttribute('data-title'));
+  });
+}
+
+// shortcut: antd 4's Modal focuses its hidden focus-trap sentinels on open and at the ends of a Tab
+// loop (Chrome logs "Blocked aria-hidden…" and Tab stops on an invisible 0x0 node). Move focus on to
+// the dialog's first control, or to the last on Shift+Tab from inside. Drop on antd 5.
+const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+function leaveSentinel(event) {
+  const node = event.target;
+  if (!(node instanceof HTMLElement) || node.getAttribute('aria-hidden') !== 'true') return;
+  const dialog = node.closest('.ant-modal');
+  if (!dialog) return;
+  const controls = [...dialog.querySelectorAll(FOCUSABLE)]
+    .filter(item => item.getAttribute('aria-hidden') !== 'true' && !item.disabled && item.tabIndex >= 0 && item.getClientRects().length);
+  const fromInside = event.relatedTarget && dialog.contains(event.relatedTarget);
+  (fromInside && node === dialog.firstElementChild ? controls[controls.length - 1] : controls[0])?.focus();
+}
+
+// antd 4 Dropdown leaves focus on the trigger after Enter opens it: ArrowDown/ArrowUp enter the open
+// menu instead of scrolling the page.
+function openDropdownArrow(event) {
+  if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.altKey || event.ctrlKey || event.metaKey) return;
+  const trigger = event.target instanceof Element ? event.target.closest('.ant-dropdown-open') : null;
+  if (!trigger) return;
+  const menu = [...document.querySelectorAll('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu')]
+    .reverse().find(el => el.getClientRects().length);
+  if (!menu) return;
+  event.preventDefault();
+  menu.focus({ preventScroll: true });
+  const code = event.key === 'ArrowDown' ? 40 : 38;
+  menu.dispatchEvent(new KeyboardEvent('keydown', { key: event.key, keyCode: code, which: code, bubbles: true, cancelable: true }));
+}
+
+// When a dialog or confirmation opened from a menu (dropdown or Help) closes, rc-dialog tries to
+// refocus the now-hidden menu item and focus falls to body: remember the menu's trigger and restore it.
+function watchModalTriggers() {
+  let pending = null;
+  const triggers = new WeakMap();
+  const wraps = new Map();
+  const isVisible = el => Boolean(el && el.isConnected && el.getClientRects().length);
+  const isWrapVisible = wrap => wrap.isConnected && wrap.style.display !== 'none';
+
+  const capture = event => {
+    if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest('.ant-dropdown, .ant-dropdown-menu-submenu-popup')) {
+      const openTrigger = document.querySelector('.ant-dropdown-open');
+      if (openTrigger) pending = { node: openTrigger, at: Date.now() };
+      return;
+    }
+    if (target.closest('.dara-nav-popup')) {
+      const help = document.querySelector('.dara-nav-help > .ant-menu-submenu-title');
+      if (help) pending = { node: help, at: Date.now() };
+      return;
+    }
+    const control = target.closest('button, [href], [role="button"], [role="menuitem"]');
+    pending = control ? { node: control, at: Date.now() } : null;
+  };
+
+  const recordOpen = wrap => {
+    if (pending && Date.now() - pending.at < 1500 && !wrap.contains(pending.node)) {
+      triggers.set(wrap, pending.node);
+    }
+    pending = null;
+  };
+
+  const restoreClose = wrap => {
+    const trigger = triggers.get(wrap);
+    triggers.delete(wrap);
+    if (!trigger) return;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || !isVisible(active);
+    if (lost && isVisible(trigger)) trigger.focus({ preventScroll: true });
+  };
+
+  const trackWrap = wrap => {
+    if (wraps.has(wrap)) return;
+    const state = { visible: isWrapVisible(wrap), observer: null };
+    if (state.visible) recordOpen(wrap);
+    state.observer = new MutationObserver(() => {
+      const now = isWrapVisible(wrap);
+      if (now === state.visible) return;
+      state.visible = now;
+      if (now) recordOpen(wrap);
+      else restoreClose(wrap);
+    });
+    state.observer.observe(wrap, { attributes: true, attributeFilter: ['style'] });
+    wraps.set(wrap, state);
+  };
+
+  const untrackWrap = wrap => {
+    const state = wraps.get(wrap);
+    if (!state) return;
+    state.observer.disconnect();
+    wraps.delete(wrap);
+    if (state.visible) restoreClose(wrap);
+  };
+
+  const findWraps = node => {
+    if (!(node instanceof Element)) return [];
+    return node.matches('.ant-modal-wrap') ? [node] : [...node.querySelectorAll('.ant-modal-wrap')];
+  };
+
+  document.querySelectorAll('.ant-modal-wrap').forEach(trackWrap);
+  document.addEventListener('pointerdown', capture, true);
+  document.addEventListener('keydown', capture, true);
+
+  return {
+    onAdded: node => findWraps(node).forEach(trackWrap),
+    onRemoved: node => findWraps(node).forEach(untrackWrap),
+    cleanup: () => {
+      document.removeEventListener('pointerdown', capture, true);
+      document.removeEventListener('keydown', capture, true);
+      wraps.forEach(state => state.observer.disconnect());
+      wraps.clear();
+    },
+  };
+}
+
+// Focus moves to the content in place: following the #main link would add a history entry and scroll the header away.
+const skipToContent = event => {
+  event.preventDefault();
+  document.getElementById('main').focus({ preventScroll: true });
+};
 
 function Header({ current }) {
   return (
     <HeaderAntd>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+      <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between' }}>
+        <a className='dara-skip-link' href='#main' onClick={skipToContent}>Skip to content</a>
         <GuardedLink className='page-title' to='/' aria-label='DARA, new analysis'>
           {/* Mark: a reference stick pattern on its baseline, the line list every phase card carries. */}
           <svg className='page-title-mark' viewBox='0 0 24 24' width='22' height='22' aria-hidden='true'>
@@ -32,14 +174,10 @@ function Header({ current }) {
           <span className='page-title-text'>DARA</span>
           <span className='page-title-sub'>XRD phase analysis</span>
         </GuardedLink>
-        <HeaderMenu current={current}></HeaderMenu>
+        <nav aria-label='Main'><HeaderMenu current={current}></HeaderMenu></nav>
       </div>
     </HeaderAntd>
   )
-}
-
-function Sider() {
-  return (<></>)
 }
 
 /** A render error shows the header, one line and a way back instead of a white page. */
@@ -50,9 +188,12 @@ class ErrorBoundary extends React.Component {
   render() {
     if (!this.state.error) return this.props.children;
     return <div role="alert" className="dara-empty">
-      <h3>This page could not be displayed</h3>
-      <p>{String(this.state.error?.message || this.state.error).split('\n')[0]}</p>
-      <Link to="/results/">Back to Results</Link>
+      <h1>This page could not be displayed</h1>
+      <p>Reload the page to try again.</p>
+      <div className="dara-empty-actions">
+        <Button type="primary" onClick={() => window.location.reload()}>Reload</Button>
+        <Link to="/results/" className="ant-btn" onClick={() => this.setState({ error: null })}>Back to Results</Link>
+      </div>
     </div>;
   }
 }
@@ -63,7 +204,6 @@ const LayoutContainer = styled(LayoutAntd)`
 
   .ant-layout-header {
     padding: 0 clamp(16px, 2vw, 48px);
-    margin-bottom: 8px;
     height: 48px;
     line-height: 48px;
     background: var(--dara-shell);
@@ -80,11 +220,20 @@ const LayoutContainer = styled(LayoutAntd)`
     color: var(--dara-shell-text-dim);
   }
 
+  /* Hovered, focused, open and selected items: shell text and the ochre mark, never antd's blue. */
   .ant-layout-header .ant-menu-horizontal > .ant-menu-item:hover a,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item:has(:focus-visible) a,
   .ant-layout-header .ant-menu-horizontal > .ant-menu-item-selected a,
   .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:hover .ant-menu-submenu-title,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:has(:focus-visible) .ant-menu-submenu-title,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-open .ant-menu-submenu-title,
   .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-selected .ant-menu-submenu-title {
     color: var(--dara-shell-text);
+  }
+
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update:focus-visible .dara-update-tag {
+    color: var(--dara-shell-text);
+    border-color: var(--dara-shell-text);
   }
 
   .ant-layout-header .ant-menu-horizontal > .ant-menu-item::after,
@@ -92,9 +241,18 @@ const LayoutContainer = styled(LayoutAntd)`
     border-bottom-width: 3px;
   }
 
+  /* rc-menu keeps an item "active" after the focus has left it: that alone draws no mark. */
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item-active::after,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-active::after {
+    border-bottom-color: transparent;
+  }
+
   .ant-layout-header .ant-menu-horizontal > .ant-menu-item-selected::after,
   .ant-layout-header .ant-menu-horizontal > .ant-menu-item:hover::after,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-item:has(:focus-visible)::after,
   .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:hover::after,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:has(:focus-visible)::after,
+  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-open::after,
   .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-selected::after {
     border-bottom-color: var(--dara-shell-mark);
   }
@@ -108,15 +266,6 @@ const LayoutContainer = styled(LayoutAntd)`
   .dara-nav-help-title {
     display: inline-flex;
     align-items: center;
-  }
-
-  .dara-nav-adv-dot {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    margin-left: 5px;
-    border-radius: 50%;
-    background: var(--dara-shell-mark);
   }
 
   .page-title {
@@ -157,21 +306,39 @@ const LayoutContainer = styled(LayoutAntd)`
     color: var(--dara-shell-text);
   }
 
+  /* Skip link: above the window until the keyboard reaches it, then a white label in the brand's place. */
+  .dara-skip-link {
+    position: absolute;
+    top: var(--dara-space-2);
+    left: 0;
+    z-index: 1;
+    padding: 0 var(--dara-space-3);
+    line-height: 32px;
+    background: var(--dara-surface);
+    border-radius: var(--dara-radius);
+    transform: translateY(-200%);
+  }
+
+  .dara-skip-link:focus {
+    transform: none;
+  }
+
+  .dara-skip-link:focus + .page-title {
+    opacity: 0;
+  }
+
+  /* The skip link's target takes focus without a ring around the whole page. */
+  .ant-layout-content:focus-visible {
+    outline: none !important;
+  }
+
   .ant-layout-footer {
     background: var(--dara-ground);
   }
 
-  .ant-layout-sider {
-    padding: 16px 24px;
-  }
-
   .ant-layout-content {
-    padding: 16px clamp(16px, 2vw, 48px);
+    padding: 16px clamp(16px, 2vw, 40px) 24px;
     min-width: 0;
-  }
-
-  .ant-layout-sider {
-    transition: none;
   }
 
   .ant-divider-horizontal {
@@ -182,41 +349,17 @@ const LayoutContainer = styled(LayoutAntd)`
     font-weight: 500;
   }
 
-  .sider-container {
-    display: block;
-  }
-
-  .sider-container-collapsed {
-    display: none;
-  }
-
   @media (max-width: ${BREAK_POINT}px) {
     .main-container {
       flex-direction: column !important;
     }
 
-    .ant-layout-sider,
     .ant-layout-content {
-      padding: 4px 16px;
-    }
-
-    .ant-layout-sider {
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 100% !important;
-      flex: unset !important;
+      padding: 12px 16px 20px;
     }
 
     .main-container > .ant-layout-content {
       width: 100% !important;
-    }
-
-    .sider-container {
-      display: none !important;
-    }
-  
-    .sider-container-collapsed {
-      display: block !important;
     }
   }
 
@@ -246,32 +389,44 @@ const ContentContainer = styled(LayoutAntd)`
 
 function Layout({ children, hasSider, title, current }) {
   useEffect(() => { startPresence(); }, []);
+  useEffect(() => {
+    nameControls(document.body);
+    const modals = watchModalTriggers();
+    const observer = new MutationObserver(records => records.forEach(record => {
+      record.addedNodes.forEach(node => {
+        if (node.nodeType !== 1) return;
+        nameControls(node);
+        modals.onAdded(node);
+      });
+      record.removedNodes.forEach(node => {
+        if (node.nodeType === 1) modals.onRemoved(node);
+      });
+    }));
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener('focusin', leaveSentinel);
+    document.addEventListener('keydown', openDropdownArrow);
+    return () => {
+      observer.disconnect();
+      modals.cleanup();
+      document.removeEventListener('focusin', leaveSentinel);
+      document.removeEventListener('keydown', openDropdownArrow);
+    };
+  }, []);
   return (
       <LayoutContainer className="layout-container">
-        <Halmet>
+        <Helmet htmlAttributes={{ lang: 'en' }}>
+          <meta charSet="utf-8" />
+          <meta httpEquiv="X-UA-Compatible" content="chrome=1" />
           {/* Short: the desktop window title shows the start ("Results | DARA", "Task 41 · … | DARA"). */}
           <title>{title ? `${title} | DARA` : 'DARA | XRD phase analysis'}</title>
-        </Halmet>
-        <Halmet>
           <link rel="icon" href={favicon} />
-        </Halmet>
-        <Halmet>
-          <meta charset="utf-8" />
-        </Halmet>
-        <Halmet>
-          <meta http-equiv="X-UA-Compatible" content="chrome=1" />
-        </Halmet>
-        <Halmet>
           <meta name="keywords" content="DARA, XRD, Rietveld refinement, phase identification" />
-        </Halmet>
-        <Halmet>
           <meta name="subject" content="XRD phase identification and Rietveld refinement" />
-        </Halmet>
+        </Helmet>
 
         <Header current={current}></Header>
         <ContentContainer className='main-container'>
-          {hasSider ? <Sider /> : null}
-          <ContentAntd>
+          <ContentAntd id='main' tabIndex={-1}>
             <ErrorBoundary>{children}</ErrorBoundary>
           </ContentAntd>
         </ContentContainer>
@@ -280,4 +435,4 @@ function Layout({ children, hasSider, title, current }) {
 }
 
 export { BREAK_POINT };
-export default Layout;
+export default Layout;

@@ -12,13 +12,21 @@ export { backgroundRequest };
  * One Background control (the search-match uses the same words): Automatic, Polynomial terms or
  * Manual points (drawn on the plot), plus the 2θ intervals excluded from the fit.
  */
-function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, twoThetaRange = null }) {
+function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, twoThetaRange = null, intervalsOnly = false, initialRanges = [] }) {
   // A fit with an explicit degree keeps it unless the user switches to Automatic (which resets it).
   const hasBase = baseDegree != null && Number.isFinite(Number(baseDegree));
   const [method, setMethod] = React.useState(manual ? 'manual' : hasBase ? 'terms' : 'auto');
   const auto = method !== 'terms';
   const [degree, setDegree] = React.useState(hasBase ? Number(baseDegree) : 8);
-  const [ranges, setRanges] = React.useState([]);
+  const initialKey = JSON.stringify(initialRanges || []);
+  const startingRanges = () => (Array.isArray(initialRanges) && initialRanges.length
+    ? initialRanges.map(range => [range?.[0] ?? null, range?.[1] ?? null])
+    : (intervalsOnly ? [[null, null]] : []));
+  const [ranges, setRanges] = React.useState(startingRanges);
+  React.useEffect(() => {
+    setRanges(startingRanges());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialKey, intervalsOnly]);
   const setRange = (index, position, value) => setRanges(previous => previous.map((range, i) => (i === index
     ? (position === 0 ? [value, range[1]] : [range[0], value]) : range)));
   const useCurrentView = () => {
@@ -29,20 +37,29 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
       return;
     }
     const [lo, hi] = [Math.min(...view), Math.max(...view)];
-    setRanges(previous => [...previous, [Number(lo.toFixed(2)), Number(hi.toFixed(2))]]);
+    const pair = [Number(lo.toFixed(2)), Number(hi.toFixed(2))];
+    setRanges(previous => {
+      const empty = previous.findIndex(item => item?.[0] == null && item?.[1] == null);
+      if (empty === -1) return [...previous, pair];
+      return previous.map((item, idx) => (idx === empty ? pair : item));
+    });
   };
-  const base = { degree, ranges, baseDegree: hasBase ? Number(baseDegree) : null };
+  const validRanges = ranges
+    .filter(([lo, hi]) => Number.isFinite(lo) && Number.isFinite(hi) && lo < hi)
+    .map(([lo, hi]) => [Number(lo), Number(hi)]);
+  const base = { degree, ranges, baseDegree: hasBase ? Number(baseDegree) : null, baseRanges: initialRanges };
   // Automatic over a manual curve resets it (as "Back to automatic" of the curve panel does).
   const kept = backgroundRequest({ ...base, auto: true, manual: true }); // the manual curve with new intervals
   const request = method === 'manual' ? (manual ? kept : null)
-    : manual && method === 'auto' ? { background: { degree: null, excluded_ranges: kept?.background.excluded_ranges || [] },
+    : manual && method === 'auto' ? { background: { degree: null, excluded_ranges: kept ? kept.background.excluded_ranges : validRanges },
       label: ['Background: automatic', ...(kept?.label ? [kept.label] : [])].join('; ') }
       : backgroundRequest({ ...base, auto, manual: false });
   const problems = ranges.map(range => intervalProblem(range, twoThetaRange));
-  const invalid = problems.some(Boolean);
+  const invalid = problems.some((problem, index) => Boolean(problem) && (ranges[index]?.[0] != null || ranges[index]?.[1] != null));
   return <div style={{ width: 360 }}>
     <Space direction="vertical" size="small" style={{ width: '100%' }}>
-      <div>
+      {/* `intervalsOnly`: the fit keeps its background method (set elsewhere); only the intervals change. */}
+      {intervalsOnly ? null : <div>
         <Radio.Group size="small" optionType="button" value={method} onChange={event => setMethod(event.target.value)} aria-label="Background method"
           options={[{ value: 'auto', label: 'Automatic' }, { value: 'terms', label: 'Polynomial terms' },
             ...(onEditCurve || manual ? [{ value: 'manual', label: 'Manual points' }] : [])]} />
@@ -50,21 +67,25 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
           <InputNumber id="bg-terms" aria-label="Background polynomial terms" min={2} max={20} precision={0}
             value={degree} onChange={value => setDegree(value ?? 8)} addonAfter="terms" />
         </div> : null}
-      </div>
+      </div>}
       <div>
-        <strong>Excluded 2θ intervals</strong>
-        {ranges.map((range, index) => <Space key={index} style={{ marginTop: 6 }}>
-          <InputNumber aria-label={`Excluded interval ${index + 1} from`} value={range[0]} step={0.5} onChange={value => setRange(index, 0, value)} />
-          <span>–</span>
-          <InputNumber aria-label={`Excluded interval ${index + 1} to`} value={range[1]} step={0.5} onChange={value => setRange(index, 1, value)} />
-          <Button size="small" icon={<DeleteOutlined />} aria-label={`Remove interval ${index + 1}`}
-            onClick={() => setRanges(previous => previous.filter((_, i) => i !== index))} />
+        {intervalsOnly ? null : <strong>Excluded 2θ intervals</strong>}
+        {ranges.map((range, index) => <div key={index} style={{ marginTop: 6 }}>
+          <Space>
+            <InputNumber aria-label={`Excluded interval ${index + 1} from`} value={range[0]} step={0.5} onChange={value => setRange(index, 0, value)} />
+            <span>–</span>
+            <InputNumber aria-label={`Excluded interval ${index + 1} to`} value={range[1]} step={0.5} onChange={value => setRange(index, 1, value)} />
+            <Button size="small" icon={<DeleteOutlined aria-hidden="true" />} aria-label={`Remove interval ${index + 1}`}
+              onClick={() => setRanges(previous => previous.filter((_, i) => i !== index))} />
+          </Space>
           {/* said, not only a disabled button: an unusable interval would otherwise fail silently */}
-          {problems[index] && (range[0] != null || range[1] != null) ? <Text type="danger">{problems[index]}</Text> : null}
-        </Space>)}
+          {problems[index] && (range[0] != null || range[1] != null) ? (
+            <div style={{ marginTop: 2, fontSize: 'var(--dara-font-12)' }}><Text type="danger">{problems[index]}</Text></div>
+          ) : null}
+        </div>)}
         <div style={{ marginTop: 6 }}>
           <Space wrap>
-            <Button size="small" icon={<PlusOutlined />} onClick={() => setRanges(previous => [...previous, [null, null]])}>Add interval</Button>
+            <Button size="small" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setRanges(previous => [...previous, [null, null]])}>Add interval</Button>
             <Tooltip title="Add current zoomed 2θ range">
               <Button size="small" onClick={useCurrentView} disabled={!getView}>Use current view</Button>
             </Tooltip>
@@ -72,8 +93,8 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
         </div>
       </div>
       <Space wrap>
-        {method === 'manual' && onEditCurve ? <Button type="primary" disabled={busy} onClick={onEditCurve}>Edit points</Button> : null}
-        {method !== 'manual' || request ? <Button type={method === 'manual' ? 'default' : 'primary'} disabled={!request || invalid || busy} loading={busy}
+        {method === 'manual' && onEditCurve && !intervalsOnly ? <Button type="primary" disabled={busy} onClick={onEditCurve}>Edit points</Button> : null}
+        {method !== 'manual' || request ? <Button type={method === 'manual' && !intervalsOnly ? 'default' : 'primary'} disabled={!request || invalid || busy} loading={busy}
           onClick={() => onSubmit(request.background, request.label)}>Refine as new version</Button> : null}
       </Space>
     </Space>
@@ -83,20 +104,20 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
 /**
  * "Background…" editor of the fit view. `onSubmit(background, label)` starts a quick re-refinement.
  * Without `open` it is a button with a popover; with `open`/`onOpenChange` it is a modal opened
- * from elsewhere (the Advanced menu).
+ * from elsewhere (a menu). `intervalsOnly`: only the excluded 2θ intervals ("Exclude 2θ intervals").
  */
-export default function BackgroundEditor({ busy, disabled, getView, onSubmit, baseDegree = null, manual = false, open: controlledOpen, onOpenChange, onEditCurve = null, twoThetaRange = null }) {
+export default function BackgroundEditor({ busy, disabled, getView, onSubmit, baseDegree = null, manual = false, open: controlledOpen, onOpenChange, onEditCurve = null, twoThetaRange = null, intervalsOnly = false, initialRanges = [] }) {
   const [localOpen, setLocalOpen] = React.useState(false);
   if (controlledOpen !== undefined) {
-    return <Modal title="Background" open={controlledOpen} footer={null} width={420} destroyOnClose
+    return <Modal title={intervalsOnly ? 'Exclude 2θ intervals' : 'Background'} open={controlledOpen} footer={null} width={420} destroyOnClose
       onCancel={() => onOpenChange?.(false)}>
-      <EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} twoThetaRange={twoThetaRange}
+      <EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} twoThetaRange={twoThetaRange} intervalsOnly={intervalsOnly} initialRanges={initialRanges}
         onEditCurve={onEditCurve ? () => { onOpenChange?.(false); onEditCurve(); } : null}
         onSubmit={(background, label) => { onOpenChange?.(false); onSubmit(background, label); }} />
     </Modal>;
   }
   return <Popover trigger="click" open={localOpen} onOpenChange={setLocalOpen} placement="bottomLeft" title="Background"
-    content={<EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} twoThetaRange={twoThetaRange}
+    content={<EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} twoThetaRange={twoThetaRange} initialRanges={initialRanges}
       onEditCurve={onEditCurve ? () => { setLocalOpen(false); onEditCurve(); } : null}
       onSubmit={(background, label) => { setLocalOpen(false); onSubmit(background, label); }} />}>
     <Button disabled={disabled}>Background…</Button>
@@ -115,7 +136,7 @@ export function BackgroundCurvePanel({
   canReset = false, onSubmit, onReset, onCancel, side = false,
   help = 'Drag points vertically; click curve to add; Alt+click or Delete to remove.',
   submitText = 'Refine as new version', resetText = 'Back to automatic',
-  resetTitle = canReset ? 'Reset to BGMN automatic background polynomial' : 'Already using automatic background',
+  resetTitle = canReset ? 'Reset to the automatic background polynomial' : 'Already using automatic background',
 }) {
   const setY = (index, value) => {
     if (!Number.isFinite(value)) return;
@@ -126,7 +147,7 @@ export function BackgroundCurvePanel({
     { title: 'Intensity', dataIndex: 'y', render: (value, row) => <InputNumber size="small" min={0} step={10} value={value}
       aria-label={`Intensity of anchor ${row.index + 1} at ${row.x.toFixed(3)}°`} style={{ width: 110 }}
       onFocus={() => onSelect(row.index)} onChange={next => { if (next !== null) setY(row.index, Number(next)); }} /> },
-    { title: '', dataIndex: 'index', width: 40, render: index => <Button size="small" type="text" icon={<DeleteOutlined />}
+    { title: '', dataIndex: 'index', width: 40, render: index => <Button size="small" type="text" icon={<DeleteOutlined aria-hidden="true" />}
       aria-label={`Remove anchor ${index + 1}`} disabled={anchors.length <= MIN_ANCHORS} onClick={event => { event.stopPropagation(); onRemove(index); }} /> },
   ];
   const rows = anchors.map(([x, y], index) => ({ key: index, index, x, y }));
@@ -134,7 +155,7 @@ export function BackgroundCurvePanel({
     border: '1px solid var(--dara-border)', borderRadius: 'var(--dara-radius)', background: 'var(--dara-surface-sunken)' }}>
     <Space align="start" wrap size={side ? 'middle' : 'large'} direction={side ? 'vertical' : 'horizontal'} style={{ width: '100%' }}>
       <div style={{ maxWidth: 420 }}>
-        <Text strong>Background: manual points</Text> <Text type="secondary">({anchors.length}, PCHIP)</Text>
+        <Text strong>Background: manual points</Text> <Text type="secondary">{`(${anchors.length} ${anchors.length === 1 ? 'point' : 'points'})`}</Text>
         <div><Text type="secondary">{help}</Text></div>
         {error ? <Alert type="error" showIcon message={error} style={{ marginTop: 8 }} /> : null}
         {warnings.map(text => <Alert key={text} type="warning" showIcon message={text} style={{ marginTop: 8 }} />)}
@@ -146,7 +167,7 @@ export function BackgroundCurvePanel({
           <Button onClick={onCancel}>Cancel</Button>
         </Space>
       </div>
-      <Table size="small" columns={columns} dataSource={rows} pagination={false} scroll={{ y: side ? 260 : 150 }} style={{ width: 280 }}
+      <Table size="small" columns={columns} dataSource={rows} pagination={false} scroll={{ y: side ? 260 : 150 }} style={{ width: '100%' }}
         rowClassName={row => (row.index === selected ? 'ant-table-row-selected' : '')}
         onRow={row => ({ onClick: () => onSelect(row.index) })} />
     </Space>

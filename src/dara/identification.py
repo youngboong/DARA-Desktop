@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 MODE = "identification"
 NOT_AVAILABLE = "Not available for an identification result: refine the phases with Rietveld first."
 REFLECTION_MERGE_DEG = 1e-4  # one reflection per d (symmetry equivalents), not merged card lines
-COLORS = ("#4e79a7", "#f28e2b", "#59a14f", "#b07aa1", "#9c755f", "#76b7b2", "#edc948", "#7f7f7f")  # as dara.plot
 
 
 class IdentifiedPhase:
@@ -199,7 +198,8 @@ class IdentificationDocument(MSONable):
         which are also marked under the pattern. No calculated curve or difference (no fit)."""
         import plotly.graph_objects as go
 
-        from dara.plot import AXIS, FONT, GRID
+        from dara.miller import hkl_text
+        from dara.plot import AXIS, FONT, GRID, PHASE_COLORS, TEXT, TEXT_SECONDARY
 
         fit = self.final_result
         x, bkg = np.asarray(fit.plot_data.x, float), np.asarray(fit.plot_data.y_bkg, float)
@@ -208,6 +208,7 @@ class IdentificationDocument(MSONable):
         peaks = [float(p) for p in (peaks if peaks is not None else []) if lo <= float(p) <= hi]
         accent = "#cf1322"
         rows = len(self.phases)
+        colors = [PHASE_COLORS[i % len(PHASE_COLORS)] for i in range(rows)]
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=x, y=fit.plot_data.y_obs, mode="lines", name="Observed",
                                  line=dict(color="rgba(0,0,0,.85)", width=1)))
@@ -227,10 +228,11 @@ class IdentificationDocument(MSONable):
             data = [[h, k, l, value, 100 * share] for (h, k, l), value, share in zip(r["hkl"], height, rel)]
             sx, sy = sticks(tt, np.full(tt.shape, base), base + 0.85 * rel)
             fig.add_trace(go.Scatter(
-                x=sx, y=sy, xaxis="x2", yaxis="y2", mode="lines", line=dict(color=COLORS[i % len(COLORS)], width=1.5),
-                name=label, legendgroup=phase["name"], meta="reference-sticks",
+                x=sx, y=sy, xaxis="x2", yaxis="y2", mode="lines", line=dict(color=colors[i], width=1.5),
+                name=label, legendgroup=phase["name"], showlegend=False, meta="reference-sticks",
                 customdata=[row for row in data for _ in range(3)],
-                hovertemplate=("2θ %{x:.4f}°<br>hkl (%{customdata[0]} %{customdata[1]} %{customdata[2]})"
+                text=[hkl_text(row[:3]) for row in data for _ in range(3)],
+                hovertemplate=("2θ %{x:.4f}°<br>hkl %{text}"
                                "<br>Relative intensity: %{customdata[4]:.1f} %<extra>" + label + "</extra>"),
             ))
         explained = [p for p in peaks if not any(abs(p - q) <= 0.02 for q in open_peaks)]
@@ -245,15 +247,24 @@ class IdentificationDocument(MSONable):
                 x=open_peaks, y=[0.0] * len(open_peaks), mode="markers", name="Unexplained peaks", meta="diagnostic",
                 marker=dict(color=accent, symbol="triangle-up", size=9),
                 hovertemplate="2θ %{x:.3f}°<br>Not explained by the accepted phases<extra>Unexplained peak</extra>"))
+        # Legend-only proxy per phase: vertical tick bar glyph matching the stick strips (F27).
+        for i, phase in enumerate(self.phases):
+            fig.add_trace(go.Scatter(
+                x=[None], y=[None], mode="markers",
+                marker=dict(symbol=142, size=8, color=colors[i], line=dict(color=colors[i], width=1.5)),
+                name=self.phase_label(phase), legendgroup=phase["name"], meta="reference-legend",
+                hoverinfo="skip", showlegend=True,
+            ))
         strip = min(0.45, 0.07 * (rows + 0.6))
         ticks = [rows + 0.35] + [rows - 1 - i + 0.4 for i in range(rows)]
-        names = ["Peaks"] + [f'<span style="color:{COLORS[i % len(COLORS)]}">'
-                             f'{self.phase_label(phase).split(", ")[0]}</span>' for i, phase in enumerate(self.phases)]
+        # the name in the plot's ink (a phase colour is for marks, not for 12 px text); the colour on a leading square
+        names = ["Peaks"] + [f'<span style="color:{colors[i]}">■</span> {self.phase_label(phase).split(", ")[0]}'
+                             for i, phase in enumerate(self.phases)]
         frame = dict(showline=True, linewidth=1, linecolor=AXIS, mirror=True)
         fig.update_layout(
             autosize=True, height=640 + 40 * rows, margin=dict(l=80, r=24, t=40, b=60), hovermode="closest",
             dragmode="zoom", plot_bgcolor="white", legend_title="",
-            font=dict(family=FONT, size=12, color="rgba(0,0,0,.88)"),
+            font=dict(family=FONT, size=12, color=TEXT),
             xaxis=dict(range=[lo, hi], domain=[0, 1], anchor="y", showgrid=False, title=dict(text=""), **frame),
             yaxis=dict(domain=[strip + 0.06, 1], title="Intensity", gridcolor=GRID, **frame),
             xaxis2=dict(range=[lo, hi], domain=[0, 1], anchor="y2", matches="x", showgrid=False,
@@ -263,8 +274,8 @@ class IdentificationDocument(MSONable):
             legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", groupclick="togglegroup",
                         font=dict(size=12), borderwidth=0, bgcolor="rgba(0,0,0,0)"),
         )
-        fig.update_xaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5)
-        fig.update_yaxes(tickwidth=1, tickcolor=AXIS, ticklen=5)
+        fig.update_xaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5, tickfont=dict(color=TEXT_SECONDARY))
+        fig.update_yaxes(tickwidth=1, tickcolor=AXIS, ticklen=5, tickfont=dict(color=TEXT_SECONDARY))
         fig.update_layout(yaxis_ticks="outside")
         return fig
 

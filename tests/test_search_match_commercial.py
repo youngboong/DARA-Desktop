@@ -63,7 +63,9 @@ B_I = [0.7, 1.0, 0.5, 0.65, 0.35, 0.3]
 # --------------------------------------------------------------------------- #
 
 
-def test_build_pool_must_elements_filters_and_auto_merges(tmp_path, monkeypatch):
+@pytest.fixture
+def fake_sources(tmp_path, monkeypatch):
+    """COD (BiFeO3, Fe2O3, Bi2O3, TiO2) and MP (BiFeO3, Fe2O3) rows with cached CIFs and sticks."""
     from dara import known_phases, structure_db
 
     for env, sub in (("DARA_COD_CACHE_DIR", "cod"), ("DARA_MP_CACHE_DIR", "mp"), ("DARA_STICK_CACHE_DIR", "sticks")):
@@ -98,6 +100,8 @@ def test_build_pool_must_elements_filters_and_auto_merges(tmp_path, monkeypatch)
         lambda path, lam, rng: (np.array([22.0, 32.0]), np.array([100.0, 60.0]), np.array([4.03, 2.79])),
     )
 
+
+def test_build_pool_must_elements_filters_and_auto_merges(fake_sources):
     # Bi omitted from allowed elements ["Fe", "O"] -> auto-merged; only phases with BOTH Bi and Fe survive
     pool = qr.build_pool(
         ["Fe", "O"], [], L1, (10.0, 86.0),
@@ -105,6 +109,11 @@ def test_build_pool_must_elements_filters_and_auto_merges(tmp_path, monkeypatch)
     )
     sources = sorted(c.source for c in pool.candidates)
     assert sources == ["cod:1001001", "mp:mp-101"]
+
+
+def test_build_pool_keeps_named_formulas_whatever_the_must_elements(fake_sources):
+    pool = qr.build_pool(["Bi", "Fe", "O"], ["Fe2O3"], L1, (10.0, 86.0), must_elements=["Bi", "Fe"])
+    assert sorted(c.source for c in pool.candidates) == ["cod:1001001", "cod:1001002", "mp:mp-101", "mp:mp-102"]
 
 
 def test_rank_respects_must_elements():
@@ -115,6 +124,119 @@ def test_rank_respects_must_elements():
     ]
     out = qr.rank(x, y, cands, must_elements=["Bi"])
     assert [row["formula"] for row in out["ranking"]] == ["BiFeO3"]
+    assert out["unexplained"] > 0  # the Fe2O3 peaks
+    # a named formula is a candidate whatever the required elements
+    named = qr.rank(x, y, cands, must_elements=["Bi"], named=["Fe2O3"])
+    assert {row["formula"] for row in named["ranking"]} == {"BiFeO3", "Fe2O3"}
+    assert named["unexplained"] == 0
+    # nothing picked: every significant peak is unexplained
+    assert qr.rank(x, y, [], must_elements=["Bi"])["unexplained"] >= out["unexplained"] > 0
+    with pytest.raises(ValueError, match="Unknown element symbol: Xx"):  # not an empty ranking without a word
+        qr.rank(x, y, cands, must_elements=["Bi", "Xx"])
+
+
+C_D = [4.60, 3.80, 2.55, 2.02]  # a phase without a candidate
+C_I = [1.0, 0.7, 0.8, 0.5]
+
+
+def _fake_pools(monkeypatch, cands):
+    calls = []
+
+    def build_pool(elements, precursors, lam, two_theta_range, *, must_elements=None, **kwargs):
+        calls.append(list(must_elements or []))
+        return qr.Pool(candidates=list(cands))
+
+    monkeypatch.setattr(qr, "build_pool", build_pool)
+    return calls
+
+
+def test_quick_ranking_drops_the_required_elements_when_they_leave_peaks_unexplained(monkeypatch):
+    cands = [_cand("cod:1000001", "BiFeO3", A_D, A_I, sg=161), _cand("cod:1000002", "Fe2O3", B_D, B_I, sg=167)]
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (B_D, B_I, 1500, 1.0)])
+    calls = _fake_pools(monkeypatch, cands)
+    phases = []
+    out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Fe", "Bi"], must_auto=True,
+                           progress=lambda phase, done, total: phases.append(phase))
+    assert calls == [["Bi", "Fe"], []]
+    assert phases.count("ranking") == 2  # progress goes on through the second pass
+    assert out["must_relaxed"] is True and out["must_elements"] == []
+    assert {step["formula"] for step in out["combination"]} == {"BiFeO3", "Fe2O3"}
+    assert "Required elements off: phases without all of Bi, Fe explain more of the pattern." in out["caveats"]
+
+    # without must_auto the filter stays, whatever it leaves
+    calls.clear()
+    kept = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"])
+    assert calls == [["Bi", "Fe"]]
+    assert kept["must_relaxed"] is False and kept["must_elements"] == ["Bi", "Fe"]
+    assert [step["formula"] for step in kept["combination"]] == ["BiFeO3"]
+
+
+def test_quick_ranking_keeps_the_required_elements_when_the_free_pass_explains_no_more(monkeypatch):
+    cands = [_cand("cod:1000001", "BiFeO3", A_D, A_I, sg=161), _cand("cod:1000002", "Fe2O3", B_D, B_I, sg=167)]
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (C_D, C_I, 1500, 1.0)])  # C: no candidate explains it
+    calls = _fake_pools(monkeypatch, cands)
+    out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"], must_auto=True)
+    assert calls == [["Bi", "Fe"], []]  # the second pass ran and was not adopted
+    assert out["must_relaxed"] is False and out["must_elements"] == ["Bi", "Fe"]
+    assert [step["formula"] for step in out["combination"]] == ["BiFeO3"]
+    assert not any(c.startswith("Required elements off") for c in out["caveats"])
+
+
+def _total(result):
+    return result["combination"][-1]["explained_total"]
+
+
+def test_quick_ranking_drops_the_required_elements_when_the_free_pass_explains_more_intensity(monkeypatch):
+    # a line on every peak, strong only where the pattern is weak: no peak position is left unexplained
+    # although little of the intensity is explained (NbBiO4 in Bi2O3-Nb2O5_500C)
+    weak = {2.95, 2.45, 1.95, 1.83, 1.71}
+    dense = _cand("cod:1000003", "Bi2Fe4O9", A_D + B_D, [1.0 if d in weak else 0.12 for d in A_D + B_D], sg=55)
+    cands = [dense, _cand("cod:1000001", "Fe2O3", A_D, A_I, sg=167), _cand("cod:1000002", "Bi2O3", B_D, B_I, sg=14)]
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (B_D, B_I, 1500, 1.0)])
+    filtered, free = qr.rank(x, y, cands, must_elements=["Bi", "Fe"]), qr.rank(x, y, cands)
+    assert filtered["unexplained"] == free["unexplained"] == 0  # the peak count alone would keep the filter
+    assert _total(free) >= _total(filtered) + qr.STOP_GAIN
+    calls = _fake_pools(monkeypatch, cands)
+    out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"], must_auto=True)
+    assert calls == [["Bi", "Fe"], []]  # the second pass runs whatever the first one leaves
+    assert out["must_relaxed"] is True and out["must_elements"] == []
+    assert [step["formula"] for step in out["combination"]] == ["Fe2O3", "Bi2O3"]
+    assert "Required elements off: phases without all of Bi, Fe explain more of the pattern." in out["caveats"]
+
+
+def test_quick_ranking_keeps_the_required_elements_when_the_free_pass_explains_little_more(monkeypatch):
+    # the phase without Bi fits A's intensities better, by less than a combination step is worth
+    off = [v * (0.7 if i % 2 else 1.0) for i, v in enumerate(A_I)]
+    cands = [_cand("cod:1000001", "BiFeO3", A_D, off, sg=161), _cand("cod:1000002", "Fe2O3", A_D, A_I, sg=167)]
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (C_D, C_I, 1500, 1.0)])  # C: no candidate explains it
+    filtered, free = qr.rank(x, y, cands, must_elements=["Bi", "Fe"]), qr.rank(x, y, cands)
+    assert filtered["unexplained"] == free["unexplained"] > 0
+    assert 0 < _total(free) - _total(filtered) < qr.STOP_GAIN
+    calls = _fake_pools(monkeypatch, cands)
+    out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"], must_auto=True)
+    assert calls == [["Bi", "Fe"], []]
+    assert out["must_relaxed"] is False and out["must_elements"] == ["Bi", "Fe"]
+    assert [step["formula"] for step in out["combination"]] == ["BiFeO3"]
+    assert not any(c.startswith("Required elements off") for c in out["caveats"])
+
+
+def test_quick_ranking_job_keeps_the_effective_inputs(monkeypatch):
+    monkeypatch.setattr(quick_rank_router, "_run", lambda params: {
+        "ranking": [], "combination": [], "caveats": [], "must_elements": [], "must_relaxed": True, "_candidates": []})
+    params = {"angles": [1.0], "intensities": [1.0], "elements": ["Bi", "Fe", "O"], "must_elements": ["Bi", "Fe"],
+              "must_auto": True}
+
+    async def scenario():
+        view = await quick_rank_router._start_and_wait(params, ["must-auto-test", params["must_elements"]])
+        job = quick_rank_router._JOBS[view["job_id"]]
+        if job.get("task") is not None:
+            await job["task"]
+        return view["job_id"], job
+
+    job_id, job = asyncio.run(scenario())
+    assert job["params"]["must_elements"] == [] and "must_auto" not in job["params"]
+    assert params["must_auto"] is True  # the request's own dict is left as it was
+    quick_rank_router._JOBS.pop(job_id, None)
 
 
 def test_quick_ranking_upload_and_submit_forward_must_elements(monkeypatch):
@@ -138,6 +260,18 @@ def test_quick_ranking_upload_and_submit_forward_must_elements(monkeypatch):
     )
     assert captured["params"]["must_elements"] == ["Bi"]
     assert captured["params"]["elements"] == ["Bi", "Fe", "O"]
+    assert "must_auto" not in captured["params"]  # rankings stored before the option still match
+    for must, auto, expected in (('["Bi"]', True, True), ("[]", True, None)):
+        asyncio.run(quick_rank_router.quick_ranking_upload(
+            UploadFile(io.BytesIO(content), filename="BiFeO3.xy"), elements='["Fe", "O"]',
+            must_elements=must, must_auto=auto, use_mp=False))
+        assert captured["params"].get("must_auto") is expected
+    # no elements entered: they are the formulas' ones plus the required one, which does not stand in for them
+    asyncio.run(quick_rank_router.quick_ranking_upload(
+        UploadFile(io.BytesIO(content), filename="BiFeO3.xy"), elements="[]", precursor_formulas='["Na2CO3"]',
+        must_elements='["Na", "P"]', use_mp=False))
+    assert captured["params"]["elements"] == ["C", "Na", "O", "P"]
+    assert captured["params"]["precursors"] == ["Na2CO3"] and captured["params"]["must_elements"] == ["Na", "P"]
 
     pattern = load_pattern(DATA / "BiFeO3.xy")
     job = api_router.build_submission_job(
@@ -187,9 +321,12 @@ def local_catalog(tmp_path, monkeypatch):
             "O-Si": [
                 ("SiO2", "9012548", 154, 0.0),
             ],
+            "Co": [("Co", "9012549", 194, 0.0)],
+            "C-Ca-O": [("CaCO3", "9012550", 167, 0.0)],
         }
 
-    shutil.copy(DATA / "BiFeO3.cif", cod_dir / "9012548.cif")
+    for code in ("9012548", "9012549", "9012550"):
+        shutil.copy(DATA / "BiFeO3.cif", cod_dir / f"{code}.cif")
 
     mp_rows = {
         "mp-23262": {"material_id": "mp-23262", "formula": "SiO2", "spacegroup": 154, "e_above_hull": 0.0, "theoretical": False},
@@ -214,10 +351,15 @@ def local_catalog(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _found(query, **kwargs):
+    """Sources ``direct_search`` returns for ``query``, in order."""
+    return [r["source"] for r in qr.direct_search(query, **kwargs)[0]]
+
+
 def test_direct_search_priority_and_local_only(local_catalog):
     # 1) Exact COD ID (with and without prefix)
-    by_cod = qr.direct_search("cod:9012546", two_theta_range=(15.0, 60.0))
-    assert [r["source"] for r in by_cod] == ["cod:9012546"]
+    by_cod, not_downloaded = qr.direct_search("cod:9012546", two_theta_range=(15.0, 60.0))
+    assert [r["source"] for r in by_cod] == ["cod:9012546"] and not_downloaded == 0
     assert by_cod[0]["formula"] == "FeBiO3"
     assert by_cod[0]["spacegroup"] == 161
     assert by_cod[0]["spacegroup_symbol"]
@@ -225,23 +367,42 @@ def test_direct_search_priority_and_local_only(local_catalog):
     assert isinstance(sticks, dict) and set(sticks) == {"two_theta", "intensity"}
     assert all(15.0 <= t <= 60.0 for t in sticks["two_theta"])
     assert max(sticks["intensity"]) == pytest.approx(1.0)
-    assert qr.direct_search("9012546")[0]["source"] == "cod:9012546"
+    # as the Source column prints it, as stored, or the digits alone: that one entry first
+    for query in ("COD 9012546", "cod 9012546", "Cod:  9012546", "cod : 9012546", "9012546"):
+        assert _found(query) == ["cod:9012546"], query
 
-    # 2) Exact MP ID (with and without prefix); uncached mp-99999 never returned
-    assert [r["source"] for r in qr.direct_search("mp:mp-23262")] == ["mp:mp-23262"]
-    assert [r["source"] for r in qr.direct_search("mp-23262")] == ["mp:mp-23262"]
-    assert qr.direct_search("mp-99999") == []
-    assert qr.direct_search("cod:9099999") == []
+    # 2) Exact MP ID (with and without prefix); uncached mp-99999 never returned, but counted
+    for query in ("MP mp-23262", "mp:mp-23262", "MP: MP-23262", "mp mp-23262", "mp-23262"):
+        assert _found(query) == ["mp:mp-23262"], query
+    assert qr.direct_search("mp-99999") == ([], 1)
+    assert qr.direct_search("cod:9099999") == ([], 1)
 
     # 3) Exact formula match (case-insensitive "sio2" & reordered composition "O2Si" -> "SiO2")
-    assert {r["source"] for r in qr.direct_search("sio2")} == {"cod:9012548", "mp:mp-23262"}
-    assert {r["source"] for r in qr.direct_search("O2Si")} == {"cod:9012548", "mp:mp-23262"}
+    assert set(_found("sio2")) == {"cod:9012548", "mp:mp-23262"}
+    assert set(_found("O2Si")) == {"cod:9012548", "mp:mp-23262"}
+    assert qr.direct_search("SiO2")[1] == 1  # mp-99999 is in the index, its structure is not here
 
     # 4) Exact formula beats substring formula
-    mixed = qr.direct_search("BiFeO3")
-    assert mixed[0]["source"] == "cod:9012546"
-    sub = qr.direct_search("Bi2Fe4")
-    assert [r["source"] for r in sub] == ["cod:9012547"]
+    mixed, not_downloaded = qr.direct_search("BiFeO3")
+    assert mixed[0]["source"] == "cod:9012546" and not_downloaded == 1  # cod:9099999
+    assert _found("Bi2Fe4") == ["cod:9012547"]
+
+    # 5) A formula as typed keeps its case and the element boundary: Co is cobalt, CO carbon and oxygen
+    assert [r["formula"] for r in qr.direct_search("Co")[0]] == ["Co"]  # no carbonate
+    assert [r["formula"] for r in qr.direct_search("CO")[0]] == ["CaCO3"]  # no cobalt metal
+    # capitals that are no formula (caps lock) are matched without case, as before
+    assert [r["formula"] for r in qr.direct_search("CACO3")[0]] == ["CaCO3"]
+
+    # 6) No letter and no ID: nothing. Digits alone are the start of a COD ID, never part of a formula
+    for query in ("(", "1 2", "%", "2"):  # "2" was in Bi2Fe4O9 and SiO2
+        assert qr.direct_search(query) == ([], 0), query
+    assert _found("90125") == ["cod:9012546", "cod:9012548", "cod:9012549", "cod:9012550", "cod:9012547"]
+    assert _found("9012547")[0] == "cod:9012547" and qr.direct_search("9")[1] == 1  # cod:9099999
+
+    # 7) Within a tier the sample's elements first: SiO2 before the Bi-Fe-O and Ca-C-O phases for Si, O
+    assert _found("O") == ["cod:9012546", "cod:9012548", "cod:9012550", "cod:9012547", "mp:mp-23262"]
+    assert _found("O", elements=["O", "Si"]) == ["cod:9012548", "mp:mp-23262", "cod:9012546", "cod:9012550",
+                                                "cod:9012547"]
 
 
 def test_direct_search_endpoint_scores_and_integrates_with_residual_and_peak_candidates(local_catalog):
@@ -275,28 +436,39 @@ def test_direct_search_endpoint_scores_and_integrates_with_residual_and_peak_can
 
     # Pool hit: in_pool=True, carries ranking metrics
     res_pool = asyncio.run(quick_rank_router.quick_ranking_direct_search(job_id, q="cod:9012546", limit=10))
-    assert len(res_pool["results"]) == 1
+    assert len(res_pool["results"]) == 1 and res_pool["not_downloaded"] == 0
     hit_pool = res_pool["results"][0]
     assert hit_pool["in_pool"] is True
     assert hit_pool["explained"] == ranked["ranking"][0]["explained"]
     assert hit_pool["matched"] == ranked["ranking"][0]["matched"]
+    assert hit_pool["shift_at_limit"] is ranked["ranking"][0]["shift_at_limit"]
+    # an index match whose structure is not on this computer is counted, not listed
+    res_index = asyncio.run(quick_rank_router.quick_ranking_direct_search(job_id, q="FeBiO3", limit=10))
+    assert [hit["source"] for hit in res_index["results"]] == ["cod:9012546"] and res_index["not_downloaded"] == 1
 
-    # Non-pool hit (mp:mp-23262 matches B_D peaks in pattern): in_pool=False, real score & cached on job
+    # Non-pool hit (mp:mp-23262 matches B_D peaks in pattern): in_pool=False, real score
     res_ext = asyncio.run(quick_rank_router.quick_ranking_direct_search(job_id, q="mp-23262", limit=10))
     assert len(res_ext["results"]) == 1
     hit_ext = res_ext["results"][0]
     assert hit_ext["in_pool"] is False
     assert hit_ext["explained"] > 0.1 and hit_ext["matched"] > 0
     assert hit_ext["expected"] > 0 and hit_ext["sticks"]
-    assert "mp:mp-23262" in quick_rank_router._JOBS[job_id]["extra_candidates"]
+    assert hit_ext["shift_at_limit"] is qr.shift_at_limit(hit_ext["shift"])
+    # a search result is no candidate of the job: not offered as a next match or for a peak
+    assert "extra_candidates" not in quick_rank_router._JOBS[job_id]
+    only_a = asyncio.run(
+        quick_rank_router.quick_ranking_residual(job_id, quick_rank_router.ResidualRequest(selected=["cod:9012546"]))
+    )
+    assert only_a["next"] == []
 
-    # Residual works with directly-searched phase selected
+    # Residual works with directly-searched phase selected, which makes it a candidate
     resid = asyncio.run(
         quick_rank_router.quick_ranking_residual(
             job_id, quick_rank_router.ResidualRequest(selected=["cod:9012546", "mp:mp-23262"])
         )
     )
     assert resid["explained"] > 0.7
+    assert "mp:mp-23262" in quick_rank_router._JOBS[job_id]["extra_candidates"]
 
     # Also test residual auto-loading a non-pool source WITHOUT prior /search call
     quick_rank_router._JOBS[job_id].pop("extra_candidates", None)
@@ -325,6 +497,31 @@ def test_direct_search_endpoint_scores_and_integrates_with_residual_and_peak_can
         )
     )
     assert any(c["source"] == "cod:9012546" for c in pk_any["candidates"])
+    quick_rank_router._JOBS.clear()
+
+
+def test_exact_id_search_finds_a_saved_phase_whatever_the_pool_elements_and_theoretical_switch(
+        local_catalog, monkeypatch):
+    # the workspace restores a saved phase a new ranking does not list by asking for its id: a COD
+    # structure outside the job's elements, and a computed MP structure while theoretical ones are hidden
+    from dara import structure_db
+
+    shutil.copy(DATA / "BiFeO3.cif", local_catalog / "mp" / "mp-555.cif")
+    rows = {**structure_db.mp_cache_rows(), "mp-555": {
+        "material_id": "mp-555", "formula": "ZnO", "spacegroup": 186, "e_above_hull": 0.2, "theoretical": True}}
+    monkeypatch.setattr(structure_db, "mp_cache_rows", lambda: rows)
+    x, y = _pattern([(A_D, A_I, 2500, 1.0)])
+    cand_a = qr.load_candidate("cod:9012546", L1, (10.0, 86.0))
+    params = {"angles": x.tolist(), "intensities": y.tolist(), "elements": ["Bi", "Fe", "O"], "precursors": [],
+              "must_elements": ["Bi"], "wavelength": "Cu", "wmin": None, "wmax": None, "excluded_ranges": None,
+              "background": None, "include_theoretical": False}
+    quick_rank_router._JOBS.clear()
+    quick_rank_router._JOBS["job-ids"] = {"status": "done", "cancel": threading.Event(), "params": params,
+                                          "result": qr.rank(x, y, [cand_a]), "candidates": [cand_a], "finished": 0.0}
+    for ref, theoretical in (("cod:9012548", False), ("mp:mp-555", True)):
+        body = asyncio.run(quick_rank_router.quick_ranking_direct_search("job-ids", q=ref, limit=1))
+        assert [hit["source"] for hit in body["results"]] == [ref], ref
+        assert body["results"][0]["in_pool"] is False and body["results"][0]["theoretical"] is theoretical
     quick_rank_router._JOBS.clear()
 
 

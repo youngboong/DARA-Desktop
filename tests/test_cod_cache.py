@@ -240,16 +240,14 @@ def test_failed_save_does_not_publish_partial_cif(db, monkeypatch):
 def test_references_unavailable_caution():
     cautions = search_cautions({"cod_unavailable": ["1", "2", "3"]}, {})
     assert [(c["code"], c["level"]) for c in cautions] == [("references_unavailable", "warning")]
-    assert cautions[0]["message"] == (
-        "3 COD reference structures could not be downloaded and were not considered."
-    )
+    assert cautions[0]["message"] == "3 COD references failed to download and were skipped."
     assert search_cautions({"cod_unavailable": []}, {}) == []
 
 
 def test_mp_offline_cache_caution():
     cautions = search_cautions({"mp_offline_cache": 4}, {})
     assert [(c["code"], c["level"]) for c in cautions] == [("mp_offline_cache", "warning")]
-    assert "only the 4 structures cached earlier were considered" in cautions[0]["message"]
+    assert cautions[0]["message"] == "Materials Project unreachable; used 4 cached structures only."
     assert search_cautions({"mp_offline_cache": 0}, {}) == []
 
 

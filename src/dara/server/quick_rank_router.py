@@ -56,12 +56,29 @@ def _touch(job_id: str):
 def _add_symbols(rows) -> None:
     from dara.server.api_router import _spacegroup_symbol
 
+    lib_names = None
     for row in rows:
         number = row.get("spacegroup")
         try:
             row["spacegroup_symbol"] = _spacegroup_symbol(number) if number else None
         except Exception:  # noqa: BLE001
             row["spacegroup_symbol"] = None
+        source = str(row.get("source") or "")
+        if source.startswith("lib:"):
+            if lib_names is None:
+                try:
+                    from dara.server import reference_library_router
+
+                    lib_names = {
+                        str(entry.get("id")): entry["filename"]
+                        for entry in (reference_library_router._read_registry() or [])
+                        if isinstance(entry, dict) and entry.get("id") and entry.get("filename")
+                    }
+                except Exception:  # noqa: BLE001
+                    lib_names = {}
+            filename = lib_names.get(source[4:])
+            if filename:
+                row["source_label"] = filename
 
 
 def _error_text(exc: Exception) -> str:
@@ -147,6 +164,9 @@ async def _start_and_wait(params: dict, key_parts, wavelength_mismatch: dict | N
                     _run, {**params, "progress": progress, "should_stop": job["cancel"].is_set}
                 )
                 job["candidates"] = result.pop("_candidates", None)  # pool of the residual steps
+                # the inputs really used: stored with a task and matched by the residual steps as such
+                job["params"] = {**{k: v for k, v in params.items() if k != "must_auto"},
+                                 "must_elements": result.get("must_elements", params.get("must_elements", []))}
                 job["result"] = result
                 job["finished"] = time.monotonic()
                 job["status"] = "done"
@@ -205,7 +225,7 @@ def store_ranking(uuid, params: dict, result: dict, candidates) -> None:
 def stored_ranking(uuid, params: dict):
     """``(result, candidates)`` kept with the task ``uuid`` (:func:`store_ranking`) when it was
     ranked with these ``params``; ``None`` otherwise or when a structure is no longer cached."""
-    from dara.search.quick_rank import cached_candidates, stick_range
+    from dara.search.quick_rank import cached_candidates, shift_at_limit, stick_range
 
     try:
         data = json.loads(_ranking_path(uuid).read_text(encoding="utf-8"))
@@ -215,6 +235,9 @@ def stored_ranking(uuid, params: dict):
         return None
     candidates = cached_candidates(data.get("candidates") or [], params["wavelength"],
                                    stick_range(params["angles"], params["wmin"], params["wmax"]))
+    for row in data["result"].get("ranking") or []:  # kept before rows carried it
+        if "shift" in row:
+            row.setdefault("shift_at_limit", shift_at_limit(row["shift"]))
     return None if not candidates else (data["result"], candidates)
 
 
@@ -275,8 +298,9 @@ def background_param(raw) -> dict:
 
 
 def _common_params(pattern, *, elements, precursors, wavelength, range_params, e_hull, use_cod, use_mp,
-                   max_mp, include_theoretical, library_ids=(), background=None, must_elements=()) -> dict:
-    return {
+                   max_mp, include_theoretical, library_ids=(), background=None, must_elements=(),
+                   must_auto=False) -> dict:
+    params = {
         "angles": [float(v) for v in pattern.angles],
         "intensities": [float(v) for v in pattern.intensities],
         "elements": elements,
@@ -294,6 +318,9 @@ def _common_params(pattern, *, elements, precursors, wavelength, range_params, e
         "library_ids": list(library_ids),
         "background": background or background_param(None),
     }
+    if must_auto and params["must_elements"]:  # only then: rankings stored without the key still match
+        params["must_auto"] = True
+    return params
 
 
 def _must_elements(raw) -> list[str]:
@@ -306,17 +333,9 @@ def _must_elements(raw) -> list[str]:
     return element_symbols(tokens) if tokens else []
 
 
-def _merge_elements_raw(elements_raw, must_list: list[str]) -> str:
-    """Merge ``must_list`` into ``elements_raw`` (JSON string) so allowed elements include them."""
-    if not must_list:
-        return elements_raw
-    from dara.server.api_router import _parse_string_list
-
-    existing = _parse_string_list(elements_raw) if isinstance(elements_raw, str) else list(elements_raw or [])
-    return json.dumps(list(dict.fromkeys([*existing, *must_list])))
-
-
-def _elements_and_precursors(elements_raw, precursors_raw) -> tuple[list[str], list[str]]:
+def _elements_and_precursors(elements_raw, precursors_raw, must=()) -> tuple[list[str], list[str]]:
+    """Elements (entered, else those of the formulas; the required ``must`` of :func:`_must_elements`
+    added) and formulas of a request; 400 or 422 when invalid."""
     from dara.server.api_router import _parse_string_list, element_symbols, formula_elements
     from dara.server.mass_balance import split_precursor_entries
 
@@ -325,6 +344,8 @@ def _elements_and_precursors(elements_raw, precursors_raw) -> tuple[list[str], l
         elements = element_symbols(_parse_string_list(elements_raw))
         if not elements:
             elements = formula_elements(precursors)
+        # merged only now: required elements must not stand in for the ones derived from the formulas
+        elements = sorted({*elements, *must})
         # A listed formula is a guaranteed candidate: one with an element outside the entered
         # ones would be ranked although the sample is said not to contain that element.
         outside = {formula: [e for e in formula_elements([formula]) if e not in elements] for formula in precursors}
@@ -404,11 +425,12 @@ async def quick_ranking_upload(
     library_cif_ids: Annotated[str, Form()] = "[]",
     background: Annotated[str, Form()] = "",
     must_elements: Annotated[str, Form()] = "[]",
+    must_auto: Annotated[bool, Form()] = False,
 ):
     """Search-match of an uploaded pattern. ``background``: JSON ``{method: "auto" |
     "sonneveld_visser" | "rolling_minimum", granularity, bending_factor, anchors: [[2theta, y]]}``."""
     must_list = _must_elements(must_elements)
-    element_list, precursors = _elements_and_precursors(_merge_elements_raw(elements, must_list), precursor_formulas)
+    element_list, precursors = _elements_and_precursors(elements, precursor_formulas, must_list)
     library_ids = _library_ids(library_cif_ids)
     settings = background_param(background)
     if not 0 <= mp_e_hull_cutoff <= 1 or not 1 <= max_mp_structures <= 1000:
@@ -418,7 +440,7 @@ async def quick_ranking_upload(
         pattern, elements=element_list, precursors=precursors, wavelength=wavelength,
         range_params=range_params, e_hull=mp_e_hull_cutoff, use_cod=use_cod, use_mp=use_mp,
         max_mp=max_mp_structures, include_theoretical=include_theoretical, library_ids=library_ids,
-        background=settings, must_elements=must_list,
+        background=settings, must_elements=must_list, must_auto=must_auto,
     )
     key = [hashlib.sha1(content).hexdigest(), {k: v for k, v in params.items() if k not in ("angles", "intensities")}]
     return await _start_and_wait(params, key, _mismatch(pattern, name, wavelength))
@@ -434,6 +456,7 @@ class TaskQuickRankingRequest(BaseModel):
     elements: Optional[list[str]] = None
     precursor_formulas: Optional[list[str]] = None
     must_elements: Optional[list[str]] = None
+    must_auto: Optional[bool] = None
     wavelength: Optional[str] = None
     two_theta_min: Optional[float] = None
     two_theta_max: Optional[float] = None
@@ -461,21 +484,26 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
         request.must_elements if request.must_elements is not None else saved.get("must_elements")
     )
     elements, precursors = _elements_and_precursors(
-        _merge_elements_raw(
-            json.dumps(request.elements if request.elements is not None else list(kwargs.get("elements") or [])),
-            must_list,
-        ),
+        json.dumps(request.elements if request.elements is not None else list(kwargs.get("elements") or [])),
         json.dumps(request.precursor_formulas if request.precursor_formulas is not None
                    else list(kwargs.get("precursors") or [])),
+        must_list,
     )
-    if any(value is not None for value in (request.two_theta_min, request.two_theta_max, request.excluded_ranges)):
+    fields_set = request.model_fields_set
+    if any(name in fields_set for name in ("two_theta_min", "two_theta_max", "excluded_ranges")):
+        wmin = request.two_theta_min if "two_theta_min" in fields_set else refine.get("wmin")
+        wmax = request.two_theta_max if "two_theta_max" in fields_set else refine.get("wmax")
+        excluded = (
+            (request.excluded_ranges or [])
+            if "excluded_ranges" in fields_set
+            else (refine.get("excluded_ranges") or [])
+        )
         try:
             refine = validate_analysis_range(
                 pattern.angles,
-                request.two_theta_min if request.two_theta_min is not None else refine.get("wmin"),
-                request.two_theta_max if request.two_theta_max is not None else refine.get("wmax"),
-                json.dumps(request.excluded_ranges if request.excluded_ranges is not None
-                           else refine.get("excluded_ranges") or []),
+                wmin,
+                wmax,
+                json.dumps(excluded),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -505,7 +533,7 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
         library_ids=_library_ids(library_ids),
         # an identification task's own background, unless the request sets one
         background=background_param(request.background if request.background is not None else search.get("background")),
-        must_elements=must_list,
+        must_elements=must_list, must_auto=bool(request.must_auto),
     )
     key = [f"task:{task_id}:{record.get('uuid')}", {k: v for k, v in params.items() if k not in ("angles", "intensities")}]
     uuid = record.get("uuid")
@@ -533,13 +561,13 @@ async def quick_ranking_status(job_id: str):
 
 
 def _job_candidates(job: dict) -> list:
-    """Pool candidates plus any directly-searched candidates cached on ``job``."""
+    """Pool candidates plus the selected structures from outside the pool kept on ``job``."""
     base = list(job.get("candidates") or [])
     extras = job.get("extra_candidates") or {}
     if not extras:
         return base
     seen = {c.source for c in base}
-    return base + [c for source, c in extras.items() if source not in seen]
+    return base + [c for source, c in list(extras.items()) if source not in seen]  # another request may add one
 
 
 def _ensure_selected_candidates(job: dict, selected: list[str]) -> list:
@@ -565,14 +593,16 @@ def _ensure_selected_candidates(job: dict, selected: list[str]) -> list:
     return _job_candidates(job)
 
 
-def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
-    """Run ``direct_search`` off the event loop and score non-pool matches against ``job``'s pattern."""
+def _search_and_score(job: dict, q: str, limit: int) -> tuple[list[dict], int]:
+    """Run ``direct_search`` off the event loop and score non-pool matches against ``job``'s pattern:
+    ``(rows, not_downloaded)``."""
     from dara.search.quick_rank import (
         _context,
         _score,
         _sticks_for_display,
         direct_search,
         load_candidate,
+        shift_at_limit,
         stick_range,
         wavelength_lines,
     )
@@ -584,15 +614,15 @@ def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
     lo = float(params["wmin"]) if params.get("wmin") is not None else float(min(angles))
     hi = float(params["wmax"]) if params.get("wmax") is not None else float(max(angles))
 
-    hits = direct_search(q, wavelength=params["wavelength"], two_theta_range=(lo, hi), limit=limit)
+    hits, not_downloaded = direct_search(q, wavelength=params["wavelength"], two_theta_range=(lo, hi), limit=limit,
+                                         elements=params.get("elements") or ())
     if not hits:
-        return []
+        return [], not_downloaded
 
     ranking_by_source = {row["source"]: row for row in (job.get("result") or {}).get("ranking") or []}
     cands_by_source = {c.source: c for c in _job_candidates(job)}
     ctx = None
     ctx_ready = False
-    added_extra = False
     enriched: list[dict] = []
 
     for item in hits:
@@ -611,6 +641,7 @@ def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
                 "expected": row.get("expected", 0),
                 "lattice_scale": row.get("lattice_scale", 1.0),
                 "shift": row.get("shift", 0.0),
+                "shift_at_limit": shift_at_limit(row.get("shift", 0.0)),
                 "amplitude": row.get("amplitude", 0.0),
                 "e_above_hull": item.get("e_above_hull"),
                 "theoretical": bool(item.get("theoretical")),
@@ -628,13 +659,8 @@ def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
             )
             ctx_ready = True
 
-        cand = cands_by_source.get(source)
-        if cand is None:
-            cand = load_candidate(source, lam1, s_range)
-            if cand is not None:
-                job.setdefault("extra_candidates", {})[source] = cand
-                cands_by_source[source] = cand
-                added_extra = True
+        # not kept on the job: only a selected structure becomes its candidate (_ensure_selected_candidates)
+        cand = cands_by_source.get(source) or load_candidate(source, lam1, s_range)
 
         score_res = _score(ctx, cand) if (ctx is not None and cand is not None) else None
         raw_sticks = item.get("sticks") or {"two_theta": [], "intensity": []}
@@ -656,6 +682,7 @@ def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
                 "expected": int(score_res["expected"]),
                 "lattice_scale": round(float(score_res["scale"]), 4),
                 "shift": round(float(score_res["shift"]), 3),
+                "shift_at_limit": shift_at_limit(score_res["shift"]),
                 "amplitude": round(float(score_res["amplitude"]), 3),
                 "e_above_hull": item.get("e_above_hull"),
                 "theoretical": bool(item.get("theoretical")),
@@ -678,6 +705,7 @@ def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
                 "expected": 0,
                 "lattice_scale": 1.0,
                 "shift": 0.0,
+                "shift_at_limit": False,
                 "amplitude": 0.0,
                 "e_above_hull": item.get("e_above_hull"),
                 "theoretical": bool(item.get("theoretical")),
@@ -686,9 +714,7 @@ def _search_and_score(job: dict, q: str, limit: int) -> list[dict]:
                 "in_pool": False,
             })
 
-    if added_extra:
-        job.pop("scored", None)
-    return enriched
+    return enriched, not_downloaded
 
 
 @router.get("/quick-ranking/{job_id}/search")
@@ -697,15 +723,16 @@ async def quick_ranking_direct_search(
     q: str = "",
     limit: int = Query(25, ge=1, le=100),
 ):
-    """Search locally cached COD/MP structures by formula or ID and score against the job's pattern."""
+    """Search locally cached COD/MP structures by formula or ID and score against the job's pattern.
+    ``not_downloaded``: index entries that match but whose structure is not on this computer (left out)."""
     with _JOBS_LOCK:
         job = _touch(job_id)
     if job is None or job["cancel"].is_set():
         raise HTTPException(status_code=404, detail="Unknown or expired search-match; start it again.")
     if job["status"] != "done":
         raise HTTPException(status_code=409, detail="The search-match has not finished.")
-    results = await asyncio.to_thread(_search_and_score, job, q, limit)
-    return {"job_id": job_id, "query": q, "results": results}
+    results, not_downloaded = await asyncio.to_thread(_search_and_score, job, q, limit)
+    return {"job_id": job_id, "query": q, "results": results, "not_downloaded": not_downloaded}
 
 
 class ResidualRequest(BaseModel):
@@ -713,12 +740,20 @@ class ResidualRequest(BaseModel):
     selected: list[str] = Field(default_factory=list, max_length=12)
 
 
+def _alternatives_of(job: dict, selected: list[str]) -> list[str]:
+    """Ranking rows listed as an alternative of a selected one: the same strong peaks, so neither a
+    next match nor a peak candidate."""
+    ranking = (job.get("result") or {}).get("ranking") or []
+    return [alt for row in ranking if row.get("source") in selected for alt in row.get("alternatives") or []]
+
+
 @router.post("/quick-ranking/{job_id}/residual")
 async def quick_ranking_residual(job_id: str, request: ResidualRequest):
     """Accept ``selected`` (source ids, in order) and look at what is left: the share of the net
     intensity they explain together, the residual net pattern, its unexplained peaks and the
-    ranking against the residual (``next``), as one more step of the greedy combination. Reuses
-    the finished job's pool and auto-loads any directly-searched local structure."""
+    ranking against the residual (``next``, without the selection's alternatives), as one more step
+    of the greedy combination. Reuses the finished job's pool and auto-loads any directly-searched
+    local structure."""
     from dara.search.quick_rank import residual_step
 
     with _JOBS_LOCK:
@@ -729,13 +764,14 @@ async def quick_ranking_residual(job_id: str, request: ResidualRequest):
         raise HTTPException(status_code=409, detail="The search-match has not finished.")
     params = job["params"]
     selected = list(dict.fromkeys(source.strip() for source in request.selected))
+    alternatives = _alternatives_of(job, selected)
 
     def _run_residual():
         cands = _ensure_selected_candidates(job, selected)
         return residual_step(
             params["angles"], params["intensities"], cands, selected,
             wavelength=params["wavelength"], wmin=params["wmin"], wmax=params["wmax"],
-            excluded_ranges=params["excluded_ranges"], background=params.get("background"),
+            excluded_ranges=params["excluded_ranges"], background=params.get("background"), exclude=alternatives,
         )
 
     try:
@@ -770,8 +806,7 @@ async def quick_ranking_peak_candidates(job_id: str, request: PeakCandidatesRequ
         raise HTTPException(status_code=409, detail="The search-match has not finished.")
     params = job["params"]
     selected = list(dict.fromkeys(source.strip() for source in request.selected))
-    ranking = (job.get("result") or {}).get("ranking") or []
-    alternatives = [alt for row in ranking if row.get("source") in selected for alt in row.get("alternatives") or []]
+    alternatives = _alternatives_of(job, selected)
 
     def _run_peak_candidates():
         cands = _ensure_selected_candidates(job, selected)

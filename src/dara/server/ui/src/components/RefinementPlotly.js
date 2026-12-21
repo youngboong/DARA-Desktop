@@ -6,7 +6,7 @@ import {
   clampRange, finiteRange, insideRange, panRange, viewChangeFromRelayout, wheelNotches, wheelZoomRange, xRangeUpdate,
 } from './plotNavigation.mjs';
 import { HIT_PX, addAnchor } from './backgroundAnchors.mjs';
-import { FIGURE_WIDTHS, exportOptions, publicationFigure } from './figureExport.mjs';
+import { axisToIntensity } from './plotAnnotations.mjs';
 
 // The refinement view only renders scatter traces. Importing react-plotly.js
 // directly pulls every Plotly trace type (maps, 3-D, finance, etc.) into the
@@ -15,21 +15,26 @@ Plotly.register([Scatter]);
 
 const Plot = createPlotlyComponent(Plotly);
 
-/** The shown view (zoom, phases, labels) as a journal-style figure file, double-column wide. */
-function downloadFigure(gd, format, name) {
-  const figure = publicationFigure(gd.data, gd.layout, { widthMm: FIGURE_WIDTHS.double });
-  return Plotly.downloadImage({ data: figure.data, layout: figure.layout, config: { displaylogo: false } },
-    exportOptions(figure, format, name));
-}
-
-// Plotly's camera saved the screen theme; these save the view in journal style instead.
-const figureButtons = name => [
-  { name: 'Figure (SVG, 170 mm)', icon: Plotly.Icons.camera, click: gd => downloadFigure(gd, 'svg', name) },
-  { name: 'Figure (PNG 600 dpi, 170 mm)', icon: Plotly.Icons.disk, click: gd => downloadFigure(gd, 'png', name) },
-];
-
 const PAN_BUTTONS = new Set([1, 2]); // middle, right
 const CLICK_SLOP_PX = 3;
+// Trailing debounce after wheel zoom so React rebuilds Auto-Y, Observed mode and hkl once per gesture (RA4).
+const NAVIGATE_SETTLE_MS = 200;
+const LAYOUT_AXES = ['xaxis', 'xaxis2', 'xaxis3', 'yaxis', 'yaxis2', 'yaxis3'];
+
+// Plotly.relayout mutates gd.layout's axis objects and .range arrays in place. Give Plotly fresh
+// axis copies so a caller's memoized layout (e.g. RefinementPlot's view.layout on Reset zoom) is
+// never overwritten by an in-flight wheel/pan relayout.
+function cloneLayoutAxes(layout) {
+  if (!layout || typeof layout !== 'object') return layout;
+  const copy = { ...layout };
+  for (const key of LAYOUT_AXES) {
+    const axis = layout[key];
+    if (axis && typeof axis === 'object') {
+      copy[key] = Array.isArray(axis.range) ? { ...axis, range: [...axis.range] } : { ...axis };
+    }
+  }
+  return copy;
+}
 
 function dataXBounds(gd) {
   let lo = Infinity;
@@ -44,7 +49,7 @@ function dataXBounds(gd) {
   return lo < hi ? [lo, hi] : null;
 }
 
-/** `{xa, px}` of the main 2θ axis under a client position inside either panel, or `null`. */
+/** `{xa, px}` of the main 2θ axis under a client position inside a panel (pattern, Bragg band, Obs − calc), or `null`. */
 function plotAreaTarget(gd, clientX, clientY) {
   const full = gd?._fullLayout;
   if (!full?.xaxis) return null;
@@ -53,7 +58,7 @@ function plotAreaTarget(gd, clientX, clientY) {
   const py = clientY - rect.top;
   const xa = full.xaxis;
   if (px < xa._offset || px > xa._offset + xa._length) return null;
-  for (const name of ['yaxis', 'yaxis2']) {
+  for (const name of ['yaxis', 'yaxis2', 'yaxis3']) {
     const ya = full[name];
     if (ya && py >= ya._offset && py <= ya._offset + ya._length) return { xa, px: px - xa._offset };
   }
@@ -76,19 +81,63 @@ export function cursorTwoTheta(gd, mouseEvent) {
 // Mouse navigation for XRD plots (see plotNavigation.mjs): Plotly draws the left-drag zoom
 // box (layout dragmode 'zoom'); 2θ panning, the wheel and the range clamp are handled here,
 // because Plotly's own pan and scroll zoom neither stop at the data nor use a fixed step.
-function attachNavigation(gd, boundsRef) {
+// With `ctrlRef.current` the wheel zooms only with Ctrl held (a trackpad pinch too); without Ctrl it scrolls the page.
+// With `navigateRef.current` the wheel and pan windows go to the caller, which draws them (one redraw, its own y range).
+function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutRef, cancelSettleRef, lastCommittedRef) {
   let drag = null;
   let frame = null;
   let pending = null;
+  let settleTimer = null;
+  let settledRange = null;
 
   const bounds = () => finiteRange(boundsRef.current) || dataXBounds(gd);
   const hasX2 = () => Boolean(gd._fullLayout?.xaxis2);
+  const hasX3 = () => Boolean(gd._fullLayout?.xaxis3);
   const currentRange = () => finiteRange(gd._fullLayout?.xaxis?.range);
 
   const inPlotArea = (clientX, clientY) => plotAreaTarget(gd, clientX, clientY);
 
-  // One relayout per animation frame: wheel and drag events come faster than Plotly redraws.
-  // The timer is a fallback for pages that get no animation frames (hidden or throttled).
+  const cancelSettle = () => {
+    if (frame !== null) {
+      window.cancelAnimationFrame(frame.raf);
+      window.clearTimeout(frame.timer);
+      frame = null;
+    }
+    pending = null;
+    if (settleTimer !== null) {
+      window.clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    settledRange = null;
+  };
+  cancelSettleRef.current = cancelSettle;
+
+  const commitNow = range => {
+    cancelSettle();
+    if (range && navigateRef.current) {
+      lastCommittedRef.current = range;
+      navigateRef.current(range);
+    }
+  };
+
+  const scheduleCommit = range => {
+    if (!navigateRef.current) return;
+    settledRange = range;
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      const commit = settledRange;
+      settledRange = null;
+      if (commit && navigateRef.current) {
+        lastCommittedRef.current = commit;
+        navigateRef.current(commit);
+      }
+    }, NAVIGATE_SETTLE_MS);
+  };
+
+  // One fast Plotly.relayout per animation frame during wheel/pan gestures; when `onNavigate` is
+  // provided, React view rebuild (Auto-Y, Observed markers/lines switch, hkl labels) commits once
+  // when the gesture settles (RA4). Callers without `onNavigate` keep normal `onRelayout` sync.
   const flush = () => {
     if (frame === null) return;
     window.cancelAnimationFrame(frame.raf);
@@ -98,7 +147,17 @@ function attachNavigation(gd, boundsRef) {
     pending = null;
     const shown = currentRange();
     if (next && !(shown && Math.abs(shown[0] - next[0]) < 1e-12 && Math.abs(shown[1] - next[1]) < 1e-12)) {
-      Plotly.relayout(gd, xRangeUpdate(next, { xaxis2: hasX2() }));
+      const update = xRangeUpdate(next, { xaxis2: hasX2() });
+      if (hasX3()) Object.assign(update, { 'xaxis3.range': [...next], 'xaxis3.autorange': false });
+      if (navigateRef.current) {
+        suppressRelayoutRef.current += 1;
+        Promise.resolve(Plotly.relayout(gd, update)).finally(() => {
+          suppressRelayoutRef.current = Math.max(0, suppressRelayoutRef.current - 1);
+        });
+        scheduleCommit(next);
+      } else {
+        Plotly.relayout(gd, update);
+      }
     }
   };
   const apply = range => {
@@ -118,6 +177,7 @@ function attachNavigation(gd, boundsRef) {
     if (!drag) return;
     event.preventDefault();
     if (!drag.moved && Math.abs(event.clientX - drag.x) < CLICK_SLOP_PX && Math.abs(event.clientY - drag.y) < CLICK_SLOP_PX) return;
+    if (!drag.moved) gd.style.cursor = 'grabbing';
     drag.moved = true;
     const degreesPerPixel = (drag.range[1] - drag.range[0]) / drag.length;
     apply(panRange(drag.range, -(event.clientX - drag.x) * degreesPerPixel, bounds()));
@@ -129,6 +189,12 @@ function attachNavigation(gd, boundsRef) {
     event.stopPropagation();
     const { moved, button } = drag;
     stopDrag();
+    if (moved) {
+      const finalRange = pending || settledRange || currentRange();
+      if (frame !== null) flush();
+      if (finalRange) commitNow(finalRange);
+      return;
+    }
     // Shift+click (several peaks) must still reach the plot: Plotly never saw this mousedown,
     // so emit its click event. The 2θ comes from the mouse position: `gd._hoverdata` can still
     // hold the previously hovered peak when the click follows a quick mouse move.
@@ -146,12 +212,12 @@ function attachNavigation(gd, boundsRef) {
     event.preventDefault();
     event.stopPropagation();
     drag = { x: event.clientX, y: event.clientY, button: event.button, moved: false, range, length: Math.max(target.xa._length, 1) };
-    gd.style.cursor = 'grabbing';
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);
   };
 
   const onWheel = event => {
+    if (ctrlRef.current && !event.ctrlKey) return;
     const target = inPlotArea(event.clientX, event.clientY);
     if (!target) return;
     event.preventDefault();
@@ -184,6 +250,8 @@ function attachNavigation(gd, boundsRef) {
   if (typeof gd.on === 'function') gd.on('plotly_relayout', onRelayout);
   return () => {
     stopDrag();
+    cancelSettle();
+    if (cancelSettleRef.current === cancelSettle) cancelSettleRef.current = null;
     if (frame !== null) {
       window.cancelAnimationFrame(frame.raf);
       window.clearTimeout(frame.timer);
@@ -193,6 +261,28 @@ function attachNavigation(gd, boundsRef) {
     gd.removeEventListener('wheel', onWheel, { capture: true });
     gd.removeEventListener('contextmenu', onContextMenu);
     if (typeof gd.removeListener === 'function') gd.removeListener('plotly_relayout', onRelayout);
+  };
+}
+
+// The cursor readout: `cursorRef.current(twoTheta)` with the 2θ under the mouse while it is over a panel,
+// `null` when it is not; after a redraw (zoom, pan) again for a mouse that stayed where it was.
+function attachCursor(gd, cursorRef) {
+  let last = null;
+  const report = () => {
+    const target = last && plotAreaTarget(gd, last.x, last.y);
+    const twoTheta = target ? Number(target.xa.p2l(target.px)) : NaN;
+    cursorRef.current?.(Number.isFinite(twoTheta) ? twoTheta : null);
+  };
+  const onMove = event => { last = { x: event.clientX, y: event.clientY }; report(); };
+  const onLeave = () => { last = null; cursorRef.current?.(null); };
+  const onRedraw = () => { if (last) report(); };
+  gd.addEventListener('mousemove', onMove);
+  gd.addEventListener('mouseleave', onLeave);
+  if (typeof gd.on === 'function') gd.on('plotly_afterplot', onRedraw);
+  return () => {
+    gd.removeEventListener('mousemove', onMove);
+    gd.removeEventListener('mouseleave', onLeave);
+    if (typeof gd.removeListener === 'function') gd.removeListener('plotly_afterplot', onRedraw);
   };
 }
 
@@ -359,8 +449,9 @@ function attachAnchorEditing(gd, editRef) {
 }
 
 // Text labels of the analyst (see plotAnnotations.mjs), while `annotateRef.current` is set:
-// `{offset, ids, onAdd(x, intensity, px, py), onEdit(id, px, py), onMove(id, x, intensity)}`, where
-// the labels are the layout annotations from index `offset` on, in the order of `ids`. A click on
+// `{offset, ids, scale, onAdd(x, intensity, px, py), onEdit(id, px, py), onMove(id, x, intensity)}`, where
+// the labels are the layout annotations from index `offset` on, in the order of `ids` (`scale`: the
+// intensity scale they are drawn in, 'linear' | 'sqrt' | 'log'). A click on
 // the main panel adds a label (a drag there still draws the zoom box); a label is dragged to move
 // it or clicked to edit it. Pixel positions are relative to the plot div.
 function attachAnnotating(gd, annotateRef) {
@@ -383,9 +474,9 @@ function attachAnnotating(gd, annotateRef) {
     const box = element?.getBoundingClientRect();
     return Boolean(box && box.width && clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom);
   });
-  // Axis value (log10 on a log axis) and data intensity of a pixel row of the main panel.
+  // Axis value (log10 on a log axis, √I on a √I one) and data intensity of a pixel row of the main panel.
   const yAt = (full, py) => full.yaxis.p2l(py - full.yaxis._offset);
-  const intensity = (full, value) => (full.yaxis.type === 'log' ? 10 ** value : value);
+  const intensity = (full, value) => axisToIntensity(value, annotateRef.current?.scale || full.yaxis.type);
 
   const draw = () => {
     frame = null;
@@ -397,10 +488,12 @@ function attachAnnotating(gd, annotateRef) {
     if (!drag.moved && Math.abs(event.clientX - drag.clientX) < CLICK_SLOP_PX && Math.abs(event.clientY - drag.clientY) < CLICK_SLOP_PX) return;
     drag.moved = true;
     const full = gd._fullLayout;
+    const { xaxis: xa, yaxis: ya } = full;
     const rect = gd.getBoundingClientRect();
-    const px = event.clientX - rect.left - drag.dx;
-    const py = event.clientY - rect.top - drag.dy;
-    drag.to = { x: full.xaxis.p2l(px - full.xaxis._offset), y: yAt(full, py) };
+    // The label's point stays 1 px inside the main panel: Plotly does not draw a label whose point is off its axes.
+    const px = Math.min(Math.max(event.clientX - rect.left - drag.dx, xa._offset + 1), xa._offset + xa._length - 1);
+    const py = Math.min(Math.max(event.clientY - rect.top - drag.dy, ya._offset + 1), ya._offset + ya._length - 1);
+    drag.to = { x: xa.p2l(px - xa._offset), y: yAt(full, py) };
     if (frame === null) frame = window.requestAnimationFrame(draw);
   }
   function onUp(event) {
@@ -456,7 +549,11 @@ function attachAnnotating(gd, annotateRef) {
   const onHover = event => {
     const annotate = annotateRef.current;
     const layer = gd.querySelector('.nsewdrag');
-    if (!layer || drag || !annotate) return;
+    if (!layer || drag) return;
+    if (!annotate) {
+      if (layer.style.cursor === 'move' || layer.style.cursor === 'text') layer.style.cursor = '';
+      return;
+    }
     layer.style.cursor = hitLabel(annotate, event.clientX, event.clientY) >= 0 ? 'move'
       : panelAt(event.clientX, event.clientY) ? 'text' : '';
   };
@@ -483,42 +580,79 @@ function attachAnnotating(gd, annotateRef) {
  * anchor may be added; `moveX` [lo, hi] lets a dragged anchor move in 2θ as well, between its
  * neighbours; `seed()` the points a press on a curve without points starts from; `hint` the hover text
  * on the curve). The curve and anchors are the traces with meta 'bg-curve' / 'bg-anchors'.
- * `annotate` turns on label editing (see attachAnnotating). `figureName` puts journal-style figure
- * downloads (SVG, PNG 600 dpi) of the shown view in the modebar.
+ * `annotate` turns on label editing (see attachAnnotating). `wheelNeedsCtrl`: the wheel zooms only with
+ * Ctrl held (a plot inside a scrolling page). `onCursor(twoTheta | null)` follows the mouse over the panels.
+ * `onNavigate([lo, hi])` takes the 2θ window of a wheel step or pan move: the caller redraws with it
+ * (without it the window is applied here by a relayout).
  */
-export default function RefinementPlotly({ onInitialized, onClick, xBounds = null, anchorEdit = null, annotate = null, figureName = null, config, ...props }) {
-  // `figureName`: the modebar saves the view as a journal-style figure file of this name.
-  const shownConfig = React.useMemo(() => (figureName ? { ...config,
-    modeBarButtonsToRemove: [...(config?.modeBarButtonsToRemove || []), 'toImage'],
-    modeBarButtonsToAdd: figureButtons(figureName) } : config), [config, figureName]);
+export default function RefinementPlotly({
+  onInitialized, onClick, onRelayout, xBounds = null, anchorEdit = null, annotate = null, wheelNeedsCtrl = false, onCursor = null, onNavigate = null, layout, ...props
+}) {
   const detach = React.useRef(null);
   const graph = React.useRef(null);
+  const suppressRelayoutRef = React.useRef(0);
+  const cancelSettleRef = React.useRef(null);
+  const lastCommittedRef = React.useRef(null);
+  const prevUiRevisionRef = React.useRef(layout?.uirevision);
   const boundsRef = React.useRef(xBounds);
   boundsRef.current = xBounds;
+  const ctrlRef = React.useRef(wheelNeedsCtrl);
+  ctrlRef.current = wheelNeedsCtrl;
+  const cursorRef = React.useRef(onCursor);
+  cursorRef.current = onCursor;
+  const navigateRef = React.useRef(onNavigate);
+  navigateRef.current = onNavigate;
   const editRef = React.useRef(anchorEdit);
   editRef.current = anchorEdit;
   const annotateRef = React.useRef(annotate);
   annotateRef.current = annotate;
+  const safeLayout = React.useMemo(() => cloneLayoutAxes(layout), [layout]);
+  const uiRevision = layout?.uirevision;
+  const xRangeProp = layout?.xaxis?.range;
+  const xRange0 = Array.isArray(xRangeProp) ? xRangeProp[0] : undefined;
+  const xRange1 = Array.isArray(xRangeProp) ? xRangeProp[1] : undefined;
+  // Cancel any pending wheel-zoom settle timer when React updates the view externally (Reset zoom,
+  // Max residual, keyboard shortcuts, banner peak zoom), while ignoring our own settled commit.
+  React.useEffect(() => {
+    const revChanged = prevUiRevisionRef.current !== uiRevision;
+    prevUiRevisionRef.current = uiRevision;
+    const committed = lastCommittedRef.current;
+    lastCommittedRef.current = null;
+    if (!revChanged && committed && Number.isFinite(xRange0) && Number.isFinite(xRange1)
+      && Math.abs(committed[0] - xRange0) < 1e-9 && Math.abs(committed[1] - xRange1) < 1e-9) {
+      return;
+    }
+    cancelSettleRef.current?.();
+  }, [uiRevision, xRange0, xRange1]);
   React.useEffect(() => () => { if (detach.current) detach.current(); }, []);
   // Every click event carries `cursorX`, the 2θ under the mouse (see cursorTwoTheta).
   const handleClick = onClick ? event => onClick({
     ...event, cursorX: Number.isFinite(event?.cursorX) ? event.cursorX : cursorTwoTheta(graph.current, event?.event),
   }) : undefined;
-  return <Plot {...props} config={shownConfig} onClick={handleClick} onInitialized={(figure, gd) => {
+  const handleRelayout = onRelayout ? event => {
+    if (suppressRelayoutRef.current > 0) return;
+    cancelSettleRef.current?.();
+    onRelayout(event);
+  } : undefined;
+  return <Plot {...props} layout={safeLayout} onClick={handleClick} onRelayout={handleRelayout} onInitialized={(figure, gd) => {
     if (detach.current) detach.current();
     graph.current = gd;
-    const detachNavigation = attachNavigation(gd, boundsRef);
+    const detachNavigation = attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutRef, cancelSettleRef, lastCommittedRef);
+    const detachCursor = attachCursor(gd, cursorRef);
     const detachEditing = attachAnchorEditing(gd, editRef);
     const detachAnnotating = attachAnnotating(gd, annotateRef);
-    // Keep Plotly fitted to its parent on container resizes (drawer toggle, tab switch, narrow screens).
+    // Keep Plotly fitted to its parent on container resizes (drawer toggle, tab switch, narrow screens), and
+    // on a height-only change too (a plot that fills its column: a chip row wraps, a notice shows above it).
     let raf = null;
     let observer = null;
     if (typeof ResizeObserver !== 'undefined' && gd.parentElement) {
-      let lastW = Math.round(gd.parentElement.clientWidth);
+      const sizeOf = element => [Math.round(element?.clientWidth || 0), Math.round(element?.clientHeight || 0)];
+      let [lastW, lastH] = sizeOf(gd.parentElement);
       observer = new ResizeObserver(() => {
-        const w = Math.round(gd.parentElement?.clientWidth || 0);
-        if (!w || w === lastW) return;
-        lastW = w;
+        const [w, h] = sizeOf(gd.parentElement);
+        // A hidden plot (no width or height) keeps its drawing.
+        if (!w || !h || (w === lastW && h === lastH)) return;
+        [lastW, lastH] = [w, h];
         if (raf !== null) window.cancelAnimationFrame(raf);
         raf = window.requestAnimationFrame(() => { raf = null; if (gd._fullLayout) Plotly.Plots.resize(gd); });
       });
@@ -527,7 +661,7 @@ export default function RefinementPlotly({ onInitialized, onClick, xBounds = nul
     detach.current = () => {
       if (raf !== null) window.cancelAnimationFrame(raf);
       observer?.disconnect();
-      detachNavigation(); detachEditing(); detachAnnotating();
+      detachNavigation(); detachCursor(); detachEditing(); detachAnnotating();
     };
     if (onInitialized) onInitialized(figure, gd);
   }} />;

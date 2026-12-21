@@ -7,17 +7,17 @@ older versions of DARA have no assessment and simply do not show these elements.
 
 ## Overall level
 
-The banner at the top of a result has one of three levels. Each level lists the reasons
-that determined it.
+The verdict at the top of a result has one of three levels. It lists up to four of the
+reasons that determined it. The Results list shows the short names High, Check and Expert
+review.
 
 | Level | Meaning | Conditions |
 | --- | --- | --- |
-| High confidence | The fit statistics and the phase evidence raise no flag | GOF ≤ 3, no significant unexplained peak, and no phase is weak or ambiguous |
-| Check recommended | At least one point deserves a look | Any phase is ambiguous or weak, GOF above 3, 1 to 3 significant unexplained peaks, a displacement warning, or a mass-balance warning |
-| Expert review recommended | Interpretation needs an experienced analyst | Any phase of 5 wt% or more has weak evidence, 4 or more significant unexplained peaks (or their heights sum to 20 % of the strongest peak), Rwp above 25 %, GOF above 4, severe specimen displacement, or half or more of the final refinements failed |
+| High confidence | The fit statistics and the phase evidence raise no flag | None of the conditions below |
+| Check recommended | At least one point deserves a look | A phase with ambiguous evidence, or with weak evidence below 5 wt%; two phases that are the same or nearly the same structure; GOF above 3; 1 to 3 significant unexplained peaks; a displacement warning; a broad background hump; a reference structure that timed out during screening; a search stopped at the time limit; a listed formula without any reference structure; a mass-balance warning; no refined phase |
+| Expert review recommended | Interpretation needs an experienced analyst | Weak evidence for a phase of 5 wt% or more; a phase whose refinement failed; 4 or more significant unexplained peaks (or their heights sum to 20 % of the strongest peak); Rwp above 25 %; GOF above 4; severe specimen displacement; final refinement failed for half or more of the fits; a quarter or more of the reference structures not screened in time |
 
-The same overall tag appears for every candidate in the candidate table (sortable), so
-alternative phase sets can be compared on the same scale.
+The GOF conditions apply when the intensities are counts. When the fits differ in level, the Fits table shows a Confidence column (sortable), so alternative phase sets can be compared on the same scale.
 
 ## Unexplained peaks
 
@@ -35,8 +35,9 @@ strongest observed peak above background; S/N is that height over the noise leve
 When minor or significant peaks line up with strong reflections of a candidate, input or
 locally cached COD structure (after the specimen-displacement correction), the reason
 adds "Positions are consistent with trace …". This is a hint for a re-refinement, not a
-change to the result. The Fit diagnostics tag on the task page shows the counts per class,
-and the report lists every unexplained peak with its class and interpretation.
+change to the result. **Peak diagnostics** under **Run details** on the task page shows the
+counts of the classes that need a look, and the report lists every unexplained peak with its
+class and interpretation.
 
 ## Phase verdicts
 
@@ -45,36 +46,39 @@ numbers behind it.
 
 | Verdict | Meaning |
 | --- | --- |
-| Confident | Present in the candidate models, well determined, no competing explanation |
+| Confident | Present across the fits, well determined, no competing explanation |
 | Ambiguous | The data do not clearly separate the phase from an alternative |
 | Weak evidence | The amount is small or poorly determined relative to its uncertainty |
 
 The criteria and thresholds are:
 
-- **Presence across candidates** — a phase is supported when it appears in at least 60 % of the candidate models.
+- **Presence across fits** — a phase is supported when it appears in at least 60 % of the fits.
 - **Amount against its uncertainty** — the weight fraction divided by its estimated standard deviation (wt%/σ) is Confident at 3 or more and Weak below 2. A fraction below 1 wt% is Weak.
-- **Alternative explanation** — if another candidate without this phase reaches an Rwp within max(0.5 percentage points, 5 % of the Rwp), the phase is Ambiguous. The tooltip names the alternative candidate.
-- **Hamilton significance test** — when a candidate without the phase exists, the ratio of the weighted residuals is compared with the critical value at α = 0.01. A significant result means the phase measurably improves the fit.
-- **Computed reference structure** — when the reference comes from a computed database entry (Materials Project) rather than an experimental structure, a refined lattice that moved by more than 1.5 % from the reference counts against the phase. A lattice parameter that ended at its refinement limit is flagged for any phase.
+- **Alternative explanation** — if another fit without this phase reaches an Rwp within max(0.5 percentage points, 5 % of the Rwp), the phase is Ambiguous. The tooltip names the alternative fit.
+- **Hamilton significance test** — when a fit without the phase exists, the ratio of the weighted residuals is compared with the critical value at α = 0.01. A significant result means the phase measurably improves the fit.
+- **Computed reference structure** — when the reference comes from a computed database entry (Materials Project) rather than an experimental structure, a refined lattice that moved by more than 1.5 % from the reference counts against the phase.
+- **Lattice at its limit** — a lattice parameter that ended at its refinement limit makes any phase Weak evidence.
+- **Same structure twice** — a phase that is the same or nearly the same structure as another phase of the fit is Ambiguous, and so is a phase for which another fit with a different polymorph fits comparably.
 
 ## Specimen displacement
 
-BGMN refines a displacement parameter (EPS2). The task page converts it to millimetres
-with the goniometer radius of the selected instrument profile, using
-s = EPS2 × R, and shows it in the Refinement quality row. When the radius is not known only
-EPS2 and the 2θ shift at 30° are given.
+The refinement fits a specimen displacement. The task page converts it to millimetres
+with the goniometer radius of the selected instrument profile and shows it as
+**Specimen displacement** next to Rwp and GOF. When the radius is not known it shows the
+**Peak shift**, the 2θ shift at 30° 2θ, instead.
 
-| Displacement magnitude | Level |
-| --- | --- |
-| up to 0.3 mm | OK |
-| above 0.3 mm | Info |
-| above 1.0 mm | Warning |
-| above 2.0 mm, or at the refinement limit | Severe |
+| Displacement magnitude | Peak shift at 30° 2θ | Level |
+| --- | --- | --- |
+| up to 0.3 mm | up to 0.17° | OK |
+| above 0.3 mm | above 0.17° | Info |
+| above 1.0 mm | above 0.55° | Warning: Check recommended |
+| above 2.0 mm, or at the refinement limit | above 1.1°, or at the limit | Severe: Expert review recommended |
 
 A large displacement shifts all peak positions together. Lattice parameters and phase
 matching from such a fit should be treated with care until the specimen height and the
 instrument profile have been checked. A broad background hump that the background model
-may have absorbed is reported as a caution.
+may have absorbed is reported as a reason (Check recommended): the weight fractions then
+refer to the crystalline phases only.
 
 ## Mass balance check
 
@@ -82,8 +86,9 @@ A fit can look excellent and still quantify wrongly, or identify a phase whose c
 does not match the sample. When the precursor amounts are known, DARA compares the element
 ratio implied by the refined weight fractions with the element ratio of the precursors.
 
-Enter amounts in the **Precursor / expected formulas** field (plain formulas keep working
-exactly as before and simply skip the check):
+Enter amounts in the formula field of the Rietveld modes (**Expected formulas** in
+Rietveld phase search, **Phases to refine** in Known-phase refinement, **Precursors** in
+Reaction check); plain formulas keep working exactly as before and simply skip the check:
 
 | Entry | Meaning |
 | --- | --- |
@@ -108,6 +113,9 @@ two standard deviations.
 | 0.10 to 0.20 | Info caution; listed as a reason without changing the overall level |
 | above 0.20 | Warning caution; the overall level becomes at least Check recommended |
 
+**Run details** on the task page shows the evaluated check as one **Mass balance** line,
+for example `Within tolerance (largest difference 0.091, limit 0.107): expected Bi:V = 0.50:0.50, refined …`.
+
 Example: precursors Fe2O3 + 2 TiO2 (Fe:Ti = 1:1) reacted to Fe2TiO5 + TiO2 must give
 75 wt% Fe2TiO5 and 25 wt% TiO2. A fit reporting 26.8/73.2 implies Fe:Ti = 0.18:0.82 (deviation
 0.32) and is flagged. A deviation can also come from an unidentified or amorphous phase,
@@ -118,16 +126,18 @@ material or a phase missing from the model) and three exceed 0.29.
 
 ## Candidate screening
 
-Under **Candidate CIFs** the task page can show
+Under **Run details → Analysis settings**, the **Candidate CIFs** row of the task page can show
 
 - how many CIF files were excluded by structure checks (hover for the file names and reasons),
-- how many phases were available only as computed structures, and
-- for how many computed structures the lattice window was widened.
+- how many phases were available only as computed structures,
+- for how many computed structures the lattice window was widened,
+- how many CIFs the candidate pre-filter skipped, and
+- how many references timed out in screening.
 
 ## Limitations
 
 - Weight fractions are relative: they are normalised over the modelled crystalline phases. Amorphous and unidentified material is not included.
 - The reported uncertainties are BGMN estimated standard deviations of the least-squares fit. They do not include systematic effects such as preferred orientation, microabsorption, specimen displacement, an incorrect structure model or sampling statistics, so they are not the total uncertainty of a quantity.
-- The levels are thresholds on statistics, not probabilities. A phase can be physically present and still be marked Weak evidence when it is a trace, and a high-confidence result can still be affected by a phase that is missing from every candidate.
-- Candidate phase sets come from the structures that were available (COD, Materials Project, your own CIFs). A phase that is not in any database or reference list cannot be found.
+- The levels are thresholds on statistics, not probabilities. A phase can be physically present and still be marked Weak evidence when it is a trace, and a high-confidence result can still be affected by a phase that is missing from every fit.
+- Fitted phase sets come from the structures that were available (COD, Materials Project, your own CIFs). A phase that is not in any database or reference list cannot be found.
 - Always compare the result with the sample history and, where possible, with a second technique.

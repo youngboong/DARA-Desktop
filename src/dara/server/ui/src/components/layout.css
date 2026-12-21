@@ -46,8 +46,63 @@ code {
   box-sizing: border-box;
   padding: 14px 16px;
   border: 1px solid var(--dara-border);
-  border-radius: var(--dara-radius);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
   background: var(--dara-surface);
+}
+
+/* Standalone tables (Results, Series, and marked tables) sit in a crisp card; tables inside panels/modals/drawers stay flush. */
+.dara-results-table .ant-table-container,
+.dara-standalone-table .ant-table-container {
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
+  background: var(--dara-surface);
+  overflow: hidden;
+}
+
+.dara-results-table .ant-table-tbody > tr:last-child > td,
+.dara-standalone-table .ant-table-tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+
+.dara-panel .ant-table-container,
+.dara-card .ant-table-container,
+.ant-modal .ant-table-container,
+.dara-qr-pane .ant-table-container {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Centered async loading state box. */
+.dara-loading-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dara-space-2);
+  min-height: 200px;
+  padding: 32px 24px;
+  color: var(--dara-text-secondary);
+}
+
+/* Plot frame: standalone plots sit in a framed white card; inline fit and workspace plots supply their own outer frame. */
+.dara-plot-box {
+  padding: 8px 10px 4px;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
+  background: var(--dara-surface);
+}
+
+.dara-inline-fit .dara-plot-box,
+.dara-ws-plot .dara-plot-box {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
 }
 
 /* Confidence banner and review panel side by side: each fills the width of its column. */
@@ -58,20 +113,23 @@ code {
   max-width: none;
 }
 
-/* Compact Verdict Bar: flat white surface, hairline rule, status tint on the badge pill only. */
+/* Compact Verdict Bar: flat white surface, hairline rule, status tint on badge. */
 .dara-verdict-bar {
   width: 100%;
   box-sizing: border-box;
   margin-bottom: var(--dara-space-3);
-  border: 1px solid var(--dara-border-strong);
-  border-radius: var(--dara-radius);
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
   background: var(--dara-surface);
 }
+
+.dara-verdict-check, .dara-verdict-expert { border-color: var(--dara-verdict-check-border); }
 
 .dara-verdict-main {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   min-height: 38px;
   padding: 8px 12px;
   gap: 8px 14px;
@@ -88,14 +146,14 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
+  padding: 1px 8px;
   border: 1px solid var(--dara-neutral-border);
   border-radius: var(--dara-radius);
   background: var(--dara-neutral-bg);
   color: var(--dara-neutral);
-  font-size: var(--dara-font-12);
-  font-weight: 600;
-  line-height: 18px;
+  font-size: var(--dara-font-14);
+  font-weight: 700;
+  line-height: 20px;
   white-space: nowrap;
 }
 
@@ -125,23 +183,29 @@ code {
   white-space: nowrap;
 }
 
-.dara-verdict-reason-inline {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  flex: 1 1 220px;
+/* The reasons, one per line next to the verdict; where the line is too short the chips move below. */
+.dara-verdict-reasons {
+  flex: 1 1 440px;
   min-width: 0;
-  font-size: var(--dara-font-13);
-  line-height: 1.4;
-  color: var(--dara-text-secondary);
+  margin: 0;
+  padding: 2px 0 0;
+  list-style: none;
+  font-size: var(--dara-font-14);
+  line-height: 20px;
+  color: var(--dara-text);
+}
+
+.dara-verdict-reasons li + li {
+  margin-top: 2px;
 }
 
 .dara-verdict-toggle.ant-btn-link.ant-btn-sm {
   height: auto;
+  margin-left: 8px;
   padding: 0;
   font-size: var(--dara-font-12);
-  line-height: 1.4;
+  line-height: 20px;
+  vertical-align: baseline;
 }
 
 .dara-verdict-right {
@@ -168,19 +232,6 @@ code {
   color: var(--dara-accent);
 }
 
-.dara-verdict-reasons {
-  margin: 0;
-  padding: 7px 12px 8px 28px;
-  border-top: 1px solid var(--dara-border);
-  font-size: var(--dara-font-13);
-  line-height: 1.45;
-  color: var(--dara-text);
-}
-
-.dara-verdict-reasons li + li {
-  margin-top: 2px;
-}
-
 .dara-verdict-phases {
   display: flex;
   flex-wrap: wrap;
@@ -188,7 +239,7 @@ code {
   gap: var(--dara-space-1) var(--dara-space-4);
   padding: 7px 12px;
   border-top: 1px solid var(--dara-border);
-  font-size: var(--dara-font-13);
+  font-size: var(--dara-font-14);
 }
 
 .dara-verdict-phases-list {
@@ -244,6 +295,17 @@ code {
   font-weight: 600;
 }
 
+/* A metric past a threshold the app already uses, or flagged by the fit's cautions: the review tone. */
+.dara-kpi-chip.dara-kpi-review {
+  background: var(--dara-review-bg);
+  border-color: var(--dara-review-border);
+}
+
+.dara-kpi-review .dara-kpi-chip-label,
+.dara-kpi-review .dara-kpi-chip-value {
+  color: var(--dara-review);
+}
+
 /* Bottom task footer grid: Adopted fit & notes beside Run details on wide desktop. */
 .dara-task-footer-grid {
   display: grid;
@@ -273,24 +335,10 @@ code {
   margin-bottom: 10px;
 }
 
-.dara-review-head h3 {
+.dara-review-head h2 {
   margin: 0;
   font-size: var(--dara-font-14);
   font-weight: 600;
-}
-
-.dara-review-select-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 240px;
-  justify-content: flex-end;
-  min-width: 0;
-}
-
-.dara-review-select {
-  width: min(380px, 100%);
 }
 
 .dara-review-actions {
@@ -309,8 +357,14 @@ code {
   color: var(--dara-text-secondary);
 }
 
-.dara-phase-db-link:hover {
+/* A record id that opens the database page reads as a link, like the other links of the page. */
+a.dara-phase-db-link {
   color: var(--dara-accent);
+}
+
+a.dara-phase-db-link:hover,
+a.dara-phase-db-link:focus-visible {
+  color: var(--dara-accent-hover);
   text-decoration: underline;
 }
 
@@ -340,6 +394,40 @@ code {
   display: none;
 }
 
+/* Folded part of a details list ("Analysis settings"): the app's chevron, turned when open. */
+.dara-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--dara-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.dara-disclosure .anticon {
+  font-size: var(--dara-font-12);
+  color: var(--dara-text-hint);
+  transition: transform 0.2s;
+}
+
+.dara-disclosure[aria-expanded='true'] .anticon {
+  transform: rotate(90deg);
+}
+
+.dara-disclosure:hover {
+  color: var(--dara-accent-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dara-disclosure .anticon {
+    transition: none;
+  }
+}
+
 /* Quiet 1-line captions under form controls. */
 .dara-submit-caption {
   margin: 4px 0 0;
@@ -356,7 +444,8 @@ code {
   margin: 12px 0;
   padding: 10px 14px;
   border: 1px solid var(--dara-border-strong);
-  border-radius: var(--dara-radius);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
   background: var(--dara-surface);
 }
 
@@ -373,13 +462,33 @@ code {
   padding: 2px 0;
 }
 
-/* Fit plot drawn on the task page, above the details. */
+/* Fit plot drawn on the task page, above the details. The plot toolbar and the cursor readout share
+   one row (no empty band above the plot); everything else spans the width. */
 .dara-inline-fit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--dara-space-4);
   margin: 12px 0;
   padding: 10px 14px 6px;
   border: 1px solid var(--dara-border);
-  border-radius: var(--dara-radius);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
   background: var(--dara-surface);
+}
+
+.dara-inline-fit > * {
+  grid-column: 1 / -1;
+}
+
+.dara-inline-fit > .dara-plot-toolbar {
+  grid-column: 1;
+  margin-bottom: 4px;
+}
+
+.dara-inline-fit > .dara-readout {
+  grid-column: 2;
+  align-self: start;
+  margin-top: 2px;
 }
 
 .dara-inline-fit-head {
@@ -394,29 +503,18 @@ code {
 /* The candidate or version whose fit the page plot shows. */
 .dara-row-shown > td {
   background: var(--dara-accent-bg) !important;
+  border-bottom-color: #c3d4e1;
 }
 
 .dara-row-shown:hover > td.dara-tray-code {
   background: var(--dara-shell) !important;
 }
 
-/* Results name cell: one line of name, one muted line of date and user; long names end in an ellipsis. */
+/* Results name cell wrapper. */
 .dara-name-cell {
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-
-.dara-name-cell > a {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dara-name-meta {
-  font-size: var(--dara-font-12);
-  color: var(--dara-text-secondary);
-  white-space: nowrap;
 }
 
 /* Candidate tray: phases as compartments sized by wt%, always filling 100 % of the bar. */
@@ -520,6 +618,12 @@ code {
   color: var(--dara-shell-text-dim);
 }
 
+.dara-row-shown > td.dara-tray-code .dara-adopted-mark {
+  background: var(--dara-brass-bg);
+  color: var(--dara-text);
+  border-color: var(--dara-shell-mark);
+}
+
 /* Live cursor readout over the fit plot. */
 .dara-readout {
   display: flex;
@@ -563,6 +667,11 @@ code {
   cursor: default;
 }
 
+.dara-nav-popup .dara-nav-update-item {
+  color: var(--dara-accent);
+  font-weight: 500;
+}
+
 /* Release notes are plain text from GitHub: wrapped, scrolled, never rendered as HTML. */
 .dara-update-notes {
   max-height: 240px;
@@ -581,26 +690,36 @@ code {
 }
 
 /* Control bars above the fit plot and the peak tables: groups split by a hairline, each
-   label tight to its control, more room between groups than inside them. */
+   label tight to its control, more room between groups than inside them. Clipped ::before drops
+   any divider that lands at the start of a wrapped row. */
 .dara-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: var(--dara-space-3);
+  column-gap: var(--dara-space-4);
   row-gap: var(--dara-space-2);
   margin-bottom: var(--dara-space-2);
+  padding-left: 4px;
+  margin-left: -4px;
+  clip-path: inset(-4px -4px -4px 0);
 }
 
 .dara-toolbar-group {
+  position: relative;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dara-space-3);
 }
 
-.dara-toolbar-group + .dara-toolbar-group {
-  padding-left: var(--dara-space-3);
-  border-left: 1px solid var(--dara-border);
+.dara-toolbar-group + .dara-toolbar-group::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--dara-border-strong);
 }
 
 .dara-toolbar-caption {
@@ -622,6 +741,37 @@ code {
 .dara-fit-table {
   width: fit-content;
   max-width: 100%;
+}
+
+/* A selected peak's "Search references" stays pressed, like a toggle. */
+.dara-fit-table .dara-row-actions .ant-btn-text[aria-pressed='true'] {
+  color: var(--dara-accent);
+  background: var(--dara-accent-bg);
+}
+
+/* Peaks tab lists: the view switch and the list's filters share a row when they fit (the
+   workspace tab is short); the zero-height ::before item starts the list on the next row. */
+.dara-peaks-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--dara-space-4);
+}
+
+.dara-peaks-view::before {
+  content: '';
+  order: 1;
+  flex-basis: 100%;
+}
+
+.dara-peaks-view > :not(.dara-toolbar) {
+  order: 2;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.dara-peaks-view > .dara-fit-table {
+  flex: 0 1 auto;
 }
 
 /* Per-phase note under the phase name: wraps instead of widening the column. */
@@ -737,21 +887,49 @@ code {
   color: var(--dara-text);
 }
 
-/* A menu item that is a switch (Help › Advanced analysis tools). */
-.dara-menu-switch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--dara-space-3);
-  width: 100%;
+/* Compact 2-line lattice parameter block (lengths on line 1, angles on line 2). */
+.dara-lp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 220px;
+  font-size: var(--dara-font-12);
+  line-height: 1.38;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Identification result: the one summary line under the title. */
+.dara-lp-group,
+.dara-lp-angles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.dara-lp-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.dara-lp-key {
+  color: var(--dara-text-secondary);
+  font-weight: 500;
+}
+
+/* Identification result: framed summary card bar under the title, and plain inline phase agreement. */
 .dara-ident-summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dara-space-1) var(--dara-space-3);
+  margin: 0 0 var(--dara-space-3);
+  padding: 8px 12px;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
+  background: var(--dara-surface);
   color: var(--dara-text-secondary);
 }
 
@@ -759,13 +937,37 @@ code {
   margin: 0;
 }
 
-.dara-ident-summary .dara-ident-open {
+.dara-ident-summary .dara-ident-open,
+.dara-ident-agreement .dara-ident-open {
   color: var(--dara-review);
 }
 
-/* The refinement's phase agreement above the identification's phase table. */
+/* "8 unassigned": a link inside the line, no button padding. */
+.dara-ident-summary .ant-btn-link,
+.dara-ident-agreement .ant-btn-link {
+  height: auto;
+  padding: 0;
+}
+
+/* The refinement's phase agreement above the identification's phase table: plain inline text. */
+.dara-ident-agreement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--dara-space-1) var(--dara-space-3);
+  margin: 0 0 var(--dara-space-2);
+  font-size: var(--dara-font-13);
+  color: var(--dara-text-secondary);
+}
+
 .dara-ident-status {
   margin: 0 0 var(--dara-space-2);
+  padding: 0;
+  border: 0;
+  border-left: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
   font-size: var(--dara-font-13);
 }
 
@@ -779,6 +981,40 @@ code {
   height: auto;
   padding: 0;
   font-size: var(--dara-font-12);
+}
+
+/* A quiet flag of a candidate or phase (the workspace's Flags column, "2θ shift at limit" on the identification page). */
+.ant-tag.dara-qr-flag { margin: 1px 4px 1px 0; padding: 0 5px; border-radius: var(--dara-radius); font-size: var(--dara-font-12); line-height: 18px;
+  background: var(--dara-surface); border-color: var(--dara-border-strong); color: var(--dara-text-secondary); }
+.ant-tag.dara-qr-flag.is-accent { background: var(--dara-accent-bg); border-color: #c3d4e1; color: var(--dara-accent-hover); }
+.ant-tag.dara-qr-flag.is-review { background: var(--dara-review-bg); border-color: var(--dara-review-border); color: var(--dara-review); }
+
+/* A matched phase the numbers of its row put in doubt ("large shift: verify"), under its name. */
+.dara-ident-verify {
+  font-size: var(--dara-font-12);
+  color: var(--dara-review);
+}
+
+/* Why the identification table gives no RIR amounts: one line under it. */
+.dara-ident-note {
+  margin: var(--dara-space-2) 0 0;
+  font-size: var(--dara-font-13);
+  color: var(--dara-text-secondary);
+}
+
+/* Wide screens: the Phases / Peaks tabs keep their width; Lab notes and the settings sit beside them. */
+@media (min-width: 1600px) {
+  .dara-ident-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 32%);
+    gap: var(--dara-space-5);
+    align-items: start;
+  }
+
+  .dara-ident-body > .dara-task-footer-grid {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 0;
+  }
 }
 
 /* What a confirmation will run (Submit's long-run and series dialog): label / value rows. */
@@ -835,6 +1071,12 @@ code {
   color: var(--dara-text-secondary);
 }
 
+/* Search-match Elements popover (rendered outside the workspace): why Apply & re-rank is off ("CuO needs Cu"). */
+.dara-qr-elem-reason {
+  font-size: var(--dara-font-12);
+  color: var(--dara-review);
+}
+
 /* Task page: the answer under the verdict, one line: the judged fit, its phases with wt% ± e.s.d., the adoption. */
 .dara-result-line {
   display: flex;
@@ -855,13 +1097,12 @@ code {
   white-space: nowrap;
 }
 
-/* only the tray swatch: an italic space-group letter inside the label is an <i> too */
+/* only the phase swatch, in the phase's line colour (its Bragg ticks): an italic space-group letter inside the label is an <i> too */
 .dara-result-phase > i {
   display: inline-block;
   align-self: center;
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--dara-border-strong);
+  width: 12px;
+  height: 12px;
 }
 
 .dara-result-phase .dara-num {
@@ -898,6 +1139,13 @@ code {
   margin: 0;
 }
 
+/* Section headings of the task page (h2 under the page's h1), at the body size. */
+.dara-section-head h2 {
+  margin: 0;
+  font-size: var(--dara-font-14);
+  font-weight: 600;
+}
+
 .ant-tabs .dara-section-head {
   margin-top: 0;
 }
@@ -927,6 +1175,29 @@ code {
   padding: 0;
 }
 
+/* Inline help icon button (matches Submit field help): borderless 22x22 control, keyboard reachable. */
+.dara-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dara-radius);
+  background: none;
+  color: var(--dara-text-hint);
+  font-size: var(--dara-font-14);
+  line-height: 1;
+  vertical-align: middle;
+  cursor: help;
+}
+
+.dara-help-btn:hover {
+  color: var(--dara-text);
+}
+
 .dara-caution-detail {
   margin-left: 6px;
   color: var(--dara-text-hint);
@@ -953,9 +1224,307 @@ code {
   position: sticky;
   top: 0;
   z-index: 3;
-  padding: var(--dara-space-1) 0;
+  padding: var(--dara-space-1) 0 var(--dara-space-1) 4px;
   background: var(--dara-surface);
   border-bottom: 1px solid var(--dara-border);
+}
+
+/* Fit workspace: one screen high. Header, bar and chip row keep their height, the plot takes the
+   rest, the tabs and the Parameters panel scroll inside themselves; the dialog never scrolls. */
+.dara-fit-modal .ant-modal {
+  padding-bottom: 0;
+}
+
+.dara-fit-modal .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 32px);
+}
+
+.dara-fit-modal .ant-modal-header {
+  flex: none;
+  padding: 8px 16px;
+}
+
+.dara-fit-modal .ant-modal-close-x {
+  width: 40px;
+  height: 40px;
+  line-height: 40px;
+}
+
+.dara-fit-modal .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dara-space-2);
+  padding: var(--dara-space-2) var(--dara-space-4) var(--dara-space-3);
+  overflow: hidden;
+}
+
+/* A quick refinement in progress (or its failure): one line in the title row, so it never moves the plot. */
+.dara-ws-status {
+  position: absolute;
+  top: 0;
+  left: 152px;
+  right: 200px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: var(--dara-space-2);
+  min-width: 0;
+  font-size: var(--dara-font-13);
+  color: var(--dara-text-secondary);
+}
+
+.dara-ws-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dara-text);
+}
+
+.dara-ws-status-stage,
+.dara-ws-status .dara-num {
+  flex: none;
+  white-space: nowrap;
+}
+
+.dara-ws-status-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dara-ws-status-bar.ant-progress {
+  flex: 0 0 120px;
+  margin: 0;
+}
+
+.dara-ws-status .ant-btn {
+  flex: none;
+}
+
+.dara-ws-status-icon {
+  flex: none;
+  color: var(--dara-fail);
+}
+
+/* "Keyboard shortcuts": a quiet link in the title row, left of Close (the status line ends before it). */
+.dara-fit-modal .dara-ws-keys {
+  position: absolute;
+  top: 8px;
+  right: 56px;
+}
+
+.dara-ws-bar,
+.dara-ws-chips {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.dara-ws-bar {
+  gap: var(--dara-space-2);
+}
+
+/* Verdict and metrics on their own row (8 px under the bar's buttons), then the peak-selection slot. */
+.dara-ws-chips {
+  gap: var(--dara-space-1) 6px;
+  min-height: 24px;
+}
+
+.dara-ws-chips .ant-tag {
+  margin: 0;
+}
+
+/* Selected peaks: neutral chips with the accent border (a selection, not a warning). */
+.dara-ws-chips .ant-tag.dara-peak-tag {
+  color: var(--dara-text);
+  background: var(--dara-surface);
+  border-color: var(--dara-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The peak selection sits at the right of the chip row, shrinking/wrapping cleanly without forcing a wide line. */
+.dara-ws-peaks {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  display: flex;
+  height: auto;
+  min-height: 24px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.dara-ws-peaks-inner {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dara-space-2);
+}
+
+/* The Parameters toggle when on: the selected look of the app's toggles, not the primary fill. */
+.dara-ws-toggle[aria-pressed='true'],
+.dara-ws-toggle[aria-pressed='true']:hover,
+.dara-ws-toggle[aria-pressed='true']:focus {
+  color: var(--dara-accent);
+  background: var(--dara-accent-bg);
+  border-color: var(--dara-accent);
+}
+
+/* The plot fills what the rows above and the tabs below leave (RefinementPlot height="fill"). */
+.dara-ws-plot {
+  flex: 1 1 0;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+}
+
+.dara-ws-plot.is-hidden {
+  display: none;
+}
+
+.dara-ws-plot > .dara-plot-main {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The cursor readout sits in the plot's bottom-right corner, level with the 2θ title, instead of a
+   row of its own between the toolbar and the plot. */
+.dara-ws-plot > .dara-plot-main > .dara-readout {
+  position: absolute;
+  right: 24px;
+  bottom: 6px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.dara-ws-plot > .dara-plot-main > .dara-readout.dara-readout-live {
+  padding: 2px 10px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(4px);
+  border: 1px solid var(--dara-border-strong);
+  border-radius: var(--dara-radius);
+  box-shadow: 0 1px 4px rgba(28, 31, 29, 0.08);
+}
+
+/* Resizable splitter between workspace plot and bottom tabs. */
+.dara-ws-splitter {
+  flex: none;
+  height: 8px;
+  margin: -2px 0;
+  cursor: row-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+}
+
+.dara-ws-splitter::after {
+  content: '';
+  width: 36px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dara-border-strong);
+  transition: background-color 0.15s;
+}
+
+.dara-ws-splitter:hover::after,
+.dara-ws-splitter:focus-visible::after,
+.dara-ws-splitter.is-dragging::after {
+  background: var(--dara-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dara-ws-splitter::after {
+    transition: none;
+  }
+}
+
+/* The tabs keep their own height (user-resizable via --dara-ws-tabs-h) and scroll inside. */
+.dara-ws-tabs {
+  flex: none;
+  height: var(--dara-ws-tabs-h, clamp(156px, 26vh - 40px, 360px));
+  min-height: 112px;
+  max-height: 55vh;
+}
+
+.dara-ws-tabs.is-expanded {
+  flex: 1 1 auto;
+  height: auto !important;
+  max-height: none;
+}
+
+@media (max-height: 800px) {
+  .dara-ws-tabs {
+    height: var(--dara-ws-tabs-h, clamp(132px, 22vh - 40px, 360px));
+  }
+}
+
+.dara-ws-tabs > .ant-tabs-nav {
+  margin-bottom: var(--dara-space-1);
+}
+
+.dara-ws-tabs > .ant-tabs-nav .ant-tabs-tab {
+  padding: var(--dara-space-2) 0;
+}
+
+.dara-ws-tabs > .ant-tabs-content-holder {
+  overflow: auto;
+}
+
+/* Compare fits (opened from the workspace): one screen high, the metrics in a narrow column beside
+   the plot, so the difference curve is always in view. */
+.dara-compare-modal .ant-modal {
+  padding-bottom: 0;
+}
+
+.dara-compare-modal .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 32px);
+}
+
+.dara-compare-modal .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dara-space-3);
+  padding: var(--dara-space-3) var(--dara-space-4);
+  overflow: hidden;
+}
+
+.dara-compare-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--dara-space-4);
+}
+
+.dara-compare-side {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dara-space-3);
+}
+
+.dara-compare-plot {
+  min-width: 0;
+  min-height: 0;
 }
 
 /* Background curve editing: anchor table beside the plot, never above it. */
@@ -968,6 +1537,17 @@ code {
 
 .dara-plot-main {
   min-width: 0;
+}
+
+/* In the one-screen workspace the plot keeps the full height and the anchor table scrolls. */
+.dara-ws-plot.dara-plot-with-side {
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.dara-ws-plot .dara-curve-side {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* A narrow tray compartment: the space group wraps out of sight whole; only the formula ends in an ellipsis. */
@@ -996,6 +1576,27 @@ code {
   gap: var(--dara-space-3);
 }
 
+/* The title and, on its line while there is room, where the result came from. */
+.dara-task-title-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--dara-space-4);
+  min-width: 0;
+}
+
+.dara-task-title-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--dara-space-2);
+  color: var(--dara-text-secondary);
+}
+
+.dara-task-title-meta .dara-ident-open {
+  color: var(--dara-review);
+}
+
 /* The legend line under a tray wraps inside the tray's width instead of widening the column. */
 .dara-tray-rest {
   width: 0;
@@ -1007,8 +1608,9 @@ code {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--dara-space-2) var(--dara-space-3);
-  margin-bottom: var(--dara-space-2);
+  min-height: 36px;
+  gap: 8px 12px;
+  margin-bottom: 12px;
 }
 
 .dara-page-head h1 {
@@ -1026,18 +1628,231 @@ code {
 /* A journal figure shown as the file it saves: white paper on a hairline frame. */
 .dara-figure-preview {
   position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   max-width: 960px;
-  min-height: 160px;
+  min-height: 340px;
   padding: var(--dara-space-2);
   background: var(--dara-surface);
   border: 1px solid var(--dara-border);
-  border-radius: var(--dara-radius);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
 }
 
+/* Never taller than the window: a tall figure is scaled down inside the frame, on the page as in the dialog. */
 .dara-figure-preview img {
   display: block;
   width: 100%;
   height: auto;
+  max-height: calc(100vh - 230px);
+  object-fit: contain;
+}
+
+.dara-figure-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+  user-select: none;
+}
+
+.dara-figure-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  object-fit: fill;
+}
+
+.dara-figure-stage.is-crosshair .dara-figure-overlay {
+  cursor: crosshair;
+}
+
+.dara-figure-stage.is-crosshair .dara-figure-hit {
+  pointer-events: none;
+}
+
+.dara-figure-left {
+  min-width: 0;
+}
+
+.dara-figure-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.dara-figure-overlay {
+  position: absolute;
+  inset: 0;
+}
+
+.dara-figure-hit {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px dashed transparent;
+  border-radius: 2px;
+  cursor: move;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.dara-figure-hit.is-subtle {
+  cursor: text;
+}
+
+.dara-figure-hit:hover,
+.dara-figure-hit:focus-visible {
+  border-color: rgba(63, 108, 143, 0.72);
+  background: rgba(63, 108, 143, 0.08);
+  outline: none;
+}
+
+.dara-figure-hit.is-selected {
+  border: 1.5px solid var(--dara-accent);
+  background: rgba(63, 108, 143, 0.12);
+}
+
+.dara-figure-hit.is-dragging {
+  border: 1.5px dashed var(--dara-accent);
+  background: rgba(63, 108, 143, 0.16);
+  z-index: 4;
+}
+
+.dara-figure-floatbar {
+  position: absolute;
+  z-index: 12;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  line-height: 1.3;
+  background: var(--dara-surface);
+  border: 1px solid var(--dara-border-strong);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-popover);
+  max-width: 96%;
+}
+
+.dara-figure-floatbar-title {
+  font-size: var(--dara-font-12);
+  font-weight: 600;
+  color: var(--dara-text);
+  padding: 0 2px;
+}
+
+.dara-figure-popover {
+  position: absolute;
+  z-index: 15;
+  width: 260px;
+  padding: 8px 10px;
+  line-height: 1.35;
+  background: var(--dara-surface);
+  border: 1px solid var(--dara-border-strong);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-popover);
+}
+
+.dara-figure-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: var(--dara-font-12);
+  font-weight: 600;
+  color: var(--dara-text);
+}
+
+.dara-figure-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dara-figure-popover-empty {
+  font-size: var(--dara-font-12);
+  color: var(--dara-text-secondary);
+  padding: 4px 0;
+}
+
+.dara-figure-refl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.dara-figure-refl-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--dara-radius);
+  background: transparent;
+  text-align: left;
+  font-size: var(--dara-font-12);
+  color: var(--dara-text);
+  cursor: pointer;
+}
+
+.dara-figure-refl-opt:hover:not([disabled]) {
+  background: var(--dara-surface-sunken);
+  border-color: var(--dara-border);
+}
+
+.dara-figure-refl-opt[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.dara-figure-refl-phase {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dara-text-secondary);
+}
+
+.dara-figure-refl-meta {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--dara-text-hint);
+}
+
+.dara-figure-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dara-figure-swatch {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid rgba(28, 31, 29, 0.25);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.dara-figure-swatch.is-active {
+  outline: 2px solid var(--dara-accent);
+  outline-offset: 1px;
+}
+
+.dara-figure-hkl-badge {
+  font-weight: 600;
+  font-size: var(--dara-font-12);
+  white-space: nowrap;
 }
 
 /* Figure… dialog: the figure as it will be saved, its choices in one column beside it. */
@@ -1048,9 +1863,105 @@ code {
   align-items: start;
 }
 
-.dara-figure-export .dara-figure-preview img {
-  max-height: calc(100vh - 230px);
-  object-fit: contain;
+.dara-figure-export.is-interactive {
+  grid-template-columns: minmax(0, 1fr) 268px;
+}
+
+.dara-figure-side-tabs .ant-tabs-nav {
+  margin-bottom: 10px;
+}
+
+.dara-figure-phase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dara-figure-phase-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dara-figure-phase-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dara-figure-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dara-figure-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--dara-font-12);
+  color: var(--dara-text);
+  cursor: pointer;
+}
+
+.dara-figure-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dara-figure-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+}
+
+.dara-figure-added-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.dara-figure-added-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius);
+  background: var(--dara-surface);
+}
+
+.dara-figure-added-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: var(--dara-font-12);
+  color: var(--dara-text);
+  cursor: pointer;
+}
+
+.dara-figure-added-pick:hover {
+  color: var(--dara-accent-hover);
+}
+
+.dara-figure-hint-note {
+  font-size: var(--dara-font-12);
+  line-height: 1.4;
+  color: var(--dara-text-hint);
+  margin-top: 2px;
 }
 
 .dara-figure-choices {
@@ -1067,6 +1978,7 @@ code {
 
 .dara-figure-choice-label {
   font-size: var(--dara-font-12);
+  font-weight: 500;
   color: var(--dara-text-secondary);
 }
 
@@ -1076,7 +1988,27 @@ code {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.6);
+  background: rgba(247, 248, 245, 0.72);
+  backdrop-filter: blur(2px);
+  border-radius: inherit;
+}
+
+.dara-figure-preview-updating {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 20;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font-size: var(--dara-font-12);
+  color: var(--dara-text-secondary);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius);
+  box-shadow: var(--dara-shadow-card);
 }
 
 .dara-page-actions {
@@ -1106,7 +2038,14 @@ code {
 /* A user suggestion: the name, and its task count on the right in the secondary ink. */
 .dara-user-option { display: flex; justify-content: space-between; gap: var(--dara-space-3); }
 .dara-user-option .dara-num { color: var(--dara-text-secondary); font-size: var(--dara-font-12); }
-.dara-filter-select { width: 170px; }
+.dara-filter-select { width: 205px; }
+
+.dara-select-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dara-space-1) var(--dara-space-2);
+}
 
 /* Results rows: one line per task (sample, file, marks); unfinished rows add a status line. */
 .dara-results-table .ant-table.ant-table-small .ant-table-tbody > tr > td {
@@ -1129,7 +2068,8 @@ code {
 .dara-row-name > * { flex: none; }
 
 .dara-row-name > .dara-row-primary,
-.dara-row-name > .dara-row-file {
+.dara-row-name > .dara-row-file,
+.dara-row-name > .dara-row-meta {
   flex: 0 1 auto;
   min-width: 3em;
   overflow: hidden;
@@ -1143,6 +2083,30 @@ code {
 
 .dara-row-meta {
   font-size: var(--dara-font-12);
+}
+
+.dara-row-series {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  min-width: 3em;
+}
+
+.dara-row-meta-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dara-row-meta-num {
+  flex: none;
+  white-space: pre;
+}
+
+.dara-row-runs {
+  font-size: var(--dara-font-12);
+  white-space: nowrap;
 }
 
 /* Middle ellipsis: the head shrinks, the distinguishing end stays. */
@@ -1220,11 +2184,29 @@ code {
   background: var(--dara-accent-bg);
 }
 
+.dara-row-actions .ant-btn-text.dara-row-action-danger:not([disabled]):hover,
+.dara-row-actions .ant-btn-text.dara-row-action-danger:not([disabled]):focus-visible {
+  color: var(--dara-fail);
+  background: var(--dara-fail-bg);
+}
+
+/* Crisp separator on horizontally scrolled AntD fixed-right columns to prevent cell bleed-through. */
+.ant-table-ping-right .ant-table-cell-fix-right-first {
+  border-left: 1px solid var(--dara-border);
+  box-shadow: -4px 0 8px -4px rgba(28, 31, 29, 0.1);
+}
+
 .dara-empty-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dara-space-3);
+}
+
+.dara-empty > h1 + .dara-empty-actions,
+.dara-empty > h2 + .dara-empty-actions,
+.dara-empty > h3 + .dara-empty-actions {
+  margin-top: 12px;
 }
 
 .dara-error-list {
@@ -1253,53 +2235,98 @@ code {
 .dara-figure-labels label { display: flex; align-items: center; gap: 8px; }
 .dara-figure-labels .ant-input { width: 220px; }
 
-/* Fit workspace inline refinement parameter sidebar: right column on >=1200px, stacked below on narrower viewports. */
+/* Fit workspace inline refinement parameter sidebar: a full-height column beside plot and tabs that
+   scrolls inside itself; the workspace is one screen high (see the modal rules above). */
 .dara-ws-body {
+  flex: 1 1 auto;
   display: flex;
-  flex-direction: column;
   gap: var(--dara-space-3);
   align-items: stretch;
   min-width: 0;
+  min-height: 0;
 }
 
 .dara-ws-main {
   min-width: 0;
+  min-height: 0;
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dara-space-2);
+}
+
+/* Workspace side drawer/panel (e.g. Parameters, Curve editor, Inspector) beside plot and tabs. */
+.dara-ws-side {
+  flex: 0 0 clamp(340px, 34vw, 480px);
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
+  background: var(--dara-surface);
+  overflow: hidden;
+}
+
+.dara-ws-side[hidden] {
+  display: none;
+}
+
+.dara-ws-side-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dara-space-2);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--dara-border);
+  font-size: var(--dara-font-13);
+  font-weight: 600;
+  color: var(--dara-text);
+}
+
+.dara-ws-side-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
 }
 
 .dara-ws-params {
+  flex: 0 0 280px;
   min-width: 0;
-  width: 100%;
+  min-height: 0;
+  width: 280px;
   box-sizing: border-box;
   padding: 10px 12px;
   border: 1px solid var(--dara-border);
-  border-radius: var(--dara-radius);
+  border-radius: var(--dara-radius-md);
+  box-shadow: var(--dara-shadow-card);
   background: var(--dara-surface);
   font-size: var(--dara-font-12);
+  overflow-y: auto;
 }
 
-@media (min-width: 1200px) {
-  .dara-ws-body {
-    flex-direction: row;
-    align-items: flex-start;
-  }
+.dara-ws-side-body > .dara-ws-params {
+  flex: none;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
 
-  .dara-ws-params {
-    flex: 0 0 270px;
-    width: 270px;
-    max-width: 270px;
-    position: sticky;
-    top: 0;
-    max-height: calc(100vh - 140px);
-    overflow-y: auto;
-  }
+.dara-ws-params[hidden] {
+  display: none;
 }
 
 @media (min-width: 1360px) {
   .dara-ws-params {
-    flex: 0 0 288px;
-    width: 288px;
-    max-width: 288px;
+    flex: 0 0 300px;
+    width: 300px;
   }
 }
 
@@ -1396,6 +2423,11 @@ code {
   flex: 0 0 auto;
 }
 
+.dara-ws-phase-controls .ant-btn-text:not([disabled]):hover {
+  color: var(--dara-fail);
+  background: var(--dara-fail-bg);
+}
+
 .dara-ws-phase-controls .ant-checkbox-wrapper {
   font-size: var(--dara-font-12);
   white-space: nowrap;
@@ -1409,14 +2441,4 @@ code {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--dara-border);
-}
-
-.dara-ws-delta-pill {
-  margin: 0;
-  font-size: var(--dara-font-12);
-  font-variant-numeric: tabular-nums;
-  line-height: 18px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

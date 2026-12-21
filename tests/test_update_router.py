@@ -73,6 +73,20 @@ def test_network_failure_is_silent(monkeypatch):
     assert result["available"] is False and result["state"] == "idle" and "internet" in result["error"]
 
 
+def test_http_failure_is_a_plain_sentence(monkeypatch):
+    from urllib.error import HTTPError
+
+    def answer(code):
+        def read():
+            raise HTTPError("https://api.github.com/x", code, "status", {}, None)
+        return read
+
+    monkeypatch.setattr(up, "_read_feed", answer(403))  # a rate limit: what to do, no status code
+    assert up.status()["error"] == "Could not check for updates. Try again later."
+    monkeypatch.setattr(up, "_read_feed", answer(404))  # no release published yet: nothing to report
+    assert up.status(refresh=True)["error"] is None
+
+
 def test_check_is_cached_until_refresh(monkeypatch, tmp_path):
     feed = tmp_path / "feed.json"
     feed.write_text(json.dumps(release(digest=f"sha256:{SHA}")), encoding="utf-8")
@@ -158,3 +172,23 @@ def test_install_refused_while_analyses_run_unless_forced(monkeypatch):
 def test_checkout_is_not_packaged(monkeypatch):
     monkeypatch.setenv(up.WINDOW_ENV, "1234")
     assert up.is_packaged() is False  # this checkout has pyproject.toml next to src
+
+
+def test_install_update_refresh_passes_through(monkeypatch):
+    monkeypatch.setattr(up, "is_packaged", lambda: True)
+    monkeypatch.setattr(presence, "_jobs_active", lambda: False)
+    seen = []
+
+    def fake_check(refresh=False):
+        seen.append(refresh)
+        return {**up._empty(), "available": True, "latest": "1.4.0", "size": 10}
+
+    monkeypatch.setattr(up, "check", fake_check)
+    started = []
+    monkeypatch.setattr(up, "_install", lambda release: started.append(release))
+    asyncio.run(up.install_update(refresh=True))
+    for _ in range(100):
+        if started:
+            break
+        threading.Event().wait(0.01)
+    assert True in seen and started and started[0]["latest"] == "1.4.0"

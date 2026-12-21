@@ -657,3 +657,39 @@ def test_brmlfile_round_trips_through_monty(tmp_path):
     assert isinstance(decoded, BRMLFile)
     np.testing.assert_allclose(decoded.angles, pattern.angles)
     np.testing.assert_allclose(decoded.intensities, pattern.intensities)
+
+
+def test_rasx_applies_rigaku_attenuator_column(tmp_path):
+    import zipfile
+
+    rasx_path = tmp_path / "atten.rasx"
+    profile = "10.0 100.0 1.0\n10.1 200.0 10.0\n10.2 300.0 5.0\n10.3 400.0 1.0\n"
+    with zipfile.ZipFile(rasx_path, "w") as zf:
+        zf.writestr("root.xml", "<root/>")
+        zf.writestr("Data0/Profile0.txt", profile)
+
+    pattern = load_pattern(rasx_path)
+    np.testing.assert_allclose(pattern.intensities, [100.0, 2000.0, 1500.0, 400.0])
+    assert "attenuator coefficients to 2 point(s)" in _warnings_text(pattern)
+
+
+def test_xrdml_metadata_detects_mo_radiation():
+    from dara.xrd import get_xrdml_metadata
+
+    xrd_dict = {
+        "xrdMeasurements": {
+            "xrdMeasurement": {
+                "usedWavelength": {"kAlpha1": "0.70930"},
+                "incidentBeamPath": {"xRayTube": {"anodeMaterial": "Mo"}},
+                "scan": {
+                    "dataPoints": {
+                        "positions": {"@axis": "2Theta", "startPosition": "5", "endPosition": "40"},
+                        "counts": "10 20 30 40",
+                    }
+                },
+            }
+        }
+    }
+    meta = get_xrdml_metadata(xrd_dict)
+    assert meta["radiation"] == "Mo"
+    assert meta["anode_material"] == "Mo"

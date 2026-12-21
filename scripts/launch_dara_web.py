@@ -19,8 +19,8 @@ from windows_ca_bundle import apply_ca_bundle  # noqa: E402
 
 PAGE = """<!doctype html><html><meta charset="utf-8"><title>Starting DARA</title>
 <style>body{font:18px system-ui;max-width:850px;margin:70px auto;padding:24px;
-background:#f5f8fc;color:#172b4d}pre{white-space:pre-wrap;overflow-wrap:anywhere;
-background:white;padding:20px;border:1px solid #dce3ed}h1{color:#1763b0}</style>
+background:#f7f8f5;color:#1c1f1d}pre{white-space:pre-wrap;overflow-wrap:anywhere;
+background:white;padding:20px;border:1px solid #e4e7e1}h1{color:#24382e}</style>
 <h1 id="title">Starting DARA...</h1>
 <p id="message">Loading the analysis libraries. This page will open DARA automatically.</p>
 <pre id="log"></pre><script>

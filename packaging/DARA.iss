@@ -9,10 +9,12 @@
 ; %USERPROFILE%\.dara\dara_downloaded_cifs, dara_mp_structures and dara_sticks.
 ;
 ; Command line (besides Inno's own /SILENT, /VERYSILENT, /DIR=, /LOG=...):
-;   /LIBRARY      download the recommended structure library (silent installs skip it by default)
-;   /NOLIBRARY    do not download it (also unticks the box in the wizard)
+;   /ESSENTIALS   download starter pure elements, oxides, hydroxides & carbonates from COD
+;   /LIBRARY      download the full recommended structure library (silent installs skip both by default)
+;   /NOLIBRARY    do not download either (also unticks both boxes in the wizard)
 ;   /LIBRARYELEMENTS=Li,Co,O   download only these elements instead of the recommended library
 ;                 (tests, small offline mirrors); a silent install still needs /LIBRARY as well
+;   /MERGETASKS="!addtopath"   skip adding {app}\bin (the 'xrd' CLI shortcut) to the user PATH
 ;   /UPDATE       in-app update (DARA.exe runs "/SILENT /SUPPRESSMSGBOXES /NOLIBRARY /UPDATE", then
 ;                 closes): wait until that DARA.exe has exited, install into the existing folder without
 ;                 any page or question, skip the key, BGMN and library steps (DARA.exe does them when it
@@ -24,6 +26,9 @@
 
 #ifndef AppVersion
   #error AppVersion is required
+#endif
+#ifndef EssStructures
+  #error The starter structure-library numbers (/DEss...) are required: build with packaging\build_dist.ps1
 #endif
 #ifndef LibStructures
   #error The structure-library numbers (/DLib...) are required: build with packaging\build_dist.ps1
@@ -80,7 +85,7 @@ ChangesEnvironment=yes
 [Messages]
 WizardSelectComponents=Structure library
 SelectComponentsDesc=Download reference structures now, so DARA is ready when it first starts
-SelectComponentsLabel2=The recommended library holds the COD and Materials Project structures of 68 common elements, including the rare earths and noble metals. With it, phase search and quick ranking start at once and also work offline. It downloads after the program files are copied (about {#LibTime}); you can stop it and finish later.%n%nClear the box to skip it, for example on an offline PC. You can download it later inside DARA (Advanced > Structure library).
+SelectComponentsLabel2=Starter structures (ticked by default) download pure elements, binary oxides, hydroxides and carbonates from COD across 97 elements (about {#EssTime}, no Materials Project key needed).%n%nTick the full recommended library for all COD and Materials Project structures of 68 common elements (about {#LibTime}); you can stop either download and finish later.%n%nClear both boxes to skip downloading on an offline PC. You can download them later inside DARA (Settings > Structure library).
 ; The library is not counted here: it goes to the profile drive (its size is shown above this
 ; line and NextButtonClick checks that drive).
 ComponentsDiskSpaceMBLabel=DARA needs at least [mb] MB of disk space in the installation folder.
@@ -94,15 +99,20 @@ DiskSpaceWarning=The selected drive does not have enough free space. The space D
 Name: "custom"; Description: "Custom"; Flags: iscustom
 
 [Components]
-Name: "library"; Description: "Download the recommended structure library ({#LibStructures} structures, {#LibDownloadMB} MB)"; Types: custom
+Name: "essentials"; Description: "Starter structures: elements, oxides, hydroxides & carbonates ({#EssStructures} COD structures, {#EssDownloadMB} MB)"; Types: custom
+Name: "library"; Description: "Full recommended library ({#LibStructures} structures, {#LibDownloadMB} MB, about {#LibTime})"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+#ifndef TestBuild
+Name: "addtopath"; Description: "Add the 'xrd' command-line shortcut to PATH (open a new terminal to use 'xrd')"; GroupDescription: "Command-line shortcut:"
+#endif
 
 [InstallDelete]
 ; An upgrade replaces the bundled Python and the server/UI files completely, so files that a
 ; newer version no longer ships cannot linger. The downloaded BGMN folder is kept.
 Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\src\dara\server"
 Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\tools\rsync"
@@ -124,6 +134,7 @@ Filename: "{app}\DARA.exe"; Flags: nowait; Check: IsUpdate
 ; Python caches, the CA bundle and launcher logs. Then the WebView2 cache, launcher logs and
 ; downloaded updates.
 Type: filesandordirs; Name: "{app}\src"
+Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\tools"
@@ -272,11 +283,16 @@ var
   Elements, Link: TNewStaticText;
   Note: String;
 begin
-  { Silent installs download the library only with /LIBRARY; /NOLIBRARY unticks it everywhere. }
-  if HasSwitch('/NOLIBRARY') or (WizardSilent and not HasSwitch('/LIBRARY')) then
-    WizardSelectComponents('!library')
-  else if HasSwitch('/LIBRARY') then
-    WizardSelectComponents('library');
+  { Silent installs download libraries only with /ESSENTIALS or /LIBRARY; /NOLIBRARY unticks both everywhere. }
+  if HasSwitch('/NOLIBRARY') or (WizardSilent and not HasSwitch('/LIBRARY') and not HasSwitch('/ESSENTIALS')) then
+    WizardSelectComponents('!essentials,!library')
+  else
+  begin
+    if HasSwitch('/ESSENTIALS') then
+      WizardSelectComponents('essentials');
+    if HasSwitch('/LIBRARY') then
+      WizardSelectComponents('library');
+  end;
 
   Elements := TNewStaticText.Create(WizardForm);
   Elements.Parent := WizardForm.SelectComponentsPage;
@@ -287,8 +303,8 @@ begin
   { Three lines: a long profile path wraps onto its own line. }
   Elements.Height := ScaleY(45);
   Elements.Font.Color := clGrayText;
-  Elements.Caption := 'Elements: {#LibElements}. About {#LibDiskMB} MB on disk in ' + LibraryRoot + '.';
-  WizardForm.ComponentsList.Height := ScaleY(26);
+  Elements.Caption := 'Starter: {#EssDiskMB} MB. Full library: {#LibDiskMB} MB (stored in ' + LibraryRoot + ').';
+  WizardForm.ComponentsList.Height := ScaleY(52);
   Elements.Top := WizardForm.ComponentsList.Top + WizardForm.ComponentsList.Height + ScaleY(6);
 
   HadKey := SavedKey <> '';
@@ -348,21 +364,29 @@ begin
       Result := False;
     end;
   end
-  else if (CurPageID = wpSelectComponents) and WizardIsComponentSelected('library') then
+  else if (CurPageID = wpSelectComponents) and (WizardIsComponentSelected('library') or WizardIsComponentSelected('essentials')) then
   begin
     { Inno checks only the program's drive; the library goes to the profile drive.
       shortcut: on the same drive the program's own size is not added here (Inno checks it on its
       own); have build_dist.ps1 pass the app size if that ever matters. }
     Drive := ExtractFileDrive(LibraryRoot);
-    if GetSpaceOnDisk64(Drive + '\', Free, Total) and (Free < {#LibDiskBytes}) then
+    if WizardIsComponentSelected('library') then
     begin
-      Note := '';
-      if HasLibrary then
-        Note := #13#10#13#10'Structures already in ' + LibraryRoot + ' are not downloaded again, so less space may be needed.';
-      { Suppressible: /VERYSILENT /SUPPRESSMSGBOXES must not wait for an answer. }
-      { No line may start with "[": ISCC reads it as a section tag, even inside [Code]. }
-      Result := SuppressibleMsgBox(Format('The structure library needs about {#LibDiskMB} MB on drive %s, which has %d MB free.', [Drive,
-        Free div 1048576]) + Note + #13#10#13#10'Continue anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+      if GetSpaceOnDisk64(Drive + '\', Free, Total) and (Free < {#LibDiskBytes}) then
+      begin
+        Note := '';
+        if HasLibrary then
+          Note := #13#10#13#10'Structures already in ' + LibraryRoot + ' are not downloaded again, so less space may be needed.';
+        { Suppressible: /VERYSILENT /SUPPRESSMSGBOXES must not wait for an answer. }
+        { No line may start with "[": ISCC reads it as a section tag, even inside [Code]. }
+        Result := SuppressibleMsgBox(Format('The full structure library needs about {#LibDiskMB} MB on drive %s, which has %d MB free.', [Drive,
+          Free div 1048576]) + Note + #13#10#13#10'Continue anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+      end;
+    end
+    else if GetSpaceOnDisk64(Drive + '\', Free, Total) and (Free < {#EssDiskBytes}) then
+    begin
+      Result := SuppressibleMsgBox(Format('The starter structure pack needs about {#EssDiskMB} MB on drive %s, which has %d MB free.', [Drive,
+        Free div 1048576]) + #13#10#13#10'Continue anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
     end;
   end;
 end;
@@ -505,13 +529,23 @@ var
 begin
   Elements := LibraryElements;
   if Elements <> '' then
-    Result := '--elements ' + Elements
-  else
+  begin
+    Result := '--elements ' + Elements;
+    if GetEnv('MP_API_KEY') <> '' then
+      Result := Result + ' --sources cod,mp'
+    else
+      Result := Result + ' --sources cod';
+  end
+  else if WizardIsComponentSelected('library') then
+  begin
     Result := '--packs recommended';
-  if GetEnv('MP_API_KEY') <> '' then
-    Result := Result + ' --sources cod,mp'
+    if GetEnv('MP_API_KEY') <> '' then
+      Result := Result + ' --sources cod,mp'
+    else
+      Result := Result + ' --sources cod';
+  end
   else
-    Result := Result + ' --sources cod';
+    Result := '--packs essentials --sources cod';
 end;
 
 { Runs the bundled Python hidden in the app folder; returns its exit code, or -1 when it did not start.
@@ -536,7 +570,12 @@ begin
   Marker := DataDir + '\' + PendingMarker;
   CancelFile := ExpandConstant('{tmp}\library.cancel');
   ForceDirectories(DataDir);
-  SaveStringToFile(Marker, LibraryElements, False);
+  if LibraryElements <> '' then
+    SaveStringToFile(Marker, LibraryElements, False)
+  else if WizardIsComponentSelected('library') then
+    SaveStringToFile(Marker, '', False)
+  else
+    SaveStringToFile(Marker, 'pack:essentials', False);
   { DARA.exe asks to continue at most once a day after a failed resume; a new setup run resets that. }
   DeleteFile(DataDir + '\structure-library-failed');
   LastPhase := '';
@@ -597,7 +636,7 @@ begin
     if RunPython('-I "' + ExpandConstant('{app}\scripts\ensure_bgmn.py') + '"', @OnBgmnLine) <> 0 then
       Notes := Notes + 'BGMN could not be downloaded now; DARA downloads it when it first starts.'#13#10;
 
-    if WizardIsComponentSelected('library') then
+    if WizardIsComponentSelected('library') or WizardIsComponentSelected('essentials') then
       DownloadLibrary
     else
       DeleteFile(DataDir + '\' + PendingMarker);
@@ -608,13 +647,112 @@ begin
     Log('Notes: ' + Notes);
 end;
 
+#ifndef TestBuild
+function PathContainsDir(const PathValue, Dir: String): Boolean;
+var
+  Rest, Entry, Target: String;
+  P: Integer;
+begin
+  Result := False;
+  Target := RemoveBackslash(Trim(Dir));
+  if Target = '' then
+    Exit;
+  Rest := PathValue;
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P = 0 then
+    begin
+      Entry := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Entry := Copy(Rest, 1, P - 1);
+      Rest := Copy(Rest, P + 1, Length(Rest));
+    end;
+    if CompareText(RemoveBackslash(Trim(Entry)), Target) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+procedure AddToUserPath(const Dir: String);
+var
+  Current, Updated, Normalized: String;
+begin
+  Normalized := RemoveBackslash(Trim(Dir));
+  Current := '';
+  RegQueryStringValue(HKCU, 'Environment', 'Path', Current);
+  if PathContainsDir(Current, Normalized) then
+    Exit;
+  if Trim(Current) = '' then
+    Updated := Normalized
+  else if Copy(Current, Length(Current), 1) = ';' then
+    Updated := Current + Normalized
+  else
+    Updated := Current + ';' + Normalized;
+  if not RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Updated) then
+    Notes := Notes + 'Could not add ' + Normalized + ' to your user PATH; add it manually to use the xrd shortcut.'#13#10;
+end;
+
+procedure RemoveFromUserPath(const Dir: String);
+var
+  Current, Rest, Entry, Target, Updated: String;
+  P: Integer;
+  Changed: Boolean;
+begin
+  Target := RemoveBackslash(Trim(Dir));
+  Current := '';
+  if (Target = '') or not RegQueryStringValue(HKCU, 'Environment', 'Path', Current) then
+    Exit;
+  Rest := Current;
+  Updated := '';
+  Changed := False;
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    if P = 0 then
+    begin
+      Entry := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Entry := Copy(Rest, 1, P - 1);
+      Rest := Copy(Rest, P + 1, Length(Rest));
+    end;
+    if CompareText(RemoveBackslash(Trim(Entry)), Target) = 0 then
+      Changed := True
+    else if Trim(Entry) <> '' then
+    begin
+      if Updated = '' then
+        Updated := Entry
+      else
+        Updated := Updated + ';' + Entry;
+    end;
+  end;
+  if Changed then
+    RegWriteExpandStringValue(HKCU, 'Environment', 'Path', Updated);
+end;
+#endif
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  { An update keeps the saved key, BGMN and the library marker as they are. }
-  if (CurStep = ssPostInstall) and not IsUpdate then
+  if CurStep = ssPostInstall then
   begin
-    SaveKey;
-    RunDownloads;
+#ifndef TestBuild
+    if WizardIsTaskSelected('addtopath') then
+      AddToUserPath(ExpandConstant('{app}\bin'));
+#endif
+    { An update keeps the saved key, BGMN and the library marker as they are. }
+    if not IsUpdate then
+    begin
+      SaveKey;
+      RunDownloads;
+    end;
   end;
 end;
 
@@ -624,6 +762,13 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Root: String;
 begin
+#ifndef TestBuild
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RemoveFromUserPath(ExpandConstant('{app}\bin'));
+    Exit;
+  end;
+#endif
   if (CurUninstallStep <> usUninstall) or UninstallSilent then
     Exit;
   Root := LibraryRoot;

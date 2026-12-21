@@ -197,6 +197,7 @@ OBSERVED_COLUMNS = (
 )
 ASSIGN_TOLERANCE_DEG = 0.1  # smallest assignment window; a broad calculated peak widens it to its FWHM
 BELOW_RESOLUTION = "below instrument resolution"
+NO_SIZE_NOTES = ("fit failed", "too weak")  # profile fits that leave the peak's size unreliable
 
 
 def corrected_fwhm(fwhm, eta, instrument_fwhm=None):
@@ -223,6 +224,10 @@ def observed_peak_rows(peaks, reflections: list[dict], *, wavelength, profiles=N
     order) give the Kα1 FWHM of each peak; ``size_nm`` is the Scherrer estimate
     ``k·λ / (β·cos θ)`` with β the FWHM minus ``instrument_fwhm`` (``corrected_fwhm``): a
     constant in degrees or a function of 2θ (the instrument's FWHM curve).
+    ``intensity_rel_percent`` is relative to the strongest peak that has one: a peak whose profile
+    fit failed or is too weak (``NO_SIZE_NOTES``) gets none. ``rel_height_percent`` (the height the
+    unexplained-peak verdict quotes, % of the strongest net peak) is left to the caller that
+    matches the rows to that classification.
     """
     lam = wavelength_angstrom(wavelength)
     widths, width = [], None
@@ -233,9 +238,10 @@ def observed_peak_rows(peaks, reflections: list[dict], *, wavelength, profiles=N
     angles = np.array([row["two_theta_deg"] for row in reflections], dtype=float)
     fits = list(profiles) if profiles is not None else [None] * len(peaks)
     observed = sorted(zip(map(float, peaks["2theta"]), map(float, peaks["intensity"]), fits), key=lambda item: item[0])
-    maximum = max((value for _, value, _ in observed), default=0.0)
+    sized = [(fit or {}).get("fit_note") not in NO_SIZE_NOTES for _, _, fit in observed]
+    maximum = max((value for (_, value, _), ok in zip(observed, sized) if ok), default=0.0)
     rows = []
-    for two_theta, intensity, fit in observed:
+    for (two_theta, intensity, fit), ok in zip(observed, sized):
         fit = fit or {}
         fwhm, eta = fit.get("fwhm_deg"), fit.get("eta")
         b = instrument_fwhm(two_theta) if callable(instrument_fwhm) else instrument_fwhm
@@ -244,7 +250,8 @@ def observed_peak_rows(peaks, reflections: list[dict], *, wavelength, profiles=N
             "two_theta_deg": round(two_theta, 4),
             "d_angstrom": round(lam / (2 * np.sin(np.radians(two_theta / 2))), 5) if lam else None,
             "intensity": round(intensity, 3),
-            "intensity_rel_percent": round(100 * intensity / maximum, 2) if maximum > 0 else None,
+            "intensity_rel_percent": round(100 * intensity / maximum, 2) if ok and maximum > 0 else None,
+            "rel_height_percent": None,
             "fwhm_deg": None if fwhm is None else round(fwhm, 4),
             "fwhm_esd_deg": None if fit.get("fwhm_esd_deg") is None else round(fit["fwhm_esd_deg"], 4),
             "eta": None if eta is None else round(eta, 3),

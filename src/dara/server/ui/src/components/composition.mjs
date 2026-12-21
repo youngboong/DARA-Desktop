@@ -1,7 +1,7 @@
 /** Compartment fills of a candidate composition bar; text on each stays ink (>= 10:1). */
 export const TRAY_FILLS = ['#d3e3d6', '#d4e1ec', '#efe0bd', '#ecd2c7', '#dfdbe9', '#d9e6e4', '#e8e4d8', '#e3d5dd'];
-/** Line colour of each fill (same hue, dark enough for plot curves and Bragg ticks). */
-export const TRAY_LINES = ['#3d7a4e', '#3f6c8f', '#a8770f', '#9c5b3f', '#6b5b9a', '#2f7d78', '#7d7356', '#9a4f72'];
+/** Line colour of each fill (same hue, dark enough for plot curves and Bragg ticks: >= 4.5:1 on white). */
+export const TRAY_LINES = ['#3d7a4e', '#3f6c8f', '#8a6100', '#9c5b3f', '#6b5b9a', '#2f7d78', '#7d7356', '#9a4f72'];
 
 /** Plot line colour of a tray fill, or null for an unknown fill. */
 export const trayLine = fill => TRAY_LINES[TRAY_FILLS.indexOf(fill)] ?? null;

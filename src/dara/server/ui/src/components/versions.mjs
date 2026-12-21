@@ -62,6 +62,31 @@ export function isMissingEndpoint(status, detail) {
   return !text || text === 'Not Found' || /^Request failed \(HTTP \d+\)\.?$/.test(text);
 }
 
+export const SERVER_DOWN = 'The DARA server did not answer. Check that the app is still running, then try again.';
+/** Read when the server answered with an error and no sentence of its own (the HTTP code stays in the browser's log). */
+export const SERVER_ERROR = 'The server reported an error. Try again.';
+/** Bare HTTP reason phrases returned in JSON `detail` carry no explanation: fall back to the caller's sentence. */
+export const HTTP_REASONS = new Set([
+  'bad request', 'unauthorized', 'forbidden', 'not found', 'method not allowed',
+  'request timeout', 'conflict', 'unprocessable entity', 'unprocessable content',
+  'too many requests', 'internal server error', 'not implemented', 'bad gateway',
+  'service unavailable', 'gateway timeout',
+]);
+
+/**
+ * A failure in words for the page: `SERVER_DOWN` when the request never got an answer (the
+ * browser's `Failed to fetch` / `TypeError`), the server's own sentence when it sent one, else
+ * `fallback` (never a bare HTTP code or reason phrase; `SERVER_ERROR`, the message of a request without the
+ * server's sentence, gives way to the caller's own fallback too, as does the `SyntaxError` of an
+ * answer that is not JSON).
+ */
+export function failureText(error, fallback = SERVER_ERROR) {
+  const text = String(error?.message ?? error ?? '').trim();
+  if (error?.name === 'TypeError' || /^(TypeError: )?(Failed to fetch|NetworkError|Load failed)/i.test(text)) return SERVER_DOWN;
+  if (error?.name === 'SyntaxError') return fallback; // an error page in text (FastAPI's "Internal Server Error")
+  return !text || text === SERVER_ERROR || HTTP_REASONS.has(text.toLowerCase()) || /^(Error: )?Request failed \(HTTP \d+\)\.?$/.test(text) ? fallback : text;
+}
+
 /**
  * Displayed candidate holding a source index: `{number, result, member}` (1-based number, the
  * displayed row, and the `merged_results` entry when the index was merged into that row), or null.
@@ -112,16 +137,17 @@ function memberLabel(found) {
   return found?.member ? mergedLabel(found.number, found.member) : null;
 }
 
+/** ` — Rwp 6.24 %`, the one Rwp format of the fit labels; empty without a value. */
+const rwpSuffix = rwp => (finite(rwp) ? ` — Rwp ${Number(rwp).toFixed(2)} %` : '');
+
 /** Human label for a selection. `data` = `{all_results, versions}`. */
 export function selectionLabel(sel, data = {}) {
   const parsed = parseSelection(sel);
   if (parsed === 'best') return 'v1 (automatic fit)';
   if (typeof parsed === 'number') {
     const found = displayedCandidateOf(data.all_results, parsed);
-    if (!found) return `Search candidate #${parsed + 1}`;
-    const rwp = (found.member || found.result).rwp;
-    const rwpText = finite(rwp) ? ` — Rwp ${rwp}%` : '';
-    return `${memberLabel(found) || `C${found.number}`}${rwpText}`;
+    if (!found) return `Search fit #${parsed + 1}`;
+    return `${memberLabel(found) || `C${found.number}`}${rwpSuffix((found.member || found.result).rwp)}`;
   }
   if (parsed) {
     const version = (data.versions || []).find(item => item.version === parsed.version);
@@ -288,23 +314,36 @@ function identityRows(a, b) {
     });
   });
   const byWeight = (x, y) => (y.value ?? -Infinity) - (x.value ?? -Infinity);
+  const recordKey = name => databaseIdOf(name) || name;
   return [...groups].flatMap(([key, group]) => {
     group.a.sort(byWeight);
     group.b.sort(byWeight);
-    const size = Math.max(group.a.length, group.b.length);
-    return Array.from({ length: size }, (_, i) => {
-      const names = [...new Set([group.a[i]?.name, group.b[i]?.name].filter(Boolean))];
+    // Pair entries of the same database record first so a record present in both fits never splits across rows.
+    const pairs = [];
+    const restA = [];
+    const remainingB = [...group.b];
+    for (const itemA of group.a) {
+      const match = remainingB.findIndex(itemB => recordKey(itemB.name) === recordKey(itemA.name));
+      if (match >= 0) pairs.push([itemA, remainingB.splice(match, 1)[0]]);
+      else restA.push(itemA);
+    }
+    const restSize = Math.max(restA.length, remainingB.length);
+    for (let i = 0; i < restSize; i += 1) pairs.push([restA[i] || null, remainingB[i] || null]);
+    const size = pairs.length;
+    return pairs.map(([itemA, itemB], i) => {
+      const names = [...new Set([itemA?.name, itemB?.name].filter(Boolean))];
+      const records = [...new Set(names.map(recordKey))];
       return {
         key: size > 1 ? `${key}#${i + 1}` : key,
         base: displayFormula(names[0]),
         group: key,
         // One compound twice in a fit (two database records): named by its record, not "#1 / #2".
-        formula: `${displayFormula(names[0])}${size > 1 ? ` (${names.map(name => databaseIdOf(name) || name).join(' / ')})` : ''}`,
+        formula: `${displayFormula(names[0])}${size > 1 ? ` (${records.join(' / ')})` : ''}`,
         names,
-        a: group.a[i]?.value ?? null,
-        b: group.b[i]?.value ?? null,
-        aLeBail: Boolean(group.a[i]?.leBail),
-        bLeBail: Boolean(group.b[i]?.leBail),
+        a: itemA?.value ?? null,
+        b: itemB?.value ?? null,
+        aLeBail: Boolean(itemA?.leBail),
+        bLeBail: Boolean(itemB?.leBail),
       };
     });
   });
@@ -452,7 +491,7 @@ export function phaseSymbolLookup({ metadata = [], symbols = [] } = {}) {
 }
 
 function spacegroupLabel(item, versions, symbolOf) {
-  const label = item?.label || '';
+  const label = withAddedRecord(item?.label || '', item, symbolOf);
   const added = item?.origin?.added || [];
   const twin = label && added.length && (versions || []).some(other => other !== item
     && other.version !== item.version && other.label === label);
@@ -498,16 +537,38 @@ export function phaseRecordLine(name, symbol = null) {
 /**
  * Label of a version that adds one phase: `Added Fe2O3`, or `Added Fe2O3 (R-3m)` when that
  * formula is already in the displayed fit or in another version (otherwise two versions read
- * the same). `spacegroup` = `{symbol, number}`; `ref` is the added reference name.
+ * the same), with the database record when formula and space group are there too
+ * (`Added MnCr2O4 (Fd-3m, MP mp-28226)`). `spacegroup` = `{symbol, number}`; `ref` is the added reference name.
  */
 export function addedLabel(formula, { symbol = null, number = null, ref = null } = {}, { displayedPhases = [], versions = [] } = {}) {
   const name = String(formula || formulaOfPhase(ref) || '');
-  const known = new Set([...(displayedPhases || []),
-    ...(versions || []).flatMap(item => [...(item.phases || []), ...(item.origin?.added || [])])].map(formulaOfPhase));
+  const names = [...(displayedPhases || []),
+    ...(versions || []).flatMap(item => [...(item.phases || []), ...(item.origin?.added || [])])];
+  const known = new Set(names.map(formulaOfPhase));
   const clash = known.has(name) || (ref && known.has(formulaOfPhase(ref)));
   const group = clash ? formatSpacegroup(symbol, number ?? spacegroupOfPhase(ref)) : '?';
+  const record = ref && names.some(other => other !== ref && identityOf(other) === identityOf(ref)) ? databaseIdOf(ref) : null;
   const shown = (ref && knownDisplayFormula(ref)) || name; // the clash test stays on the name's formula
-  return clip(`Added ${shown}${group !== '?' ? ` (${group})` : ''}`);
+  const bracket = [group !== '?' ? group : null, record].filter(Boolean).join(', ');
+  return clip(`Added ${shown}${bracket ? ` (${bracket})` : ''}`);
+}
+
+/**
+ * A stored `Added …` label of a version whose added entry repeats the formula and space group of
+ * another phase of that version, with the added record named (labels stored before `addedLabel` did):
+ * `Added MnCr2O4 (SG 227), all phases refined` -> `Added MnCr2O4 (Fd-3m, MP mp-28226), all phases refined`.
+ */
+function withAddedRecord(label, item, symbolOf) {
+  const added = item?.origin?.added || [];
+  const ref = added.length === 1 ? added[0] : null;
+  const record = ref ? databaseIdOf(ref) : null;
+  if (!record || label.includes(record) || !(item.phases || []).some(other => other !== ref && identityOf(other) === identityOf(ref))) return label;
+  const head = `Added ${knownDisplayFormula(ref) || formulaOfPhase(ref)}`;
+  if (!label.startsWith(head)) return label;
+  const rest = label.slice(head.length);
+  const tail = rest.startsWith(' (') && rest.includes(')') ? rest.slice(rest.indexOf(')') + 1) : rest;
+  const group = formatSpacegroup(item.phase_symbols?.[ref] ?? symbolOf(ref), spacegroupOfPhase(ref));
+  return `${head} (${[group !== '?' ? group : null, record].filter(Boolean).join(', ')})${tail}`;
 }
 
 /**
@@ -661,7 +722,7 @@ export function deltaBaseText(base, allResults = []) {
   if (parsed === null || parsed === 'best') return 'vs v1:';
   if (typeof parsed === 'number') {
     const found = displayedCandidateOf(allResults, parsed);
-    return `vs ${found ? `candidate ${found.number}${memberSuffix(found.member)}` : `stored result #${parsed + 1}`}:`;
+    return `vs ${found ? `fit ${found.number}${memberSuffix(found.member)}` : `stored result #${parsed + 1}`}:`;
   }
   return `vs v${parsed.version}:`;
 }
@@ -693,9 +754,13 @@ export function deltaText(row) {
  * BGMN chooses it): choosing Auto on such a fit sends `degree: null` to reset it. `manual` is true
  * when the fit uses a user-defined curve: Auto then sends no `degree` (it would drop the curve).
  */
-export function backgroundRequest({ auto, degree, ranges, baseDegree = null, manual = false }) {
-  const excluded = (ranges || []).filter(([lo, hi]) => Number.isFinite(lo) && Number.isFinite(hi) && lo < hi)
+export function backgroundRequest({ auto, degree, ranges, baseDegree = null, manual = false, baseRanges = [] }) {
+  const normalize = list => (list || [])
+    .filter(pair => Array.isArray(pair) && pair.length >= 2 && Number.isFinite(Number(pair[0])) && Number.isFinite(Number(pair[1])) && Number(pair[0]) < Number(pair[1]))
     .map(([lo, hi]) => [Number(lo), Number(hi)]);
+  const samePair = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+  const baseExcluded = normalize(baseRanges);
+  const excluded = normalize(ranges).filter(pair => !baseExcluded.some(existing => samePair(existing, pair)));
   const hasBase = finite(baseDegree);
   const terms = auto ? null : degree;
   const resetsToAuto = terms === null && hasBase;
@@ -843,23 +908,27 @@ export function selectOptionGroups(allResults = [], versions = [], { adoptable =
   // A saved choice whose version was deleted stays readable instead of showing `version:N`.
   const gone = adoptable && versionGone(versions, currentSel)
     ? [{ value: currentSel, label: `${selectionLabel(currentSel, { versions })} — adopt another fit`, disabled: true }] : [];
+  // A fit is listed once: the candidate that is the automatic fit (v1's Rwp) is v1 above.
+  const v1Rwp = (versions || []).find(item => item.version === 1)?.rwp;
+  const v1Index = v1Rwp == null ? -1 : (allResults || []).findIndex(r => r.rwp === v1Rwp);
+  const candidates = (allResults || []).flatMap((r, i) => [
+    ...(i === v1Index ? [] : [{ value: r.source_index ?? i, label: `C${i + 1}${rwpSuffix(r.rwp)}` }]),
+    // the same phases refined with another database record, right after their candidate
+    ...referenceVariants(r).map(m => ({
+      value: m.source_index,
+      label: `${mergedLabel(i + 1, m)}${rwpSuffix(m.rwp)}`,
+    })),
+  ]);
   return [
     { label: 'Automatic', options: [{ value: 'best', label: 'v1 (automatic fit)' }] },
-    { label: 'Candidates', options: (allResults || []).flatMap((r, i) => [
-      { value: r.source_index ?? i, label: `C${i + 1} — Rwp ${r.rwp}%` },
-      // the same phases refined with another database record, right after their candidate
-      ...referenceVariants(r).map(m => ({
-        value: m.source_index,
-        label: `${mergedLabel(i + 1, m)} — Rwp ${m.rwp}%`,
-      })),
-    ]) },
+    ...(candidates.length ? [{ label: 'Fits', options: candidates }] : []),
     ...(shown.length ? [{ label: 'Versions',
       options: shown.map(item => (legacy(item)
         ? { value: `version:${item.version}`, label: `v${item.version} (quick check)`, disabled: true }
         : adoptable && item.adoptable === false && `version:${item.version}` !== currentSel
           ? { value: `version:${item.version}`, label: `v${item.version} (${NOT_ADOPTABLE})`, disabled: true }
         : { value: `version:${item.version}`,
-          label: `v${item.version} — ${versionLabel(item, versions) || 'Re-refinement'}${finite(item.rwp) ? ` — Rwp ${Number(item.rwp).toFixed(2)}%` : ''}` })) }] : []),
+          label: `v${item.version} — ${versionLabel(item, versions) || 'Re-refinement'}${rwpSuffix(item.rwp)}` })) }] : []),
     ...(gone.length ? [{ label: 'Deleted', options: gone }] : []),
   ];
 }
@@ -868,7 +937,7 @@ export function selectOptionGroups(allResults = [], versions = [], { adoptable =
 export function adoptedTag(selection) {
   const parsed = parseSelection(selection);
   if (parsed === null || parsed === 'best') return null;
-  if (typeof parsed === 'number') return `candidate ${parsed + 1} adopted`;
+  if (typeof parsed === 'number') return `fit ${parsed + 1} adopted`;
   return `v${parsed.version} adopted`;
 }
 
@@ -996,12 +1065,12 @@ export function phaseTableTsv(phases = [], { details = {}, symbolOf = () => null
 
 /**
  * Label of a version that only changes the refinement controls, naming the change:
- * `Controls: preferred orientation SPHAR4, lattice ±2 %`. `null` when nothing changes.
+ * `Controls: preferred orientation (spherical harmonics, order 4), lattice ±2 %`. `null` when nothing changes.
  */
 export function controlsLabel(controls = {}) {
   const parts = [];
   if (controls.orientation === 'isotropic') parts.push('no preferred orientation');
-  else if (/^SPHAR\d+$/.test(controls.orientation || '')) parts.push(`preferred orientation ${controls.orientation}`);
+  else if (/^SPHAR\d+$/.test(controls.orientation || '')) parts.push(`preferred orientation (spherical harmonics, order ${controls.orientation.slice(5)})`);
   if (controls.lattice === 'fixed') parts.push('lattice fixed to the reference');
   else if (controls.lattice === 'refine') parts.push(`lattice ±${controls.lattice_percent} %`);
   if (controls.peak_width === 'refine') parts.push('sample broadening refined');
@@ -1009,15 +1078,37 @@ export function controlsLabel(controls = {}) {
   return parts.length ? clip(`Controls: ${parts.join(', ')}`) : null;
 }
 
+const onOff = value => (value ? 'on' : 'off');
+// The settings a retry plan changes, named as on the Submit form.
+const RETRY_SETTINGS = {
+  use_cod: value => `COD: ${onOff(value)}`,
+  use_mp: value => `Materials Project: ${onOff(value)}`,
+  max_mp_structures: value => `Materials Project structures: ${Number(value)}`,
+  candidate_prefilter: value => `Candidate pre-filter: ${onOff(value)}`,
+  screening_timeout_s: value => `Reference screening limit: ${Number(value)} s`,
+  max_analysis_minutes: value => `Maximum analysis time: ${Number(value)} min`,
+  refinement_controls: value => (controlsLabel(value) || 'Controls: as before').replace(/^Controls: /, 'Refinement controls: '),
+};
+
+/** One line per change of a retry plan (`{use_cod: true, max_mp_structures: 300}`): `COD: on`, … */
+export function retryChangeLines(changes) {
+  return Object.entries(changes && typeof changes === 'object' ? changes : {}).map(([key, value]) => {
+    if (RETRY_SETTINGS[key]) return RETRY_SETTINGS[key](value);
+    const name = key.replace(/_/g, ' ');
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${value !== null && typeof value === 'object' ? JSON.stringify(value) : value}`;
+  });
+}
+
 /**
  * `wt% ± e.s.d.` rounded to the precision of the e.s.d. (at least one decimal, at most four): the
- * report's rule (`report.builder.weight_text`), so page and report print the same digits.
+ * report's rule (`report.builder.weight_text`), so page and report print the same digits. Without
+ * an e.s.d. one decimal, and a lone phase reads `100`. `bare`: the amount alone, with the same digits.
  */
-export function weightText(weight, esd) {
+export function weightText(weight, esd, { bare = false } = {}) {
   if (!finite(weight)) return '—';
   const value = Number(weight);
-  if (!finite(esd) || Number(esd) < 0) return value.toFixed(1);
+  if (!finite(esd) || Number(esd) < 0) return value === 100 ? '100' : value.toFixed(1);
   const error = Number(esd);
   const decimals = error > 0 ? Math.max(1, Math.min(4, -Math.floor(Math.log10(error)))) : 1;
-  return `${value.toFixed(decimals)} ± ${error.toFixed(decimals)}`;
+  return bare ? value.toFixed(decimals) : `${value.toFixed(decimals)} ± ${error.toFixed(decimals)}`;
 }

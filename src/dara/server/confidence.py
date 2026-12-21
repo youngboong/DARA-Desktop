@@ -23,7 +23,9 @@ from dara.cif_names import cif_stem
 
 logger = logging.getLogger("dara.server.confidence")
 
-SCHEMA = 3  # 2: one phase = same formula, or same space group and close composition; 3: Rwp in reasons to 2 decimals
+# 2: one phase = same formula, or same space group and close composition; 3: Rwp in reasons to 2
+# decimals; 4: plain displacement text, "6.24 %" percents, same-label entries named by their record
+SCHEMA = 4
 
 PRESENCE_CONFIDENT = 0.6
 SIGMA_CONFIDENT = 3.0
@@ -51,7 +53,7 @@ EPS2_AT_BOUND = 0.9 * EPS2_BOUND  # default refinement window "0_-0.05^0.05"
 BROAD_BG_REL_HEIGHT = 0.15
 BROAD_BG_MIN_WIDTH_DEG = 8.0
 
-DISPLACEMENT_CONVENTION = "s = EPS2 x R (Delta2theta = -2 EPS2 cos theta)"
+DISPLACEMENT_CONVENTION = "Δ2θ = −2 (s/R) cos θ (s: specimen displacement, R: goniometer radius)"
 _DEVICE_DIR = Path(__file__).resolve().parents[1] / "data" / "BGMN-Templates" / "Devices"
 _RADIUS_LINE = re.compile(r"^\s*R\s*=\s*([0-9.]+)\s*$")
 _LST_COUNTS = re.compile(
@@ -96,6 +98,22 @@ def _label(name: str) -> str:
         return _display_name(name)
     except Exception:
         return str(name)
+
+
+def _labels(target) -> dict[str, str]:
+    """Text label of each phase of ``target``; entries of one formula and space group are told
+    apart by their database record (``fit_cautions.entry_labels``)."""
+    try:
+        from dara.server.fit_cautions import entry_labels
+
+        return entry_labels(target.identities)
+    except Exception:
+        return {}
+
+
+def _signed(value: float, digits: int) -> str:
+    """``+0.12`` / ``−0.24`` (U+2212) for text a person reads."""
+    return f"{value:+.{digits}f}".replace("-", "−")
 
 
 def _int_or_none(value) -> int | None:
@@ -235,7 +253,8 @@ def _eps2_from(lst_data):
 
 
 def sample_displacement(lst_data, instrument_profile: str | None) -> dict:
-    """Interpret the refined BGMN EPS2 parameter as specimen displacement."""
+    """Interpret the refined BGMN EPS2 parameter as specimen displacement (texts name no engine
+    variable)."""
     eps2, esd = _value_esd(_eps2_from(lst_data))
     radius = instrument_radius_mm(instrument_profile)
     result = {
@@ -273,25 +292,21 @@ def sample_displacement(lst_data, instrument_profile: str | None) -> dict:
     else:
         level = "ok"
     result["level"] = level
+    peaks = f"shifts peaks by {_signed(shift, 2)}° at 30° 2θ"
     if radius is None:
         result["message"] = (
-            f"Refined EPS2 = {eps2:.5f} (2θ shift {shift:+.3f}° at 30° 2θ); "
-            "goniometer radius unknown for this profile."
+            f"Specimen displacement from the fit {peaks}; goniometer radius unknown for this profile."
         )
         return result
-    base = f"Refined specimen displacement: {eps2 * radius:+.2f} mm (EPS2 = {eps2:.5f})"
+    base = f"Specimen displacement from the fit: {_signed(eps2 * radius, 2)} mm ({peaks})"
     if level in {"ok", "info"}:
         message = base + "."
     elif level == "warning":
-        message = base + " is large; verify specimen height and instrument profile."
+        message = base + "; large: verify specimen height and instrument profile."
     elif at_bound:
-        message = (
-            base + " reached refinement limit; peak positions and lattice parameters unreliable."
-        )
+        message = base + "; at the refinement limit: peak positions and lattice parameters unreliable."
     else:
-        message = (
-            base + " is excessive; peak positions and lattice parameters unreliable."
-        )
+        message = base + "; excessive: peak positions and lattice parameters unreliable."
     result["message"] = message
     return result
 
@@ -364,20 +379,12 @@ class CandidateEvidence:
     lattice_flags: list[dict] = field(default_factory=list)  # [{"phase", "parameter"}]
     reference_lattices: dict[str, dict] = field(default_factory=dict)  # phase -> {"a","b","c"} (Å)
     refined_spacegroups: dict[str, int | None] = field(default_factory=dict)  # BGMN setting
+    durbin_watson: float | None = None
 
 
 def plain_symbol(symbol) -> str:
     """Space-group symbol for running text: ``P2_12_12_1`` -> ``P212121``."""
     return str(symbol or "").replace("_", "")
-
-
-def _sg_text(number) -> str:
-    try:
-        from dara.plot import spacegroup_symbol
-
-        return plain_symbol(spacegroup_symbol(int(number)))
-    except Exception:
-        return f"space group {number}" if number is not None else "unknown space group"
 
 
 _SIBLING_RANK = {"duplicate": 3, "near_duplicate": 2, "polymorph": 1}
@@ -404,14 +411,12 @@ def _sibling_info(target: CandidateEvidence, phase: str) -> dict | None:
         else:
             kind = "polymorph"
         if best is None or _SIBLING_RANK[kind] > _SIBLING_RANK[best["kind"]]:
-            label = _label(other)
+            # the label names the space group (and the record when the entries share both)
+            label = _labels(target).get(other) or _label(other)
             if kind == "polymorph":
                 message = f"Polymorph of {label}."
             else:
-                message = (
-                    f"Same compound as {label} ({_sg_text(other_number)}); "
-                    "weight split between entries unreliable."
-                )
+                message = f"Same compound as {label}; weight split between entries unreliable."
             best = {"kind": kind, "phase": other, "message": message}
     return best
 
@@ -638,10 +643,9 @@ def _structure_model_alternative(target: CandidateEvidence, phase: str, displaye
     }
 
 
-def _failed_sentence(phase: str, status: dict) -> str:
-    keys = ", ".join(sorted((status.get("undefined") or {})))
-    detail = f" ({keys} undefined)" if keys else ""
-    return f"Refinement of {_label(phase)} failed{detail}; its amount is not reliable."
+def _failed_sentence(label: str) -> str:
+    # the undefined refinement variables (engine names) are in the phase's refinement status
+    return f"Refinement of {label} failed; its amount is not reliable."
 
 
 def _phase_assessment(target: CandidateEvidence, phase: str, displayed) -> dict:
@@ -702,15 +706,16 @@ def _phase_assessment(target: CandidateEvidence, phase: str, displayed) -> dict:
     else:
         weight_flag = None
 
+    label = _labels(target).get(phase) or _label(phase)
     lead: list[str] = []
     tail: list[str] = []
     if weight_flag == "unreliable":
-        lead.append(_failed_sentence(phase, status))
+        lead.append(_failed_sentence(label))
     if duplicate:
         lead.append(sibling["message"])
     if level == "ambiguous" and major:
         tail.append(
-            f"{_label(phase)} ({weight:.1f} wt%): identification ambiguous; weight fraction uncertain."
+            f"{label} ({weight:.1f} wt%): identification ambiguous; weight fraction uncertain."
         )
     elif weight_flag == "uncertain" and fixed_lattice and not duplicate:
         tail.append(
@@ -727,21 +732,21 @@ def _phase_assessment(target: CandidateEvidence, phase: str, displayed) -> dict:
     if sigma is not None and sigma < SIGMA_CONFIDENT:
         reasons.append(f"Weight fraction {sigma:.1f}σ (< {SIGMA_CONFIDENT:g}σ).")
     if presence is not None and presence < PRESENCE_CONFIDENT:
-        reasons.append(f"Present in {containing} of {n_candidates} candidate models.")
+        reasons.append(f"Present in {containing} of {n_candidates} fits.")
     if alternative is not None:
         number = alternative["candidate_number"]
-        who = f"Candidate {number}" if number is not None else "An alternative candidate"
+        who = f"Fit {number}" if number is not None else "Another fit"
         reasons.append(
             f"{who} without this phase gives comparable fit "
-            f"(Rwp {alternative['rwp']:.2f}% vs {target.rwp:.2f}%)."
+            f"(Rwp {alternative['rwp']:.2f} % vs {target.rwp:.2f} %)."
         )
     model_note = None
     if model_alt is not None:
         number = model_alt["candidate_number"]
-        who = f"Candidate {number}" if number is not None else "An alternative candidate"
+        who = f"Fit {number}" if number is not None else "Another fit"
         kind = "polymorph" if model_alt["polymorph"] else "structure model"
         model_note = (
-            f"{who} gives comparable fit (Rwp {model_alt['rwp']:.2f}% vs {target.rwp:.2f}%) "
+            f"{who} gives comparable fit (Rwp {model_alt['rwp']:.2f} % vs {target.rwp:.2f} %) "
             f"with another {kind} (SG {model_alt['spacegroup_number']} vs {model_alt['own_spacegroup_number']})."
         )
         reasons.append(model_note)
@@ -753,15 +758,15 @@ def _phase_assessment(target: CandidateEvidence, phase: str, displayed) -> dict:
     if computed and change is not None and change > COMPUTED_LATTICE_CHANGE_PCT:
         reasons.append(
             "Reference structure is computed (Materials Project); its lattice changed by "
-            f"{change:.1f}% on refinement."
+            f"{change:.1f} % on refinement."
         )
     if level == "confident":
         parts = []
         if presence is not None:
             parts.append(
-                "Present in all candidate models"
+                "Present in all fits"
                 if containing == n_candidates
-                else f"Present in {containing} of {n_candidates} candidate models"
+                else f"Present in {containing} of {n_candidates} fits"
             )
         if weight is not None:
             text = f"weight fraction {weight:.1f}"
@@ -884,13 +889,13 @@ def _significant_reasons(missing_summary) -> tuple[list[str], list[str]]:
     total = sum((_num(e.get("rel_height")) or 0.0) for e in sig)
     single = (
         f"1 significant unexplained peak at {(_num(sig[0].get('two_theta')) or 0.0):.2f}° "
-        f"({largest:.1f}% of the strongest peak)."
+        f"({largest:.1f} % of the strongest peak)."
     )
     if n >= MISSING_SIGNIFICANT_EXPERT_MIN or total >= MISSING_SIGNIFICANT_REL_SUM_EXPERT:
         if n == 1:
             return [single], []
         return [
-            f"{n} significant unexplained peaks (largest {largest:.1f}% of the strongest peak)."
+            f"{n} significant unexplained peaks (largest {largest:.1f} % of the strongest peak)."
         ], []
     if n == 1:
         return [], [single]
@@ -899,7 +904,7 @@ def _significant_reasons(missing_summary) -> tuple[list[str], list[str]]:
         angles += ", …"
     return [], [
         f"{n} significant unexplained peaks at {angles} "
-        f"(largest {largest:.1f}% of the strongest peak)."
+        f"(largest {largest:.1f} % of the strongest peak)."
     ]
 
 
@@ -933,12 +938,12 @@ def _info_reasons(missing_summary) -> list[str]:
         top = max(_rel_pct(e) for e in minor)
         if len(minor) == 1:
             text = (
-                f"1 minor unexplained peak ({top:.1f}% of the strongest peak) "
+                f"1 minor unexplained peak ({top:.1f} % of the strongest peak) "
                 "does not affect the verdict."
             )
         else:
             text = (
-                f"{len(minor)} minor unexplained peaks (up to {top:.1f}% of the strongest peak) "
+                f"{len(minor)} minor unexplained peaks (up to {top:.1f} % of the strongest peak) "
                 "do not affect the verdict."
             )
         positions = [e.get("two_theta") for e in minor if e.get("two_theta") is not None]
@@ -966,14 +971,17 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
     gof, rwp = target.gof, target.rwp
     expert: list[str] = []
     check: list[str] = []
+    labels = _labels(target)
+
+    def label(name):
+        return labels.get(name) or _label(name)
 
     for name, assessed in phases.items():
         weight = weights.get(name)
         if assessed.get("weight_flag") == "unreliable":
-            status = (target.phase_details.get(name) or {}).get("refinement_status") or {}
-            expert.append(_failed_sentence(name, status))
+            expert.append(_failed_sentence(label(name)))
         if assessed["level"] == "weak":
-            text = f"Weak evidence for {_label(name)}"
+            text = f"Weak evidence for {label(name)}"
             text += f" ({weight:.1f} wt%)." if weight is not None else "."
             (expert if weight is not None and weight >= WEAK_MAJOR_WT else check).append(text)
     if classified:
@@ -981,7 +989,7 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
     elif missing >= MISSING_EXPERT_MIN:
         expert.append(f"{missing} observed peaks are not explained.")
     if rwp is not None and rwp > RWP_EXPERT:
-        expert.append(f"Rwp is {rwp:.1f}%.")
+        expert.append(f"Rwp is {rwp:.2f} %.")
     if gof is not None and gof > GOF_EXPERT and counts_like is not False:
         expert.append(f"GOF is {gof:.2f}.")
     if displacement["level"] == "severe":
@@ -992,7 +1000,7 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
     )
     if attempted and failed is not None and failed >= FAILED_FRACTION_EXPERT * attempted > 0:
         expert.append(
-            f"The final refinement failed for {int(failed)} of {int(attempted)} candidates."
+            f"The final refinement failed for {int(failed)} of {int(attempted)} fits."
         )
     timed = int(_num(summary.get("screening_timed_out")) or 0)
     missing_refs = timed + int(_num(summary.get("screening_not_screened")) or 0)
@@ -1021,7 +1029,7 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
                 seen_pairs.add(pair)
                 check.append(sibling["message"])
         if assessed["level"] == "ambiguous":
-            check.append(f"Ambiguous evidence for {_label(name)}.")
+            check.append(f"Ambiguous evidence for {label(name)}.")
     if gof is not None and counts_like is not False and gof > GOF_HIGH:
         check.append(f"GOF is {gof:.2f}.")
     if classified:
@@ -1041,13 +1049,19 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
     elif check or not phases:
         level, reasons = "check", (check or ["No refined phases were found."]) + info
     else:
+        from dara.server.fit_cautions import LOW_DURBIN_WATSON
+
         count = len(phases)
         level = "high"
-        reasons = [
-            "The phase is supported by every criterion."
+        sentence = (
+            "The phase is supported by every criterion"
             if count == 1
-            else f"All {count} phases are supported by every criterion."
-        ] + info
+            else f"All {count} phases are supported by every criterion"
+        )
+        dw = target.durbin_watson
+        if dw is not None and dw < LOW_DURBIN_WATSON:  # beside the correlated-residuals caution
+            sentence += f"; e.s.d. values are likely underestimated (DW {dw:.2f})"
+        reasons = [sentence + "."] + info
     # A listed phase without any reference structure always stays in the shortened list.
     reasons = no_structure + [reason for reason in reasons if reason not in no_structure]
     return {"level": level, "label": OVERALL_LABELS[level], "reasons": reasons[:4]}
@@ -1058,7 +1072,10 @@ def _overall(target, phases, weights, displacement, background, *, counts_like, 
 # ---------------------------------------------------------------------------
 
 def reference_lattices_for(refinement, cifs, phase_names=None) -> dict[str, dict]:
-    """Lattice (Å) of the input CIF of each *computed* phase; best effort."""
+    """Lattice (Å) of the input CIF of each *computed* phase, as the standardized conventional cell
+    BGMN refines (a Materials Project CIF is primitive); best effort."""
+    from dara.utils import standardized_lattice
+
     out: dict[str, dict] = {}
     try:
         names = list(phase_names or refinement.lst_data.phases_results)
@@ -1079,7 +1096,7 @@ def reference_lattices_for(refinement, cifs, phase_names=None) -> dict[str, dict
         if cif is None:
             continue
         try:
-            a, b, c = cif.to_structure().lattice.abc
+            a, b, c = standardized_lattice(cif.to_structure()).abc
             out[name] = {"a": float(a), "b": float(b), "c": float(c)}
         except Exception:
             continue
@@ -1141,6 +1158,7 @@ def build_evidence(
         source_index=source_index,
         rwp=_num((fit_quality or {}).get("rwp")),
         gof=_num((fit_quality or {}).get("gof")),
+        durbin_watson=_num((fit_quality or {}).get("durbin_watson")),
         identities=identities,
         phase_details=fill_weight_esd(refinement, phase_details),
         refinement=refinement,

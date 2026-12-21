@@ -109,8 +109,8 @@ def test_fixed_lattice_with_zero_size_broadening_is_limited_not_failed():
     assert status["level"] == "limited"
     assert status["codes"] == ["lattice_fixed", "size_not_resolvable"]
     assert status["undefined"] == {"k1": "UNDEF", "GrainSize(1,1,1)": "ERROR"}
-    assert status["message"] == (
-        "Lattice held at the database values; size broadening refined to zero (k1 undefined)."
+    assert status["message"] == (  # the page's words: the engine's variables stay in "undefined" (T22)
+        "Lattice held at the database values; size broadening refined to zero."
     )
 
 
@@ -119,7 +119,7 @@ def test_undefined_lattice_value_fails_the_phase():
     status = phase_status(text, lattice_spec="0.01")
     assert status["level"] == "failed"
     assert status["undefined"] == {"A": "UNDEF"}
-    assert "A undefined" in status["message"]
+    assert status["message"] == "The fit could not determine some parameters of this phase."
 
 
 def test_missing_block_or_gewicht_fails_the_phase():
@@ -145,6 +145,7 @@ def test_clean_phase_is_ok():
 def test_profile_limit_and_high_phase_r_factor():
     status = phase_status(PH6NO4_BUNDLE, lattice_spec="fixed", k2_spec="0_0^0.001", overall_rwp=22.68)
     assert "profile_at_limit" in status["codes"]
+    assert "strain broadening at the refinement limit" in status["message"] and "k2" not in status["message"]
     assert "high_rphase" in status["codes"]  # 37.39 > 1.5 * 22.68 and > 10
     ok = phase_status(NA4P2O7, lattice_spec="0.01", overall_rwp=21.10)
     assert "high_rphase" not in ok["codes"]
@@ -179,7 +180,7 @@ def test_strain_not_detected_assigns_everything_to_size():
     assert result["separable"] is False
     assert result["note"] == (
         "No strain broadening detected; all excess broadening was assigned to crystallite size. "
-        "Size assumes the upper limit of the size-distribution parameter (k1 = 1)."
+        "Size assumes the upper limit of the size-distribution parameter."
     )
 
 

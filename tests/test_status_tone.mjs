@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { adoptedTone, gofTone, levelTone, peakCountTone, severityTone, stateTone, toneColor } from '../src/dara/server/ui/src/components/statusTone.mjs';
+import { adoptedTone, gofTone, levelTone, peakCountTone, rwpTone, severityTone, stateTone, toneColor } from '../src/dara/server/ui/src/components/statusTone.mjs';
 
 // Completed is plain text; only problems and activity carry colour.
 assert.equal(stateTone('COMPLETED'), null);
@@ -25,6 +25,11 @@ assert.equal(gofTone(2.84), 'neutral');
 assert.equal(gofTone(3), 'neutral');
 assert.equal(gofTone(3.2), 'review');
 assert.equal(gofTone(undefined), 'neutral');
+// Rwp: only where the fit's own poor-fit caution stands for the Rwp (above 25 %), not for a GOF alone.
+assert.equal(rwpTone(30.48, [{ code: 'poor_fit' }]), 'review');
+assert.equal(rwpTone(10.62, [{ code: 'poor_fit' }]), 'neutral');
+assert.equal(rwpTone(30.48, []), 'neutral');
+assert.equal(rwpTone(30.48, undefined), 'neutral');
 assert.equal(peakCountTone(0), 'neutral');
 assert.equal(peakCountTone(3), 'review');
 assert.equal(adoptedTone(), 'info');

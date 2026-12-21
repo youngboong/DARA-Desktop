@@ -33,6 +33,11 @@ export const severityTone = level => SEVERITY_TONE[level] || 'neutral';
  * fit cautions use (GOF_HIGH in confidence.py, POOR_GOF in fit_cautions.py): lab data rarely reaches 1. */
 export const gofTone = gof => (Number(gof) > 3 ? 'review' : 'neutral');
 
+/** The Rwp chip is flagged only where the fit's own high-residual caution (`poor_fit`) stands for the Rwp,
+ * above 25 % (POOR_RWP in fit_cautions.py), not for the GOF alone. */
+export const rwpTone = (rwp, cautions) => ((Array.isArray(cautions) ? cautions : []).some(item => item?.code === 'poor_fit')
+  && Number(rwp) > 25 ? 'review' : 'neutral');
+
 /** Peak-diagnostic chips: only unexplained peaks ask for a look. */
 export const peakCountTone = count => (Number(count) > 0 ? 'review' : 'neutral');
 

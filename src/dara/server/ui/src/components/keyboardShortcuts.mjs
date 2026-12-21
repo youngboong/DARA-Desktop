@@ -2,13 +2,16 @@
 // current view context to an action object; the React hook applies it.
 import { formatSelection } from './versions.mjs';
 
+// `workspace: true`: the key acts in the fit workspace only (an identification page leaves it out).
 export const SHORTCUT_HELP = [
-  { keys: '← / →', action: 'Previous / next fit' },
+  { keys: '← / →', action: 'Previous / next fit', workspace: true },
   { keys: '[ / ]  or  Alt+← / →', action: 'Previous / next sample of the Results list' },
-  { keys: '1–9', action: 'Toggle phase n in the legend' },
+  { keys: '1–9', action: 'Toggle phase n in the legend', workspace: true },
   { keys: 'R', action: 'Reset zoom' },
   { keys: 'F', action: 'Fit intensity to view' },
-  { keys: 'Esc', action: 'Close Add phase, clear peaks, then close' },
+  { keys: '+ / -', action: 'Zoom 2θ in / out' },
+  { keys: 'Shift+← / →', action: 'Pan 2θ' },
+  { keys: 'Esc', action: 'Close Add phase, clear peaks, then close', workspace: true },
   { keys: '?', action: 'Show shortcuts' },
 ];
 
@@ -18,8 +21,18 @@ export const MOUSE_HELP = [
   { keys: 'Shift+drag / right-drag', action: 'Pan 2θ' },
   { keys: 'Wheel', action: 'Zoom 2θ at the cursor (1.25× per notch)' },
   { keys: 'Double-click', action: 'Reset zoom (whole measured range)' },
-  { keys: 'Shift+click', action: 'Select several peaks' },
+  { keys: 'Shift+click', action: 'Select several peaks', workspace: true },
 ];
+
+export function mouseHelp(wheelNeedsCtrl = false) {
+  return wheelNeedsCtrl
+    ? MOUSE_HELP.map(row => (row.keys === 'Wheel' ? { ...row, keys: 'Ctrl+wheel' } : row))
+    : MOUSE_HELP;
+}
+
+/** Share of the visible 2θ window one Shift+arrow pans; the factor one + / - zooms by. */
+export const PAN_STEP = 0.25;
+export const ZOOM_STEP = 0.5;
 
 const TYPING_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const TYPING_ROLES = new Set(['combobox', 'textbox', 'searchbox', 'spinbutton']);
@@ -58,14 +71,22 @@ export function sampleStep(event) {
  */
 export function actionForKey(event, context = {}) {
   if (!event || event.ctrlKey || event.metaKey || event.altKey) return null;
-  if (isTypingTarget(event.target)) return null;
   const key = event.key;
   if (key === 'Escape') {
+    // Esc leaves a field too (select, radio, text box: its edits are staged, and closing asks
+    // about them); only a list the field has open closes first, on its own.
+    const target = event.target;
+    if (typeof target?.getAttribute === 'function' && target.getAttribute('aria-expanded') === 'true') return null;
     if (context.helpOpen) return { type: 'close-help' };
     if (context.drawerOpen) return { type: 'close-drawer' };
     if (context.peakSelectionCount > 0) return { type: 'clear-peaks' };
     return { type: 'close' };
   }
+  if (isTypingTarget(event.target)) return null;
+  // Zoom and pan repeat while the key is held, like the wheel.
+  if (key === '+' || key === '=') return { type: 'zoom', factor: ZOOM_STEP };
+  if (key === '-') return { type: 'zoom', factor: 1 / ZOOM_STEP };
+  if (event.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')) return { type: 'pan', fraction: key === 'ArrowRight' ? PAN_STEP : -PAN_STEP };
   if (key === 'ArrowLeft' || key === 'ArrowRight') {
     const options = context.options || [];
     if (options.length < 2) return null;

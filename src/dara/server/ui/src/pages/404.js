@@ -9,11 +9,11 @@ function NoFoundPage() {
   return (
     <Layout hasSider={false} title="Page not found">
       <div className="dara-empty" role="alert">
-        <h3>Page not found</h3>
+        <h1>Page not found</h1>
         {path ? <p><code>{path}</code> does not exist in DARA.</p> : null}
         <div className="dara-empty-actions">
           <Button type="primary" href="/results/">Results</Button>
-          <Button href="/">Submit a pattern</Button>
+          <Button href="/">New analysis</Button>
         </div>
       </div>
     </Layout>

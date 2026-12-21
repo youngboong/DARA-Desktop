@@ -203,9 +203,16 @@ def test_adopted_candidate_is_the_listed_fit_and_an_older_digest_is_stale():
     summary = compact_summary(document, 1.0, {"uuid": "u", "review": {"selection": 1}})
     assert summary["adopted"] == 1 and summary["final_rwp"] == 3.12
     assert summary["final_phases"] == ["Y2O3_199_(cod_2)-0"] and summary["n_candidates"] == 2
+    assert summary["adopted_number"] == 2  # the task page's C2 (displayed order, versions.mjs displayedCandidateOf)
     record = {"review": {"selection": 1}}
     assert summary_is_current(summary, record)
     assert not summary_is_current({**summary, "adopted": None}, record)  # stored before this rule
+    assert not summary_is_current({k: v for k, v in summary.items() if k != "adopted_number"}, record)
+    # a result merged into an earlier displayed candidate (same phases, another record) is numbered as that one
+    merged = Doc(best_rwp=3.01, results=[([], automatic), ([], adopted), ([], fit(3.3, "Y2O3_206_(cod_3)-0"))],
+                 final_result=automatic)
+    assert compact_summary(merged, 1.0, {"uuid": "u", "review": {"selection": 2}})["adopted_number"] == 1
+    assert compact_summary(document, 1.0, {"uuid": "u", "review": {"selection": "best"}})["adopted_number"] is None
     assert summary_is_current({**summary, "adopted": None}, {"review": {"selection": "best"}})
     assert not summary_is_current({**summary, "adopted": None}, {"review": {"selection": "version:2"}})
     assert summary_is_current({**summary, "adopted": "version:2"}, {"review": {"selection": "version:2"}})
@@ -249,10 +256,19 @@ def test_list_filters_and_sorts_across_pages(tmp_path, monkeypatch):
     assert [t["fw_id"] for t in _list(sort="rwp")["tasks"]][:2] == [2, 1]  # no Rwp sorts last
     assert [t["fw_id"] for t in _list(sort="rwp", order="desc")["tasks"]][:2] == [1, 2]
     assert [t["fw_id"] for t in _list(sort="name")["tasks"]] == [2, 1, 3, 4, 5]
+    # numbers in names sort as numbers (a temperature series: 25C before 50C before 250C)
+    by_name = sorted(["x_250C.xy", "x_25C.xy", "X_50C.xy", "x_225C.xy", "x.xy"],
+                     key=lambda name: api_router._list_sort_value({"job": {"name": name}}, "name"))
+    assert by_name == ["x.xy", "x_25C.xy", "X_50C.xy", "x_225C.xy", "x_250C.xy"]
     assert [t["fw_id"] for t in _list(sort="verdict", limit=1, page=2)["tasks"]] == [1]  # high, check, ...
     assert [t["fw_id"] for t in _list(verdict="high,check")["tasks"]] == [2, 1]
     # "No fit" is a finished search without a fit only: not an identification, queued or failed task
     assert _list(verdict="no-fit")["total_tasks"] == 0
+    # the list shows "Identification" in the Verdict column of a completed identification: it filters as one
+    assert [t["fw_id"] for t in _list(verdict="identification")["tasks"]] == [3]
+    assert [t["fw_id"] for t in _list(verdict="identification,high")["tasks"]] == [3, 2]
+    assert api_router._list_verdict({"status": "RUNNING", "summary": {"analysis_mode": "identification"}}) is None
+    assert [t["fw_id"] for t in _list(sort="verdict")["tasks"]] == [2, 1, 3, 4, 5]  # it still sorts last
     assert [t["fw_id"] for t in _list(analysis_mode="identification")["tasks"]] == [3]
     rows = {t["fw_id"]: t for t in _list()["tasks"]}
     assert rows[2]["source_task_id"] == 1 and rows[1]["source_task_id"] is None
@@ -286,3 +302,31 @@ def test_no_fit_verdict_is_a_finished_search_without_a_fit(populated):
         store.update({"uuid": "u7", "index": 7, "status": "CANCELLED", "user": "amy", "job": {"name": "stop.xy"},
                       "summary": {"schema": SUMMARY_SCHEMA, "final_rwp": None, "final_phases": []}})
     assert [t["fw_id"] for t in _list(verdict="no-fit")["tasks"]] == [6]
+
+
+def test_a_task_number_is_never_issued_twice(tmp_path, monkeypatch):
+    """An old link, a lab-book note or an exported file name never points to another sample."""
+    from dara.server import worker
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+
+    def add(uuid):
+        return worker.add_task_record({"uuid": uuid, "status": "COMPLETED", "job": {"name": f"{uuid}.xy"}})
+
+    def delete(task_id):
+        assert asyncio.run(api_router.delete_result(task_id))["message"] == "deleted"
+
+    assert [add("a"), add("b")] == [1, 2]
+    delete(2)  # the newest task
+    assert add("c") == 3
+    for task_id in (3, 1):  # no task left: the numbering does not start again
+        delete(task_id)
+    assert add("d") == 4
+
+    # a store written before the counter existed: its numbers count as issued once the worker has started
+    with api_router.get_worker_store() as store:
+        store._collection.database["counters"].delete_many({})
+    monkeypatch.setattr(worker, "_watch_server", lambda: None)
+    worker.worker_process(SimpleNamespace(is_set=lambda: True, wait=lambda seconds: None))
+    delete(4)
+    assert add("e") == 5

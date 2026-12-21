@@ -39,6 +39,16 @@ assert.deepEqual(knownPhaseNotes([
   'ZrO2: not detected (refined to 0.3 wt%, but removing it left no additional peak unexplained)',
   'ZnO: not detected (the fit leaves no unexplained peak for it to explain)',
 ]);
+// M11: a listed phase that fits exactly as well as another record is said to be indistinguishable.
+assert.deepEqual(knownPhaseNotes([
+  { formula: 'MnCr2O4', status: 'not_detected', reason: 'same_fit', alternative: 'Mn9.544Cr14.456O32' },
+  { formula: 'MnCr2O4', status: 'not_detected', reason: 'same_fit', alternative: { formula: 'Mn9.544Cr14.456O32' } },
+  { formula: 'MnCr2O4', status: 'not_detected', reason: 'same_fit', removed_weight_percent: null },
+]), [
+  'MnCr2O4: not distinguishable from Mn9.544Cr14.456O32 with this pattern (same fit quality)',
+  'MnCr2O4: not distinguishable from Mn9.544Cr14.456O32 with this pattern (same fit quality)',
+  'MnCr2O4: not detected',
+]);
 assert.deepEqual(knownPhaseNotes(undefined), []);
 assert.deepEqual(mpFallbackNotes(['La(OH)3']), ['La(OH)3: structure taken from Materials Project (no COD structure)']);
 assert.deepEqual(mpFallbackNotes(null), []);

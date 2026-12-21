@@ -35,7 +35,6 @@ def test_parse_accepts_json_dict_and_empty():
         '{"formula": "Si", "wt_percent": -3}',
         '{"formula": "Si", "wt_percent": "ten"}',
         '{"formula": "Si", "wt_percent": NaN}',
-        '{"formula": "Xx9", "wt_percent": 10}',
         '{"formula": "", "wt_percent": 10}',
         '{"wt_percent": 10}',
         "not json",
@@ -45,6 +44,13 @@ def test_parse_rejects_with_the_one_message(value):
     with pytest.raises(HTTPException) as caught:
         parse_internal_standard(value)
     assert caught.value.status_code == 400 and caught.value.detail == INTERNAL_STANDARD_ERROR
+
+
+def test_parse_names_non_element_symbols():
+    for formula, bad in (("Xx9", "Xx"), ("sio2", "sio")):
+        with pytest.raises(HTTPException) as caught:
+            parse_internal_standard({"formula": formula, "wt_percent": 10})
+        assert caught.value.status_code == 400 and caught.value.detail == f"{formula}: {bad} is not an element."
 
 
 def _final(standard_weight=12.5):

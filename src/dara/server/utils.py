@@ -1,3 +1,4 @@
+import getpass
 import os
 import re
 import sqlite3
@@ -14,6 +15,21 @@ from maggma.core import Store
 from maggma.stores import MongoStore, MontyStore
 
 from dara.server.setting import get_dara_server_settings
+
+
+def default_user() -> str:
+    """Return the default OS username, falling back to ``'local'``."""
+    try:
+        name = getpass.getuser()
+    except Exception:  # noqa: BLE001
+        name = ""
+    return (name or "").strip() or "local"
+
+
+def resolve_user(user: str | None = None) -> str:
+    """Return stripped ``user`` if non-empty, else :func:`default_user`."""
+    cleaned = user.strip() if isinstance(user, str) else ""
+    return cleaned or default_user()
 
 
 def convert_to_local_tz(dt):

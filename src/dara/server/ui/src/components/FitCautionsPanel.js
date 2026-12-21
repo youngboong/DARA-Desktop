@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, Checkbox, Modal, Tooltip, Typography } from 'antd';
 import { ExclamationCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { cautionDisplay, cautionsBesideBanner, remedyForCaution } from './fitCautions.mjs';
+import { HelpButton } from './ConfidenceViews';
 import ChemicalFormula, { FormulaText } from './ChemicalFormula';
 
 const { Text } = Typography;
@@ -43,10 +44,10 @@ function CleanUpDialog({ open, remedies, labelOf, phases, onCancel, onRun }) {
  * a removable phase gets "Refit without …", and two or more removals add "Clean up model…".
  * `remedies` are `cautionRemedies` of the same fit; `labelOf(name)` names a phase.
  */
-export default function FitCautions({ cautions, style, besideBanner = false, bannerReasons = [], showHidden = false,
+export default function FitCautions({ cautions, style, besideBanner = false, bannerReasons = [], hasDwChip = false, showHidden = false,
   fit = {}, remedies = [], onRemove = null, removeBlocked = null, labelOf = name => name }) {
-  const items = cautionsBesideBanner(cautions, besideBanner, bannerReasons);
-  // Same total as the fit workspace: the ones the summary banner already states are counted, not repeated.
+  const items = cautionsBesideBanner(cautions, besideBanner, bannerReasons, { hasDwChip });
+  // The heading counts what the list shows; the ones the summary banner states are named, not repeated.
   const inBanner = showHidden ? (cautions || []).length - items.length : 0;
   const [expanded, setExpanded] = React.useState(false);
   const [cleanUp, setCleanUp] = React.useState(false);
@@ -59,9 +60,10 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
   return (
     <section className="dara-caution-list" aria-label="Cautions" style={style || undefined}>
       <div className="dara-caution-head">
-        <Tooltip title={inBanner ? `${inBanner} stated in the summary above` : null}>
-          <Text strong>{`Cautions (${items.length + inBanner})`}</Text>
-        </Tooltip>
+        <span>
+          <Text strong>{`Cautions (${items.length})`}</Text>
+          {inBanner ? <Text type="secondary">{` · ${inBanner} more in the summary above`}</Text> : null}
+        </span>
         {actions && remedies.length >= 2 ? <Tooltip title={removeBlocked || 'Remove flagged phases and refine as a new version'}>
           <span><Button size="small" disabled={Boolean(removeBlocked)} onClick={() => setCleanUp(true)}>Remove flagged phases…</Button></span>
         </Tooltip> : null}
@@ -78,9 +80,7 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
               : <InfoCircleOutlined aria-label="Note" style={{ color: 'var(--dara-text-secondary)' }} />}
             <span>
               <FormulaText text={text} />
-              {parameters ? <Tooltip title={`Undefined BGMN parameters: ${parameters}`}>
-                <InfoCircleOutlined aria-label="Undefined BGMN parameters" className="dara-caution-detail" tabIndex={0} />
-              </Tooltip> : null}
+              {parameters ? <HelpButton label="Parameters without a value" text={`Parameters without a value: ${parameters}`} className="dara-help-btn dara-caution-detail" /> : null}
               {firstFor ? <Tooltip title={removeBlocked || 'Remove phase and refine as a new version'}>
                 <Button type="link" size="small" className="dara-caution-action" disabled={Boolean(removeBlocked)} onClick={() => onRemove([remedy.phase])}>
                   Refit without <ChemicalFormula formula={labelOf(remedy.phase)} />

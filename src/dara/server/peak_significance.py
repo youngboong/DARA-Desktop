@@ -50,6 +50,7 @@ HINT_MERGE_DEG = 0.10
 HINT_STRONG = 20.0  # % of strongest stick in range
 HINT_MAX_VOLUME_A3 = 4000.0
 HINT_MAX_POOL = 200
+EXTRA_FETCH_MAX = 60
 TRACE_HINTS_MAX = 3
 HINT_OBSERVED_SIGMA = 3.0
 
@@ -964,7 +965,7 @@ def is_molecular_organic(formula: str) -> bool:
     return moved(formula)
 
 
-def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range) -> list[dict]:
+def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range, *, fetch: bool = False) -> list[dict]:
     from dara.cif import Cif
     from dara.search.prefilter import simulate_structure_reflections
     from dara.server.confidence import _reduced_formula
@@ -978,7 +979,7 @@ def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range) -> l
         if is_molecular_organic(formula):
             continue
         path = cache_dir / f"{code}.cif"
-        if not path.is_file() or is_theoretical_cif(path):
+        if path.is_file() and is_theoretical_cif(path):
             continue
         try:
             reduced = _reduced_formula(str(formula)) or str(formula)
@@ -988,13 +989,47 @@ def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range) -> l
         key = (reduced, number)
         if key in unique:
             unique[key]["popularity"] += 1
+            if not unique[key]["path"].is_file() and path.is_file():
+                unique[key]["code"] = code
+                unique[key]["path"] = path
         else:
             unique[key] = {"path": path, "code": code, "formula": reduced, "sg": number,
                            "popularity": 1}
+    items = list(unique.values())[:HINT_MAX_POOL]
+    if fetch:
+        missing = [item for item in items if not item["path"].is_file()]
+        if missing:
+            from types import SimpleNamespace
+
+            from pymatgen.core import Composition
+
+            from dara import structure_library as lib
+
+            def _sort_key(item: dict) -> tuple[int, int]:
+                try:
+                    n_el = len(Composition(item["formula"]).elements)
+                except Exception:
+                    n_el = 99
+                return (n_el, -item["popularity"])
+
+            missing_codes = [str(item["code"]) for item in sorted(missing, key=_sort_key)[:EXTRA_FETCH_MAX]]
+            try:
+                lib._download_cod(
+                    missing_codes,
+                    SimpleNamespace(emit=lambda *a, **k: None),
+                    stop_requested,
+                    chunk_size=8,
+                )
+            except lib.Cancelled:
+                raise _Stopped()
+            except Exception:
+                logger.debug("Extra-element COD fetch failed; using cached CIFs", exc_info=True)
     patterns: list[dict] = []
-    for item in list(unique.values())[:HINT_MAX_POOL]:
+    for item in items:
         if _STOP.is_set():
             raise _Stopped()
+        if not item["path"].is_file() or is_theoretical_cif(item["path"]):
+            continue
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
@@ -1032,9 +1067,9 @@ def _store(key, patterns) -> None:
         _FAILED.pop(key, None)
 
 
-def _background_job(key, args) -> None:
+def _background_job(key, args, fetch: bool = False) -> None:
     try:
-        patterns = _simulate_cod_pool(*args)
+        patterns = _simulate_cod_pool(*args, fetch=fetch)
     except _Stopped:
         return
     except Exception:
@@ -1046,13 +1081,14 @@ def _background_job(key, args) -> None:
     _store(key, patterns)
 
 
-def _cod_key(elements, precursors, wavelength_a, two_theta_range) -> tuple:
-    return (
+def _cod_key(elements, precursors, wavelength_a, two_theta_range, *, fetch: bool = False) -> tuple:
+    base = (
         frozenset(str(e) for e in elements),
         tuple(sorted(str(p) for p in (precursors or []))),
         round(float(wavelength_a), 5),
         round(float(two_theta_range[0]), 1), round(float(two_theta_range[1]), 1),
     )
+    return (*base, True) if fetch else base
 
 
 def cod_pool_pending(elements, precursors, wavelength_a, two_theta_range) -> bool:
@@ -1067,14 +1103,14 @@ def cod_pool_pending(elements, precursors, wavelength_a, two_theta_range) -> boo
 
 
 def cod_reference_patterns(
-    elements, precursors, wavelength_a, two_theta_range, *, mode
+    elements, precursors, wavelength_a, two_theta_range, *, mode, fetch: bool = False
 ) -> list | None:
     """Simulated patterns of cached COD structures; ``None`` while not available."""
     try:
         if mode not in {"sync", "background"} or not elements:
             return None
         lo, hi = float(two_theta_range[0]), float(two_theta_range[1])
-        key = _cod_key(elements, precursors, wavelength_a, two_theta_range)
+        key = _cod_key(elements, precursors, wavelength_a, two_theta_range, fetch=fetch)
         now = time.monotonic()
         with _LOCK:
             cached = _CACHE.get(key)
@@ -1094,13 +1130,13 @@ def cod_reference_patterns(
         args = (list(elements), list(precursors or []), float(wavelength_a), (lo, hi))
         if mode == "sync":
             try:
-                patterns = _simulate_cod_pool(*args)
+                patterns = _simulate_cod_pool(*args, fetch=fetch)
             except Exception:
                 logger.debug("COD simulation failed", exc_info=True)
                 return []
             _store(key, patterns)
             return list(patterns)
-        submit_background(key, lambda: _background_job(key, args))
+        submit_background(key, lambda: _background_job(key, args, fetch=fetch))
         return None
     except Exception:
         logger.debug("COD reference patterns failed", exc_info=True)

@@ -163,8 +163,20 @@ def _base(**overrides):
 def test_every_summary_has_a_remedy_key(text, code):
     summary = summarize_failure(text)
     assert summary["code"] == code and "remedy" in summary
+    assert summary["remedy"] is None  # without the task's settings no fix can be confirmed
     expected = {"label": REMEDY_LABELS[code]} if code in REMEDY_LABELS else None
-    assert summary["remedy"] == expected
+    assert summarize_failure(text, _base(screening_timeout_s=300.0))["remedy"] == expected
+
+
+def test_no_remedy_when_the_saved_settings_already_hold_the_fix():
+    missing = _tb("ValueError: No reference CIFs were found for this analysis.")
+    assert summarize_failure(missing, _base(use_cod=True, use_mp=False))["remedy"] is None
+    assert summarize_failure(missing, _base(use_cod=False, use_mp=False))["remedy"] == {
+        "label": "Retry with COD enabled and more MP structures"
+    }
+    timeout = _tb("subprocess.TimeoutExpired: Command bgmn timed out after 300 seconds")
+    assert summarize_failure(timeout, _base(screening_timeout_s=1200.0))["remedy"] is None  # at the maximum
+    assert summarize_failure(_tb("ValueError: MP_API_KEY is not set"), _base(use_mp=False))["remedy"] is None
 
 
 def test_remedy_labels_are_exactly_the_actionable_codes():
@@ -210,3 +222,28 @@ def test_remedy_changes_table(code, settings, expected):
     before = dict(settings)
     assert remedy_changes(code, settings) == expected
     assert settings == before  # pure
+
+
+def test_titles_and_hints_name_no_engine():
+    exit_code = summarize_failure(_tb("RuntimeError: Error in BGMN refinement. The exit code is -1."))
+    assert exit_code["title"] == "Refinement failed (exit code -1)"
+    peaks = summarize_failure(_tb("RuntimeError: eflech peak detection timed out after 1800 s"))
+    assert peaks["title"] == "Peak detection timed out"
+    for summary in (exit_code, peaks):
+        for word in ("BGMN", "EFLECH", "EPS2", "GrainSize"):
+            assert word not in summary["title"] and word not in summary["hint"]
+
+
+def test_missing_mp_key_hint_says_how_to_enter_a_key(monkeypatch, tmp_path):
+    import sys
+
+    monkeypatch.delenv("DARA_LAUNCHER_WINDOW", raising=False)
+    expected = ("Set your API key in Settings › Materials Project API key… "
+                "Or rerun without Materials Project, using COD or reference CIFs.")
+    assert summarize_failure(_tb("ValueError: MP_API_KEY is not set"))["hint"] == expected
+
+    exe = tmp_path / "DARA" / "DARA.exe"
+    monkeypatch.setenv("DARA_LAUNCHER_WINDOW", "98765")
+    monkeypatch.setattr(sys, "executable", str(exe.parent / "python" / "python.exe"))
+    installed = summarize_failure(_tb("mp_api.client.exceptions.MPRestError: 403 Forbidden"))["hint"]
+    assert installed == expected

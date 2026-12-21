@@ -117,7 +117,9 @@ def lattice_with_symmetry(parameters: dict, spacegroup_number) -> dict[str, tupl
     def first(*keys):
         return next((values[key] for key in keys if values[key][0] is not None), blank)
 
-    if number in RHOMBOHEDRAL_GROUPS and values["alpha"][0] is not None:
+    # an R group on rhombohedral axes only (α ≠ 90°, as the page's rhombohedralAxes); on hexagonal axes
+    # (a held cell lists α = 90°) it takes the hexagonal branch below
+    if number in RHOMBOHEDRAL_GROUPS and values["alpha"][0] is not None and abs(values["alpha"][0] - 90) > 0.01:
         a = first("a", "b", "c")
         alpha = values["alpha"]
         values.update(a=a, b=(a[0], None), c=(a[0], None))

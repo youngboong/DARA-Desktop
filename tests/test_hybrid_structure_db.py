@@ -57,6 +57,23 @@ def test_mp_document_dedup_prefers_experimental_low_energy():
     assert [doc["material_id"] for doc in result] == ["mp-1"]
 
 
+def test_mp_formula_lookup_returns_only_the_requested_formulas(monkeypatch):
+    # Materials Project answers a list that holds a non-element symbol ("MmO") by pattern: every AB compound.
+    silver = Structure(Lattice.cubic(3.0), ["Ac", "Ag"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    asked = []
+
+    def query(self, *, formulas=None, **kwargs):
+        asked.append(list(formulas))
+        return [{"material_id": "mp-1", "structure": make_structure(), "energy_above_hull": 0.0},
+                {"material_id": "mp-2", "structure": silver, "energy_above_hull": 0.0}]
+
+    monkeypatch.setattr(MaterialsProjectDatabase, "_query", query)
+    database = MaterialsProjectDatabase()
+    assert database.get_cifs_by_formulas(["In2O3", "MmO"], copy_files=False) == ["mp-1"]
+    assert asked == [["In2O3"]]  # the typing error is not sent
+    assert database.get_cifs_by_formulas(["MmO"], copy_files=False) == [] and len(asked) == 1
+
+
 def test_mp_query_requires_environment_key(monkeypatch):
     monkeypatch.delenv("MP_API_KEY", raising=False)
 
@@ -349,6 +366,18 @@ def test_delete_result_removes_job_and_document(monkeypatch):
     assert jobs.documents == []
     assert results.documents == []
     assert stored_versions.documents == [{"uuid": "other", "index": 2}]
+
+
+def test_delete_result_in_a_store_without_any_result_keeps_the_result_store_usable(tmp_path, monkeypatch):
+    """The first task failed and is deleted: the analyses after it must still store and read their results."""
+    from dara.server import worker
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+    task_id = worker.add_task_record({"uuid": "failed", "status": "FIZZLED", "job": {"name": "a.xy"}})
+    assert asyncio.run(api_router.delete_result(task_id)) == {"message": "deleted", "task_id": task_id}
+    with api_router.get_result_store() as results:
+        results.update({"uuid": "next", "index": 1, "output": {"rwp": 5.0}})
+        assert results.query_one({"uuid": "next"})["output"] == {"rwp": 5.0}
 
 
 @pytest.mark.parametrize("status", ["READY", "RUNNING"])

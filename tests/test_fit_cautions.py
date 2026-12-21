@@ -348,11 +348,11 @@ def test_classified_peaks_produce_class_specific_cautions():
     result = _caution_map(_classified(significant=2, minor=3, instrument=1, noise=4, rel=0.062))
     assert result["missing_peaks_remain"]["level"] == "info"
     assert result["missing_peaks_remain"]["message"] == (
-        "2 significant unexplained peak(s) (max 6.2% of strongest peak)."
+        "2 significant unexplained peak(s) (largest 6.2 % of the strongest peak)."
     )
     assert result["minor_unexplained_peaks"]["level"] == "info"
     assert result["minor_unexplained_peaks"]["message"] == (
-        "3 minor unexplained peak(s) (max 3.1% of strongest peak); excluded from verdict."
+        "3 minor unexplained peak(s) (largest 3.1 % of the strongest peak); excluded from verdict."
     )
     assert result["instrument_lines"]["level"] == "info"
     assert result["instrument_lines"]["message"] == (
@@ -406,7 +406,8 @@ def test_wp3_cautions_for_failed_uncertain_and_duplicate_phases():
     }
     result = {(c["code"], c["phase"]): c for c in fit_cautions(
         _quality(), details, None, phase_confidence=confidence)}
-    assert "k1 undefined" in result[("refinement_failed", "A_1")]["message"]
+    # no engine variable names on screen (they stay in the phase's refinement status)
+    assert result[("refinement_failed", "A_1")]["message"] == "A, P1: refinement failed; weight fraction unreliable."
     assert ("weight_uncertain", "B_1") in result
     assert result[("duplicate_phase", "C_1")]["message"].endswith("Same compound as X.")
     assert ("weight_uncertain", "C_1") not in result
@@ -433,3 +434,16 @@ def test_structure_values_at_their_limit_become_a_warning():
     assert structure_cautions(None) == []
     old = {"P": {"structure_refinement": {"parameters": [{"name": "occ0", "state": "at_limit"}, {"name": "Ball", "state": "at_limit"}]}}}
     assert "occupancy 1, B (all atoms) at refinement limit" in structure_cautions(old)[0]["message"]
+
+
+def test_entries_of_one_formula_and_space_group_are_named_by_their_record():
+    from dara.server.fit_cautions import entry_labels
+
+    cod, mp, other = "MnCr2O4_227_(cod_9012051)-0", "MnCr2O4_227_(mp-28226)-0", "Cr2O3_167_(cod_10)-0"
+    assert entry_labels([cod, mp, other]) == {
+        cod: "MnCr2O4, Fd-3m, COD 9012051", mp: "MnCr2O4, Fd-3m, MP mp-28226", other: "Eskolaite, Cr2O3",
+    }
+    details = {cod: {"weight_percent": 0.5, "weight_esd_percent": 0.4}, mp: {"weight_percent": 99.5}}
+    result = {c["code"]: c for c in fit_cautions({"rwp": 30.476, "gof": 3.5}, details, None)}
+    assert result["insignificant_phase"]["message"].startswith("MnCr2O4, Fd-3m, COD 9012051: 0.50 wt%")
+    assert result["poor_fit"]["message"] == "High residuals (Rwp 30.48 %, GOF 3.50); inspect difference curve."

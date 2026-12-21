@@ -1,4 +1,6 @@
 
+import { weightText } from './versions.mjs';
+
 const STATE_TEXT = {
   READY: 'Queued', PENDING: 'Queued', RUNNING: 'Running', COMPLETED: 'Completed', FIZZLED: 'Failed',
   CANCELLING: 'Stopping', CANCELLED: 'Cancelled',
@@ -23,12 +25,17 @@ export function adoptedRwp(summary) {
 
 /**
  * Short code for the "Adopted" column (`{text, title}`): `v1` for `"best"`, `vN` for a version,
- * `#N` for a search candidate by stored order (its C-code is only known on the task page).
+ * `CN` for an adopted fit whose displayed number (`summary.adopted_number`) is known,
+ * else `#N` by stored order (old summaries).
  */
-export function adoptedLabel(adopted) {
+export function adoptedLabel(adopted, number = null) {
   if (adopted === 'best') return { text: 'v1', title: 'Automatic fit (v1) adopted' };
   if (Number.isInteger(adopted) && adopted >= 0) {
-    return { text: `#${adopted + 1}`, title: `Search candidate #${adopted + 1} adopted` };
+    const shown = number && typeof number === 'object'
+      ? (number.adopted === undefined || number.adopted === adopted ? number.adopted_number : null)
+      : number;
+    if (Number.isInteger(shown) && shown >= 1) return { text: `C${shown}`, title: `Fit C${shown} adopted` };
+    return { text: `#${adopted + 1}`, title: `Fit #${adopted + 1} adopted` };
   }
   const version = typeof adopted === 'string' ? /^version:([2-9]|[1-9]\d+)$/.exec(adopted) : null;
   return version ? { text: `v${version[1]}`, title: `Version ${version[1]} adopted` } : null;
@@ -42,13 +49,47 @@ export function phasesLabel(summary, limit = 3) {
   return labels.length > limit ? `${shown}, … (+${labels.length - limit})` : shown;
 }
 
-/** One line per final phase: its label and source ("ZnO, P63mc — Experimental structure (COD 9004178)"); stored
- * names ("ZnO_186_(cod_9004178)") only for summaries without `phases`. */
-export function phasesTooltip(summary) {
+// The labelled phases of a summary, the largest amount first: a cell that is cut at its end then
+// keeps the main phases. Phases without an amount (identification, Le Bail) follow in stored order.
+const finalPhases = summary => {
   const phases = Array.isArray(summary?.phases) ? summary.phases.filter(item => item?.label) : [];
-  if (phases.length) return phases.map(item => [item.label, item.provenance?.label].filter(Boolean).join(' — ')).join('\n');
+  const weight = item => (Number.isFinite(item.weight_percent) ? item.weight_percent : -1);
+  return [...phases].sort((a, b) => weight(b) - weight(a));
+};
+const amountText = item => (Number.isFinite(item.weight_percent)
+  ? weightText(item.weight_percent, item.weight_esd_percent, { bare: true }) : null);
+
+/** One line per final phase: its label, amount and source ("ZnO, P63mc — 56.8 wt% — Experimental structure
+ * (COD 9004178)"), in the order of the cell; stored names ("ZnO_186_(cod_9004178)") only for summaries without `phases`. */
+export function phasesTooltip(summary) {
+  const phases = finalPhases(summary);
+  if (phases.length) {
+    return phases.map(item => [item.label, amountText(item) && `${amountText(item)} wt%`, item.provenance?.label]
+      .filter(Boolean).join(' — ')).join('\n');
+  }
   const names = Array.isArray(summary?.final_phases) ? summary.final_phases : [];
   return names.length ? names.join('\n') : null;
+}
+
+/**
+ * The "Final phases" cell of a refined fit: `[{text, amount}]`, the largest amount first, `amount` in
+ * wt% with one decimal (null for a phase without one). `text` is the label without its space group
+ * (`isSpaceGroup` tells a symbol from a formula), kept whole when two phases of the row would read
+ * the same. Null when no phase has an amount (identification, Le Bail): the cell then shows the labels.
+ */
+export function phaseAmounts(summary, isSpaceGroup = () => false) {
+  const phases = finalPhases(summary);
+  if (!phases.some(amountText)) return null;
+  const short = label => {
+    const cut = label.lastIndexOf(', ');
+    return cut > 0 && isSpaceGroup(label.slice(cut + 2)) ? label.slice(0, cut) : label;
+  };
+  const labels = phases.map(item => String(item.label));
+  const texts = labels.map(short);
+  return phases.map((item, index) => ({
+    text: texts.indexOf(texts[index]) === texts.lastIndexOf(texts[index]) ? texts[index] : labels[index],
+    amount: amountText(item),
+  }));
 }
 
 /** Query string for the task list; empty values are omitted and text is encoded. */
@@ -72,7 +113,7 @@ export const MAX_LIMIT = 100; // the list API's upper limit
 export const EXPORT_CHUNK = 50; // ids per table.csv request (the server's limit)
 export const SORT_KEYS = ['name', 'submitted', 'rwp', 'gof', 'verdict'];
 export const STATES = ['READY', 'RUNNING', 'CANCELLING', 'COMPLETED', 'FIZZLED', 'CANCELLED'];
-export const VERDICTS = ['high', 'check', 'expert', 'no-fit'];
+export const VERDICTS = ['high', 'check', 'expert', 'no-fit', 'identification'];
 export const ACTIVE_STATES = ['READY', 'RUNNING', 'CANCELLING'];
 const MAX_SELECTED = 1000;
 
@@ -150,13 +191,50 @@ export const sameUser = (a, b) => String(a ?? '').trim().toLowerCase() === Strin
 
 export const filtersActive = view => Boolean(view.name || view.state.length || view.verdict.length);
 
+/**
+ * Value of the "whose tasks" select for a view: `mine`, `all`, `user:<name>` (a user of the list), or
+ * `text:<part>` for the "contains" filter of a link made before the select replaced the user box.
+ */
+export function whoseValue(view, remembered = '') {
+  if (!view.user) return 'all';
+  if (!view.exact) return `text:${view.user}`;
+  return sameUser(view.user, remembered) ? 'mine' : `user:${view.user.trim().toLowerCase()}`;
+}
+
+/**
+ * Options of that select, `[{value, text, user, exact}]`: Mine (with a remembered user), All users,
+ * then the other `users`; `user` and `exact` are what a choice writes into the view. A view that
+ * none of them describes (a user without tasks, a "contains" link) gets its own option.
+ */
+export function whoseOptions(users = [], remembered = '', view = null) {
+  const options = [
+    ...(remembered ? [{ value: 'mine', text: `Mine (${remembered})`, user: remembered, exact: true }] : []),
+    { value: 'all', text: 'All users', user: '', exact: false },
+    ...users.filter(name => !sameUser(name, remembered))
+      .map(name => ({ value: `user:${name.trim().toLowerCase()}`, text: name, user: name, exact: true })),
+  ];
+  const current = view ? whoseValue(view, remembered) : 'all';
+  if (!options.some(item => item.value === current)) {
+    options.push({ value: current, text: view.exact ? view.user : `Contains "${view.user}"`, user: view.user, exact: view.exact });
+  }
+  return options;
+}
+
+/** Whether "Clear filters" has work: a name, status or verdict filter, or the "contains" user of an old link. */
+export const clearable = view => filtersActive(view) || Boolean(view.user && !view.exact);
+
+/** The view after "Clear filters": whose tasks are listed (Mine, All users or one user) stays. */
+export const clearedView = view => ({
+  ...view, page: 1, name: '', state: [], verdict: [], ...(view.exact ? {} : { user: '', exact: false }),
+});
+
 const isActive = entry => ACTIVE_STATES.includes(entry?.state);
 export const hasActiveRows = tasks => (tasks || []).some(isActive);
 
 const VERDICT_VIEW = {
   high: { text: 'High', tone: 'ok', title: 'High confidence' },
-  check: { text: 'Check', tone: 'review', title: 'Review needed' },
-  expert: { text: 'Expert review', tone: 'escalate', title: 'Expert review' },
+  check: { text: 'Check', tone: 'review', title: 'Check recommended' },
+  expert: { text: 'Expert review', tone: 'escalate', title: 'Expert review recommended' },
 };
 /** Verdict of a completed list row: `{text, tone, title}` (High · Check · Expert review · No fit), or null. */
 export function verdictView(entry) {
@@ -178,7 +256,7 @@ export function rowStatusLine(entry) {
     const percent = Number.isFinite(entry.progress?.percent) ? entry.progress.percent : null;
     const stage = entry.progress?.stage;
     if (!stage && percent === null) return null;
-    return { tone: 'info', percent, text: [stage, percent === null ? null : `${percent}%`].filter(Boolean).join(' ') };
+    return { tone: 'info', percent, text: [stage, percent === null ? null : `${percent} %`].filter(Boolean).join(' ') };
   }
   if (entry?.state === 'READY') {
     return entry.queue_position ? { tone: 'neutral', text: `Position ${entry.queue_position} in the queue` } : null;
@@ -230,6 +308,81 @@ export function partitionSelected(selected = [], rowsById = new Map(), applies =
 export const deletable = entry => !isActive(entry);
 /** Failed rows that a retry with the same settings usually fixes. */
 export const retryable = entry => entry?.state === 'FIZZLED' && entry.error_summary?.temporary === true;
+/** Failed rows that require a setting change or rerun rather than a plain retry. */
+export const nonTransientFailure = entry => entry?.state === 'FIZZLED' && !retryable(entry);
+/** Count of ids not present in the currently shown `pageIds`. */
+export function hiddenSelectedCount(ids = [], pageIds = []) {
+  const shown = new Set(pageIds || []);
+  return (ids || []).filter(id => !shown.has(id)).length;
+}
+
+/**
+ * Whether a click on a table row opens the row: not a click on a link (it opens itself) or in a cell
+ * of controls (checkbox, row menu), not one with a modifier key, not the end of a text selection.
+ */
+export function opensRow(event) {
+  const { target, currentTarget } = event;
+  // A menu or tooltip of the row is drawn outside it, yet React hands its clicks to the row.
+  if (event.defaultPrevented || !currentTarget.contains(target)) return false;
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false;
+  if (target.closest('a') || target.closest('td')?.querySelector('button, input')) return false;
+  return !window.getSelection()?.toString();
+}
+
+const ROW_OPEN_DELAY_MS = 300;
+let pendingRowOpen = null;
+
+/** Cancel any pending delayed row open (double-click, unmount, or control click). */
+export function cancelRowOpen(clear = id => window.clearTimeout(id)) {
+  if (pendingRowOpen !== null) {
+    clear(pendingRowOpen);
+    pendingRowOpen = null;
+  }
+}
+
+/**
+ * Shared table-row click handler: waits ~300 ms on a single click so double-clicking to select a
+ * phase name or number does not navigate away on the first click; detail >= 2 cancels it.
+ * Module-level timer survives periodic poll re-renders.
+ */
+export function openRowOnClick(event, open, {
+  delay = ROW_OPEN_DELAY_MS,
+  schedule = (fn, ms) => window.setTimeout(fn, ms),
+  clear = id => window.clearTimeout(id),
+} = {}) {
+  const detail = event?.detail ?? 1;
+  if (detail >= 2) {
+    cancelRowOpen(clear);
+    return false;
+  }
+  if (detail !== 1 || !opensRow(event)) {
+    cancelRowOpen(clear);
+    return false;
+  }
+  cancelRowOpen(clear);
+  pendingRowOpen = schedule(() => {
+    pendingRowOpen = null;
+    if (typeof window !== 'undefined' && window.getSelection?.()?.toString()) return;
+    open();
+  }, delay);
+  return true;
+}
+
+/** Count of loaded rows sharing each file name (trimmed, case-insensitive). */
+export function fileRunCounts(tasks = []) {
+  const counts = new Map();
+  for (const entry of tasks || []) {
+    const key = String(entry?.name || '').trim().toLowerCase();
+    if (key) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return counts;
+}
+
+/** How many loaded rows in `counts` share `entry`'s file name. */
+export function runCountFor(counts, entry) {
+  const key = String(entry?.name || '').trim().toLowerCase();
+  return (key && counts?.get(key)) || 0;
+}
 
 /** `ids` in chunks of at most `size`. */
 export function chunks(ids, size = EXPORT_CHUNK) {

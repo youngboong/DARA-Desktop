@@ -1,8 +1,11 @@
 import React from 'react';
-import { Alert, Button, Drawer, List, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Drawer, List, Modal, Radio, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { CloseOutlined, TableOutlined } from '@ant-design/icons';
 import { NOT_AVAILABLE, postJson } from './QuickRefineProgress';
-import ReferenceSearch from './ReferenceSearch';
-import { existingPhase, formatSelection, formatSpaceGroup, formulaOfPhase, knownDisplayFormula, refSourceForHint } from './versions.mjs';
+import ReferenceSearch, { ExistingMark } from './ReferenceSearch';
+import ChemicalFormula, { FormulaText } from './ChemicalFormula';
+import PeriodicTablePicker from './PeriodicTablePicker.js';
+import { existingPhase, failureText, formatSelection, formatSpaceGroup, formulaOfPhase, knownDisplayFormula, refSourceForHint } from './versions.mjs';
 import {
   CANDIDATES_SHOWN, autoMatchStrength, collectHints, compareCandidates, hintText, isSlowCandidate, matchStrength, significantPeaks,
 } from './peakSelection.mjs';
@@ -13,8 +16,7 @@ const RETRY_MS = 3000;
 const MAX_RETRIES = 60; // 3 min: right after a server start the COD pool took ~2 min to load
 const AUTO_SHOWN = 5;
 
-/** Drawer width; the fit view leaves this much room on the right while the drawer is open. */
-// A third of the screen at most, so the plot keeps two thirds on a 1366 px screen.
+/** Drawer width; kept as fallback width when rendered outside an inline workspace dock. */
 export const DRAWER_WIDTH = 'min(560px, max(360px, 38vw))';
 
 const SOURCE_LABEL = { task: 'This task', library: 'Library', cod: 'COD' };
@@ -36,12 +38,13 @@ export function candidateFormula(candidate) {
 }
 
 /** Candidates explaining `peaks` (POST /task/{id}/peak-candidates), re-polled while COD loads. */
-function usePeakCandidates(taskId, selText, peaks, enabled) {
+function usePeakCandidates(taskId, selText, peaks, enabled, extraElements = []) {
   const [candidates, setCandidates] = React.useState([]);
   const [loading, setLoading] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState('');
   const peaksKey = (peaks || []).join(',');
+  const extraKey = (extraElements || []).join(',');
 
   React.useEffect(() => {
     setCandidates([]);
@@ -54,8 +57,10 @@ function usePeakCandidates(taskId, selText, peaks, enabled) {
     setLoading(true);
     const run = async attempt => {
       try {
+        const payload = { sel: selText, two_theta: peaks, pools: POOLS };
+        if (extraElements?.length) payload.extra_elements = extraElements;
         const body = await postJson(`/task/${taskId}/peak-candidates`,
-          { sel: selText, two_theta: peaks, pools: POOLS }, { signal: controller.signal });
+          payload, { signal: controller.signal });
         if (!active) return;
         setCandidates(previous => (attempt === 0 ? mergeCandidates([], body.candidates || []) : mergeCandidates(previous, body.candidates || [])));
         setLoading(false);
@@ -66,28 +71,21 @@ function usePeakCandidates(taskId, selText, peaks, enabled) {
         if (!active || e.name === 'AbortError') return;
         setLoading(false);
         setPending(false);
-        setError(e.missing ? NOT_AVAILABLE : e.message);
+        setError(e.missing ? NOT_AVAILABLE : `Could not search for phases: ${failureText(e)}`);
       }
     };
     run(0);
     return () => { active = false; controller.abort(); if (timer) clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, taskId, selText, peaksKey]);
+  }, [enabled, taskId, selText, peaksKey, extraKey]);
 
   return { candidates, loading, pending, error };
 }
 
-/** "In this fit" tag, or an "In vN" button that opens that version, instead of an Add button. */
-function ExistingMark({ existing, onOpenVersion }) {
-  if (existing.version && onOpenVersion) {
-    return <Tooltip title={`Open v${existing.version}`}>
-      <Button size="small" type="link" style={{ padding: 0 }} onClick={() => onOpenVersion(existing.version)}>{existing.label}</Button>
-    </Tooltip>;
-  }
-  return <Tag>{existing.label}</Tag>;
-}
-
-function CandidateList({ search, peaks, limit, previewRef, onPreview, onAdd, busy, emptyText, strengthOf = matchStrength, list = '', existingOf, onOpenVersion }) {
+function CandidateList({
+  search, peaks, limit, previewRef, onPreview, onAdd, busy, emptyText,
+  strengthOf = matchStrength, list = '', existingOf, onOpenVersion, stagedRefs = [], onStage = null,
+}) {
   const { candidates, loading, pending, error } = search;
   // The rest of a long list ("+N more") is shown on request; a new peak selection collapses it.
   const [expanded, setExpanded] = React.useState(false);
@@ -115,19 +113,26 @@ function CandidateList({ search, peaks, limit, previewRef, onPreview, onAdd, bus
         : busy ? 'Refinement already running.' : null;
       const strength = strengthOf(candidate);
       const existing = existingOf(candidate.ref);
+      const staged = stagedRefs.some(entry => entry.ref === candidate.ref);
       return <List.Item key={`${candidate.source}|${candidate.ref}`} actions={[
         <Button key="preview" size="small" disabled={!candidate.sticks?.length}
           onClick={() => onPreview(previewing ? null : { key, sticks: candidate.sticks })}>
           {previewing ? 'Hide ticks' : 'Preview ticks'}
         </Button>,
-        existing ? <ExistingMark key="add" existing={existing} onOpenVersion={onOpenVersion} />
-          : <Tooltip key="add" title={disabledReason || 'Add and refine as a new version'}>
+        ...(existing ? [<ExistingMark key="add" existing={existing} onOpenVersion={onOpenVersion} />] : [
+          ...(onStage ? [<Tooltip key="stage" title={disabledReason || 'Stage phase to refine several together'}>
+            <span><Button size="small" disabled={Boolean(disabledReason)} onClick={() => onStage(candidate)}>
+              {staged ? 'Staged' : 'Stage'}
+            </Button></span>
+          </Tooltip>] : []),
+          <Tooltip key="add" title={disabledReason || 'Add and refine as a new version'}>
             <span><Button size="small" disabled={Boolean(disabledReason)} onClick={() => onAdd(candidate)}>Add</Button></span>
           </Tooltip>,
+        ]),
       ]}>
         <List.Item.Meta
           title={<Space wrap size="small">
-            <Tooltip title={candidate.ref}><strong>{candidateFormula(candidate)}</strong></Tooltip>
+            <Tooltip title={candidate.ref}><strong><ChemicalFormula formula={candidateFormula(candidate)} /></strong></Tooltip>
             {candidate.spacegroup_symbol || candidate.spacegroup_number ? <Tooltip title={candidate.spacegroup_number ? `Space group No. ${candidate.spacegroup_number}` : null}>
               <Text type="secondary">{formatSpaceGroup(candidate.spacegroup_symbol, candidate.spacegroup_number)}</Text></Tooltip> : null}
             <Tag>{SOURCE_LABEL[sourceKind(candidate.source)] || candidate.source}</Tag>
@@ -150,22 +155,31 @@ function CandidateList({ search, peaks, limit, previewRef, onPreview, onAdd, bus
   </>;
 }
 
+export { ExistingMark };
+
 /**
- * "Add phase" drawer: DARA's suggestions for the displayed fit (trace-phase hints and an automatic
- * search for the significant unexplained peaks) and a search for the peaks clicked in the plot.
- * `onSuggestions(n)` reports how many automatic candidates are at least a possible match.
- * References already in the displayed fit (`displayedPhases`) or added by a version are marked
- * instead of offered again; `onOpenVersion(n)` opens that version.
+ * "Add phase" drawer / inline dock: DARA's suggestions for the displayed fit (trial-refined trace
+ * candidates and unexplained peaks search), reference search, and clicked-peak candidate search.
  */
 export default function PeakCandidatesDrawer({
   taskId, sel, peaks, open, onClose, onPreview, previewRef, onAdd, busy, diagnostics = null, onAddHint, onSuggestions,
   active = true, displayedPhases = [], versions = [], onOpenVersion,
+  inline = false, refineMode = 'full', onRefineModeChange = null,
+  stagedRefs = [], onStage = null, onClearStaged = null, onRefineStaged = null,
+  taskElements = [],
 }) {
+  const [extraElements, setExtraElements] = React.useState([]);
+  const [elementsOpen, setElementsOpen] = React.useState(false);
+  React.useEffect(() => { setExtraElements([]); setElementsOpen(false); }, [taskId]);
+  const baseElements = React.useMemo(
+    () => Array.from(new Set((taskElements || []).filter(Boolean))),
+    [taskElements],
+  );
   const selText = formatSelection(sel) ?? 'best';
   const autoPeaks = significantPeaks(diagnostics);
   // Runs as soon as the fit is shown (`active`), so the "Add phase…" button can announce matches.
-  const auto = usePeakCandidates(taskId, selText, autoPeaks, active && autoPeaks.length > 0);
-  const clicked = usePeakCandidates(taskId, selText, peaks, open && peaks?.length > 0);
+  const auto = usePeakCandidates(taskId, selText, autoPeaks, active && autoPeaks.length > 0, extraElements);
+  const clicked = usePeakCandidates(taskId, selText, peaks, open && peaks?.length > 0, extraElements);
   const autoStrength = candidate => autoMatchStrength(candidate, autoPeaks.length);
   const useful = auto.candidates.filter(candidate => autoStrength(candidate).label === 'Possible match').length;
 
@@ -173,10 +187,8 @@ export default function PeakCandidatesDrawer({
   React.useEffect(() => { if (!open && onPreview) onPreview(null); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const existingOf = ref => existingPhase(ref, displayedPhases, versions);
-  const listProps = { previewRef, onPreview, onAdd, busy, existingOf, onOpenVersion };
+  const listProps = { previewRef, onPreview, onAdd, busy, existingOf, onOpenVersion, stagedRefs, onStage };
   const hints = collectHints(diagnostics);
-  // Hints stored with older fits have no sticks: the candidate search for the hint's peaks
-  // returns the same reference with its ticks (phase -> sticks | 'loading' | 'none').
   const [hintTicks, setHintTicks] = React.useState({});
   React.useEffect(() => setHintTicks({}), [taskId, selText]);
   const previewHint = async (hint, key) => {
@@ -185,7 +197,6 @@ export default function PeakCandidatesDrawer({
     if (!Array.isArray(sticks)) {
       setHintTicks(previous => ({ ...previous, [hint.phase]: 'loading' }));
       try {
-        // The COD pool can still be loading (first minute of a server): retry like the lists.
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
           const body = await postJson(`/task/${taskId}/peak-candidates`,
             { sel: selText, two_theta: hint.matched_peaks.slice(0, 10), pools: POOLS, limit: 50 });
@@ -198,24 +209,87 @@ export default function PeakCandidatesDrawer({
     }
     if (sticks?.length) onPreview({ key, sticks });
   };
-  return <Drawer title="Add phase" placement="right" width={DRAWER_WIDTH}
-    open={open} onClose={onClose} keyboard={false} mask={false} destroyOnClose={false} className="dara-peak-drawer">
-    <ReferenceSearch onAdd={onAdd} busy={busy || !onAdd} />
+
+  if (inline && !open) return null;
+
+  const modeToggle = onRefineModeChange ? (
+    <Tooltip title="Full fit refines all phases together; Quick check holds existing phases fixed for speed">
+      <Radio.Group size="small" optionType="button" buttonStyle="solid" value={refineMode === 'fast' ? 'fast' : 'full'}
+        aria-label="Add phase refinement mode" onChange={event => onRefineModeChange(event.target.value)}
+        options={[{ value: 'full', label: 'Full fit' }, { value: 'fast', label: 'Quick check' }]} />
+    </Tooltip>
+  ) : null;
+
+  const clickedSection = <div style={{ marginBottom: 16 }}>
+    <Typography.Title level={5} style={{ marginTop: 0 }}>{peaks?.length ? `Clicked peaks ${peakList(peaks)}` : 'Clicked peaks'}</Typography.Title>
+    {peaks?.length
+      ? <CandidateList list="clicked" search={clicked} peaks={peaks} limit={CANDIDATES_SHOWN} emptyText="No reference matched the selected peaks." {...listProps} />
+      : <Text type="secondary">Click peaks in the plot, or search one from the Peaks tab (Shift+click to multi-select).</Text>}
+  </div>;
+
+  const stagedBar = stagedRefs.length > 0 ? (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', marginBottom: 12,
+      background: 'var(--dara-surface-sunken)', border: '1px solid var(--dara-border)', borderRadius: 6 }}>
+      <Text strong>{`${stagedRefs.length} phase${stagedRefs.length === 1 ? '' : 's'} staged`}</Text>
+      <Space size="small">
+        {onClearStaged ? <Button size="small" onClick={onClearStaged}>Clear</Button> : null}
+        {onRefineStaged ? <Button size="small" type="primary" disabled={busy} onClick={onRefineStaged}>{`Refine staged (${stagedRefs.length})`}</Button> : null}
+      </Space>
+    </div>
+  ) : null;
+
+  const elementsRow = <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginBottom: 12 }}>
+    <Text type="secondary" style={{ fontSize: 12, marginRight: 2 }}>Elements:</Text>
+    {baseElements.map(el => <Tag key={`base-${el}`} style={{ margin: 0 }}>{el}</Tag>)}
+    {extraElements.map(el => (
+      <Tag key={`extra-${el}`} color="blue" closable style={{ margin: 0 }}
+        onClose={event => { event.preventDefault(); setExtraElements(previous => previous.filter(item => item !== el)); }}>
+        {`+${el}`}
+      </Tag>
+    ))}
+    <Button size="small" icon={<TableOutlined aria-hidden="true" />} onClick={() => setElementsOpen(true)}>
+      {extraElements.length ? 'Edit' : '+ Elements'}
+    </Button>
+  </div>;
+
+  const elementsModal = <Modal title="Add impurity elements" open={elementsOpen} onCancel={() => setElementsOpen(false)} width={616} centered
+    footer={<Space>
+      {extraElements.length ? <Button onClick={() => setExtraElements([])}>Reset</Button> : null}
+      <Button type="primary" onClick={() => setElementsOpen(false)}>Done</Button>
+    </Space>}>
+    {baseElements.length
+      ? <p style={{ marginTop: 0, marginBottom: 8, color: 'var(--dara-text-secondary)', fontSize: 12 }}>{`Task elements (${baseElements.join(', ')}) are always included. Select extra elements to search for impurities.`}</p>
+      : <p style={{ marginTop: 0, marginBottom: 8, color: 'var(--dara-text-secondary)', fontSize: 12 }}>Select elements to include in peak search.</p>}
+    <PeriodicTablePicker
+      open={elementsOpen}
+      showRequired={false}
+      allowed={extraElements}
+      onChange={({ allowed }) => setExtraElements(allowed.filter(el => !baseElements.includes(el)))}
+    />
+  </Modal>;
+
+  const content = <>
+    {!inline && modeToggle ? <div style={{ marginBottom: 12 }}>{modeToggle}</div> : null}
+    {stagedBar}
+    {elementsRow}
+    {peaks?.length ? clickedSection : null}
+    <ReferenceSearch onAdd={onAdd} busy={busy || !onAdd} taskId={taskId} sel={selText}
+      onPreview={onPreview} previewRef={previewRef} existingOf={existingOf} onOpenVersion={onOpenVersion}
+      stagedRefs={stagedRefs} onStage={onStage} />
     <Typography.Title level={5}>Suggestions</Typography.Title>
     {!hints.length && !autoPeaks.length ? <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
       {diagnostics?.hints_pending ? <><Spin size="small" style={{ marginRight: 8 }} />Looking for suggestions…</> : 'No suggestions for this fit.'}
     </Text> : null}
     {hints.length ? <div aria-label="Trace phase hints" style={{ marginBottom: 12 }}>
-      {/* Two different checks: phases refined as traces into the fit, and a reference search per peak. */}
-      <Text strong style={{ display: 'block', marginBottom: 4 }}>Trace-phase check (refined into this fit)</Text>
+      <Text strong style={{ display: 'block', marginBottom: 4 }}>Trial-refined trace candidates</Text>
       {hints.map(hint => {
         const target = refSourceForHint(hint);
         const existing = existingOf(hint.phase);
         const key = `hint|${hint.phase}`;
         const previewing = previewRef === key;
-        // One row like the candidate list: text wraps in its column, buttons stay on the right.
+        const staged = stagedRefs.some(entry => entry.ref === hint.phase);
         return <div key={hint.phase} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-          <Text style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{hintText(hint)}</Text>
+          <Text style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><FormulaText text={hintText(hint)} /></Text>
           <Space size="small" style={{ flexShrink: 0 }}>
             <Button size="small" loading={hintTicks[hint.phase] === 'loading'}
               disabled={!onPreview || hintTicks[hint.phase] === 'none' || (!hint.sticks?.length && !hint.matched_peaks?.length)}
@@ -223,9 +297,14 @@ export default function PeakCandidatesDrawer({
               {previewing ? 'Hide ticks' : 'Preview ticks'}
             </Button>
             {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} />
-              : <Tooltip title={!target ? 'Local CIF unavailable.' : busy ? 'Refinement already running.' : 'Add and refine as a new version'}>
-                <span><Button size="small" disabled={!target || busy || !onAddHint} onClick={() => onAddHint(hint, target)}>Add</Button></span>
-              </Tooltip>}
+              : <>
+                {onStage && target ? <Button size="small" disabled={busy} onClick={() => onStage({ ref: hint.phase, ...target })}>
+                  {staged ? 'Staged' : 'Stage'}
+                </Button> : null}
+                <Tooltip title={!target ? 'Local CIF unavailable.' : busy ? 'Refinement already running.' : 'Add and refine as a new version'}>
+                  <span><Button size="small" disabled={!target || busy || !onAddHint} onClick={() => onAddHint(hint, target)}>Add</Button></span>
+                </Tooltip>
+              </>}
           </Space>
         </div>;
       })}
@@ -234,9 +313,26 @@ export default function PeakCandidatesDrawer({
       <Text strong style={{ display: 'block', marginBottom: 4 }}>{`Unexplained peaks (${peakList(autoPeaks)})`}</Text>
       <CandidateList list="auto" search={auto} peaks={autoPeaks} limit={AUTO_SHOWN} emptyText="No reference matched these peaks." strengthOf={autoStrength} {...listProps} />
     </div> : null}
-    <Typography.Title level={5}>{peaks?.length ? `Clicked peaks ${peakList(peaks)}` : 'Clicked peaks'}</Typography.Title>
-    {peaks?.length
-      ? <CandidateList list="clicked" search={clicked} peaks={peaks} limit={CANDIDATES_SHOWN} emptyText="No reference matched the selected peaks." {...listProps} />
-      : <Text type="secondary">Click peaks in plot (Shift+click to multi-select).</Text>}
+    {!peaks?.length ? clickedSection : null}
+  </>;
+
+  if (inline) {
+    return <aside className="dara-ws-side" aria-label="Add phase">
+      <div className="dara-ws-side-head">
+        <span>Add phase</span>
+        <Space size="small">
+          {modeToggle}
+          <Button type="text" size="small" icon={<CloseOutlined aria-hidden="true" />} aria-label="Close Add phase" onClick={onClose} />
+        </Space>
+      </div>
+      <div className="dara-ws-side-body">{content}</div>
+      {elementsModal}
+    </aside>;
+  }
+
+  return <Drawer title="Add phase" placement="right" width={DRAWER_WIDTH}
+    open={open} onClose={onClose} keyboard={false} mask={false} destroyOnClose={false} className="dara-peak-drawer">
+    {content}
+    {elementsModal}
   </Drawer>;
 }

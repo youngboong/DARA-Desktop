@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -22,6 +23,10 @@ from dara.search.prefilter import stem_formula
 
 #: More listed formulas than this are refused at submit (one search + one fit would not finish).
 MAX_KNOWN_FORMULAS = 12
+
+#: Same fit quality: Rwp within 1 % of the adopted fit's Rwp (counting noise alone scatters Rwp by
+#: about 1/sqrt(2N), 1 % for 5000 points).
+SAME_FIT_RWP_REL = 0.01
 
 
 @dataclass(frozen=True)
@@ -162,10 +167,63 @@ def known_phase_report(
     return report
 
 
+Fit = tuple[Sequence[str], float | None]  # (phase names, Rwp in %)
+
+
+def same_fit_alternative(formula: str, final: Fit, candidates: Iterable[Fit]) -> str | None:
+    """The phase of the adopted fit that ``formula`` replaces at the same fit quality, else ``None``.
+
+    A candidate fit qualifies when it holds a structure of ``formula`` instead of one phase of the
+    adopted fit ``final`` (its other phases have the formulas of the adopted fit's other phases) and
+    its Rwp is within ``SAME_FIT_RWP_REL`` of the adopted fit's Rwp.
+    """
+    key = reduced_formula(formula)
+    phases, rwp = final
+    if key is None or not rwp:
+        return None
+    own = [stem_formula(name) for name in phases]
+    for names, other_rwp in candidates:
+        keys = [stem_formula(name) for name in names]
+        if other_rwp is None or abs(other_rwp - rwp) > SAME_FIT_RWP_REL * rwp or key not in keys:
+            continue
+        others = Counter(k for k in keys if k != key)
+        for index, name in enumerate(phases):
+            if own[index] != key and Counter(own[:index] + own[index + 1:]) == others:
+                return name
+    return None
+
+
+def with_same_fit(entries: Sequence[dict], final: Fit, candidates: Iterable[Fit]) -> list[dict]:
+    """``known_phases`` entries, a ``not_detected`` one that fits as well as a phase of the adopted fit
+    (``same_fit_alternative``) with ``reason="same_fit"`` and ``alternative`` (that phase's listed
+    formula). Applied when the result is read, so tasks stored earlier get it too."""
+    candidates = list(candidates)
+    listed = {
+        phase: entry["formula"] for entry in entries
+        if isinstance(entry, dict) and entry.get("status") == "refined" for phase in entry.get("phases") or []
+    }
+    out = []
+    for entry in entries:
+        phase = (
+            same_fit_alternative(entry["formula"], final, candidates)
+            if isinstance(entry, dict) and entry.get("status") == "not_detected" else None
+        )
+        out.append(
+            {**entry, "reason": "same_fit", "alternative": listed.get(phase) or _head(phase) or phase}
+            if phase else entry
+        )
+    return out
+
+
 def not_detected_text(entry: dict) -> str | None:
     """One sentence for a ``not_detected`` / ``no_structure`` entry (``None`` for refined ones)."""
     if entry.get("status") == "not_detected":
         weight, why = entry.get("removed_weight_percent"), entry.get("reason")
+        if why == "same_fit" and entry.get("alternative"):
+            return (
+                f"{entry['formula']}: not distinguishable from {entry['alternative']} with this pattern "
+                "(same fit quality)"
+            )
         if why == "not_checked":
             return f"{entry['formula']}: not checked (the time limit was reached)"
         if why == "no_fit":

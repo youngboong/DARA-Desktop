@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { buildRefinementView } from '../src/dara/server/ui/src/components/refinementPlotState.mjs';
 import {
-  clampRange, insideRange, panRange, viewChangeFromRelayout, wheelNotches, wheelZoomRange, xRangeUpdate, WHEEL_STEP,
+  clampRange, insideRange, panRange, panRangeBy, viewChangeFromRelayout, wheelNotches, wheelZoomRange, xRangeUpdate, zoomRangeBy, WHEEL_STEP,
 } from '../src/dara/server/ui/src/components/plotNavigation.mjs';
 
 const x = Array.from({ length: 101 }, (_, i) => 10 + i);
@@ -50,9 +50,9 @@ assert.equal(manual.layout.yaxis.fixedrange, false);
 assert.equal(manual.layout.yaxis2.fixedrange, true);
 assert.deepEqual(buildRefinementView(plot, { xRange: [0, 50] }).layout.xaxis.range, [10, 60]);
 assert.deepEqual(buildRefinementView(plot, { xRange: [-50, 300] }).layout.xaxis.range, [10, 110]);
-// One 2θ title, under the lower panel.
+// One 2θ title and one row of 2θ tick labels, under the lower panel (it shares the 2θ axis).
 assert.equal(manual.layout.xaxis.title.text, '');
-assert.equal(manual.layout.xaxis.showticklabels, true);
+assert.equal(manual.layout.xaxis.showticklabels, false);
 // Bragg rows stay just below the fitted window.
 const rows = buildRefinementView(plot, { xRange: [60, 80], selection: { A: true } });
 assert(rows.data[1].y[0] < 10 && rows.data[1].y[0] > -50, rows.data[1].y[0]);
@@ -91,6 +91,17 @@ assert.deepEqual(wheelZoomRange([20, 60], 30, 0, full), [20, 60]);
 assert(near(panRange([20, 30], 5, full), [25, 35]));
 assert(near(panRange([20, 30], -50, full), [9.9, 19.9]));
 assert(near(panRange([90, 100], 50, full), [90.1, 100.1]));
+// Keys (the plot handle's zoomBy / panBy): about the window's centre, by a share of its width, clamped.
+assert(near(zoomRangeBy([20, 60], 0.5, full), [30, 50]));
+assert(near(zoomRangeBy([30, 50], 2, full), [20, 60]));
+assert(near(zoomRangeBy(null, 0.5, full), [32.45, 77.55])); // unzoomed: the measured range
+assert(near(zoomRangeBy([10, 20], 2, full), [9.9, 29.9])); // out at the edge: shifted back in
+assert(near(zoomRangeBy([20, 60], 10, full), full));
+assert.deepEqual(zoomRangeBy([20, 60], 0, full), [20, 60]); // no usable factor: unchanged
+assert(near(panRangeBy([20, 30], 0.5, full), [25, 35]));
+assert(near(panRangeBy([20, 30], -2, full), [9.9, 19.9]));
+assert(near(panRangeBy(null, 0.25, full), full));
+assert.deepEqual(panRangeBy([20, 30], NaN, full), [20, 30]);
 // Both panels get the same 2θ window.
 assert.deepEqual(xRangeUpdate([1, 2], { xaxis2: true }),
   { 'xaxis.range': [1, 2], 'xaxis.autorange': false, 'xaxis2.range': [1, 2], 'xaxis2.autorange': false });
@@ -126,8 +137,17 @@ assert(hovered[1].hovertemplate.includes('d %{customdata[4]:.4f} Å'));
 assert(hovered[2].hovertemplate.startsWith('2θ %{x:.4f}°<br>d %{customdata:.4f} Å'));
 assert.equal(hovered[3].customdata, undefined);
 assert.equal(addDSpacingHover(hovered, 0), hovered); // unknown wavelength: unchanged
+// A Bragg tick whose rows already carry the lattice d (five values) keeps its own hover; four values get d appended.
+const latticeD = { name: 'Bragg', meta: 'reflection', x: [30], y: [0], customdata: [[1, 1, 1, 50, 2.98]], hovertemplate: '(%{customdata[0]}) d %{customdata[4]:.4f} Å' };
+assert.equal(addDSpacingHover([latticeD], cu)[0], latticeD);
+const fourValues = addDSpacingHover([{ name: 'Bragg', meta: 'reflection', x: [30], y: [0], customdata: [[1, 1, 1, 50]], hovertemplate: '2θ %{x:.4f}°' }], cu)[0];
+assert.deepEqual(fourValues.customdata[0].slice(0, 4), [1, 1, 1, 50]);
+assert(Math.abs(fourValues.customdata[0][4] - dSpacing(30, cu)) < 1e-9);
+assert.equal(fourValues.hovertemplate, '2θ %{x:.4f}°<br>d %{customdata[4]:.4f} Å');
 const withMeta = buildRefinementView({ ...plot, layout: { ...plot.layout, meta: { wavelength_angstrom: cu } } });
-assert(withMeta.data[0].hovertemplate.includes('d %{customdata'));
+// Curves have no hover box (the readout strip shows 2θ, d and I); Bragg ticks keep theirs, with d.
+assert.equal(withMeta.data[0].hoverinfo, 'none');
+assert(withMeta.data[1].hovertemplate.includes('d %{customdata'));
 const traces = comparisonTraces([{ task_id: 1, name: 'a', angles: [28.443], intensities: [5], wavelength_angstrom: cu },
   { task_id: 2, name: 'b', angles: [28.443], intensities: [5] }]);
 assert(Math.abs(traces[0].customdata[0][1] - 3.1355) < 1e-3);

@@ -3,7 +3,8 @@
 The parsing is deliberately conservative: only a token that is *entirely* a number
 followed by a known unit (``300C``, ``60min``, ``0p5wt%``) is accepted, so chemical
 formulas such as ``Bi2O3-2MoO3`` never produce a variable. Tokens are separated by
-underscores, spaces and hyphens (``ZnO-500C-2h`` has the tokens ``ZnO``, ``500C``, ``2h``). The variable is used for
+underscores, spaces and hyphens (``ZnO-500C-2h`` has the tokens ``ZnO``, ``500C``, ``2h``); a hyphen
+after an underscore or space and directly before the number is its sign (``x_-20C`` is -20 °C). The variable is used for
 ordering and plotting only; it never influences the analysis itself.
 """
 
@@ -13,7 +14,9 @@ import re
 from pathlib import Path
 
 UNIT_PATTERN = r"(degC|°C|C|K|min|h|s|MPa|GPa|bar|wt%|mol%|at%|%|V|x)"
-_TOKEN_RE = re.compile(r"^(\d+(?:[.p]\d+)?)" + UNIT_PATTERN + r"$", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"^(-?\d+(?:[.p]\d+)?)" + UNIT_PATTERN + r"$", re.IGNORECASE)
+# A hyphen separates tokens unless it starts one and a digit follows ("x_-20C"; "ZnO-500C" and "a--8min" stay positive).
+_SEPARATOR_RE = re.compile(r"[_\s]+|(?<=[^_\s])-|-(?!\d)")
 _CANONICAL_UNITS = {
     "degc": "°C",
     "°c": "°C",
@@ -58,7 +61,7 @@ def _stem(filename: str) -> str:
 
 
 def _tokens(filename: str) -> list[str]:
-    return [token for token in re.split(r"[_\s-]+", _stem(filename)) if token != ""]
+    return [token for token in _SEPARATOR_RE.split(_stem(filename)) if token != ""]
 
 
 def parse_series_variables(filenames: list[str]) -> dict:

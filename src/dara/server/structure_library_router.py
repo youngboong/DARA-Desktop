@@ -75,14 +75,14 @@ def _overview(elements: list[str]) -> dict:
     data = library.load_packs()
     mp_enabled = known_phases.mp_configured()
 
-    def blocks(key, pack_ids, extra):
+    def blocks(key, pack_ids, extra, *, pack_mp=True):
         estimate = _memo(("estimate", key), ESTIMATE_TTL_S, lambda: library.estimate(pack_ids, extra, data))
         status = _memo(("status", key), STATUS_TTL_S, lambda: library.status(pack_ids, extra, data))
         return {"estimate": estimate, "status": status,
-                "remaining": library.remaining(estimate, status, data, mp_enabled=mp_enabled)}
+                "remaining": library.remaining(estimate, status, data, mp_enabled=mp_enabled and pack_mp)}
 
     packs = [{**{k: pack[k] for k in ("id", "name", "description", "elements")},
-              **blocks(pack["id"], [pack["id"]], ())} for pack in data["packs"]]
+              **blocks(pack["id"], [pack["id"]], (), pack_mp=pack.get("sources") != ["cod"])} for pack in data["packs"]]
     custom = None
     if elements:
         key = tuple(sorted(elements))

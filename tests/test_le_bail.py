@@ -142,7 +142,7 @@ def test_cautions_and_mass_balance(fit):
     details = _phase_refinement_details(fit)
     cautions = fit_cautions({"rwp": 1.6, "gof": 1.17}, details, None)
     relative = [c for c in cautions if c["code"] == "weights_relative"]
-    assert len(relative) == 1 and relative[0]["message"].startswith("Weight fractions exclude the Le Bail phase(s)")
+    assert len(relative) == 1 and relative[0]["message"].startswith("Relative wt% only (excludes Le Bail phase(s): ")
     assert not any(c["code"] == "refinement_failed" for c in cautions)
     extra = []
     block = _mass_balance_block([{"formula": "ZnO", "moles": 1}, {"formula": "Co3O4", "moles": 1}], "input",

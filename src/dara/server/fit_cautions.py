@@ -10,7 +10,7 @@ import logging
 import re
 import tempfile
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from html import unescape
 from pathlib import Path
 
@@ -32,6 +32,30 @@ def _display_name(name: str) -> str:
         return unescape(re.sub(r"<[^>]+>", "", phase_display_name(name)))
     except Exception:
         return str(name)
+
+
+def record_label(name) -> str | None:
+    """Database record of a reference as the phase list names it (``COD 9012051``,
+    ``MP mp-28226``, ``ICSD 51688``), or ``None``."""
+    from dara.structure_quality import reference_provenance
+
+    info = reference_provenance(str(name))
+    source, number = info.get("source"), info.get("database_id")
+    if not number or source not in {"cod", "mp", "icsd"}:
+        return None
+    return f"{'MP' if source == 'mp' else source.upper()} {number}"
+
+
+def entry_labels(names) -> dict[str, str]:
+    """``{name: label}`` for text: :func:`_display_name`, plus the database record for entries
+    that would read the same (same formula and space group): ``MnCr2O4, Fd-3m, MP mp-28226``."""
+    labels = {name: _display_name(name) for name in dict.fromkeys(names or [])}
+    shared = Counter(labels.values())
+    out = {}
+    for name, label in labels.items():
+        record = record_label(name) if shared[label] > 1 else None
+        out[name] = f"{label}, {record}" if record else label
+    return out
 
 
 def _number(value) -> float | None:
@@ -80,7 +104,7 @@ def lattice_cautions(cautions, phase_details) -> list[dict]:
             "lattice_undetermined",
             "warning",
             f"{_display_name(phase)}: undetermined lattice ({', '.join(parameters)}, "
-            "e.s.d. > 1%; singular refinement). Fit not adoptable.",
+            "e.s.d. > 1 %; singular refinement). Fit not adoptable.",
             phase,
         ))
     return kept
@@ -110,6 +134,10 @@ def fit_cautions(
     cautions: list[dict] = []
     gof = _number(fit_quality.get("gof"))
     rwp = _number(fit_quality.get("rwp"))
+    labels = entry_labels([*phase_details, *(phase_confidence or {})])
+
+    def label(phase):
+        return labels.get(phase) or _display_name(phase)
 
     reasons = []
     if gof is not None and gof < 1.0:
@@ -124,13 +152,13 @@ def fit_cautions(
         cautions.append(_caution("rexp_unreliable", "info", " ".join(reasons)))
 
     if (gof is not None and gof > POOR_GOF) or (rwp is not None and rwp > POOR_RWP):
-        rwp_text = f"{rwp:.1f}" if rwp is not None else "n/a"
+        rwp_text = f"{rwp:.2f} %" if rwp is not None else "n/a"
         gof_text = f"{gof:.2f}" if gof is not None else "n/a"
         cautions.append(
             _caution(
                 "poor_fit",
                 "warning",
-                f"High residuals (Rwp {rwp_text}%, GOF {gof_text}); inspect difference curve.",
+                f"High residuals (Rwp {rwp_text}, GOF {gof_text}); inspect difference curve.",
             )
         )
 
@@ -146,7 +174,7 @@ def fit_cautions(
                 _caution(
                     "insignificant_phase",
                     "warning",
-                    f"{_display_name(phase)}: {weight:.2f} wt%{esd_text}, < 2σ; "
+                    f"{label(phase)}: {weight:.2f} wt%{esd_text}, < 2σ; "
                     "phase presence unconfirmed.",
                     phase,
                 )
@@ -156,7 +184,7 @@ def fit_cautions(
                 _caution(
                     "insignificant_phase",
                     "warning",
-                    f"{_display_name(phase)}: {weight:.2f} wt%{esd_text}, "
+                    f"{label(phase)}: {weight:.2f} wt%{esd_text}, "
                     "< 1 wt% detection limit.",
                     phase,
                 )
@@ -169,20 +197,19 @@ def fit_cautions(
                 "weights_relative",
                 "info",
                 f"Relative wt% only (excludes Le Bail phase(s): "
-                f"{', '.join(_display_name(name) for name in le_bail)}).",
+                f"{', '.join(label(name) for name in le_bail)}).",
             )
         )
 
     for phase, details in phase_details.items():
         status = (details or {}).get("refinement_status")
         if isinstance(status, dict) and status.get("level") == "failed":
-            keys = ", ".join(sorted(status.get("undefined") or {}))
-            detail = f" ({keys} undefined)" if keys else ""
+            # the undefined refinement variables (engine names) are in the phase's refinement status
             cautions.append(
                 _caution(
                     "refinement_failed",
                     "warning",
-                    f"{_display_name(phase)}: refinement failed{detail}; weight fraction unreliable.",
+                    f"{label(phase)}: refinement failed; weight fraction unreliable.",
                     phase,
                 )
             )
@@ -194,7 +221,7 @@ def fit_cautions(
             cautions.append(
                 _caution(
                     "duplicate_phase", "warning",
-                    f"{_display_name(phase)}: {sibling.get('message')}", phase,
+                    f"{label(phase)}: {sibling.get('message')}", phase,
                 )
             )
         elif assessed.get("weight_flag") == "uncertain":
@@ -202,7 +229,7 @@ def fit_cautions(
                 _caution(
                     "weight_uncertain",
                     "warning",
-                    f"{_display_name(phase)}: weight fraction uncertain "
+                    f"{label(phase)}: weight fraction uncertain "
                     "(ambiguous identification or fixed lattice).",
                     phase,
                 )
@@ -217,7 +244,7 @@ def fit_cautions(
             _caution(
                 "lattice_at_bound",
                 "warning",
-                f"{_display_name(phase)}: lattice parameter {', '.join(parameters)} within 10% "
+                f"{label(phase)}: lattice parameter {', '.join(parameters)} within 10 % "
                 "of refinement bound; verify reference structure.",
                 phase,
             )
@@ -273,7 +300,7 @@ def _classified_missing_cautions(diagnostics: dict, classes: dict) -> list[dict]
                 "missing_peaks_remain",
                 "warning" if significant >= 3 else "info",
                 f"{significant} significant unexplained peak(s) "
-                f"(max {_largest_percent(diagnostics, 'significant'):.1f}% of strongest peak).",
+                f"(largest {_largest_percent(diagnostics, 'significant'):.1f} % of the strongest peak).",
             )
         )
     if minor >= 1:
@@ -282,7 +309,7 @@ def _classified_missing_cautions(diagnostics: dict, classes: dict) -> list[dict]
                 "minor_unexplained_peaks",
                 "info",
                 f"{minor} minor unexplained peak(s) "
-                f"(max {_largest_percent(diagnostics, 'minor'):.1f}% of strongest peak); "
+                f"(largest {_largest_percent(diagnostics, 'minor'):.1f} % of the strongest peak); "
                 "excluded from verdict."
                 + trace_hint_sentence(
                     diagnostics.get("trace_hints"),

@@ -763,7 +763,7 @@ def get_xrdml_metadata(xrd_dict: dict) -> dict:
 
     anode = _xml_text(tube.get("anodeMaterial"))
     k_alpha1 = _xml_float(wavelength.get("kAlpha1"))
-    known_wavelengths = {"Cu": 1.540598, "Co": 1.789010, "Cr": 2.289760, "Fe": 1.936042}
+    known_wavelengths = {"Cu": 1.540598, "Co": 1.789010, "Cr": 2.289760, "Fe": 1.936042, "Mo": 0.70930}
     radiation = None
     if anode:
         radiation = next(
@@ -1047,12 +1047,22 @@ def _load_rasx(file: Path | str) -> tuple[np.ndarray, np.ndarray, bytes, list[st
     if profile_data.shape[1] < 2:
         raise PatternFormatError(f"{name}: {profile_path} has fewer than two columns.")
 
-    # Extract angles (first column) and intensities (second column)
-    # Third column is attenuation, which we don't need for now
-    angles, intensities, _, warnings = _clean_pattern(
-        profile_data[:, 0], profile_data[:, 1], None, name
+    # Extract angles (first column) and intensities (second column).
+    # Third column in Rigaku RASX profiles is the attenuator coefficient.
+    warnings: list[str] = []
+    intensities = profile_data[:, 1]
+    if profile_data.shape[1] >= 3:
+        third = profile_data[:, 2]
+        if np.all(np.isfinite(third) & (third > 0)) and np.any(third != 1):
+            intensities = intensities * third
+            warnings.append(
+                "Applied Rigaku attenuator coefficients to "
+                f"{int(np.count_nonzero(third != 1))} point(s)."
+            )
+    angles, intensities, _, clean_warnings = _clean_pattern(
+        profile_data[:, 0], intensities, None, name
     )
-    return angles, intensities, content, warnings
+    return angles, intensities, content, warnings + clean_warnings
 
 
 def load_rasx(file: Path | str) -> tuple[tuple[np.ndarray, np.ndarray], bytes]:

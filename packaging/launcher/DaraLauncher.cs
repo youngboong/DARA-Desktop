@@ -81,12 +81,14 @@ namespace Dara.Desktop
         readonly Dictionary<string, string> pythonEnvironment = new Dictionary<string, string>();
 
         readonly Panel splash = new Panel();
+        readonly Panel accentStrip = new Panel();
         readonly Label title = new Label();
         readonly Label status = new Label();
         readonly ProgressBar progress = new ProgressBar();
         readonly TextBox details = new TextBox();
         readonly FlowLayoutPanel buttons = new FlowLayoutPanel();
         readonly Button retryButton = new Button();
+        readonly Button copyButton = new Button();
         readonly Button browserButton = new Button();
         readonly Button logButton = new Button();
         readonly Button closeButton = new Button();
@@ -97,6 +99,7 @@ namespace Dara.Desktop
         bool starting;
         bool closing;
         bool closeConfirmed;
+        bool checkingClose;
         bool serverReady;
         bool shownOnce;
         bool attachToRunningServer;
@@ -107,6 +110,8 @@ namespace Dara.Desktop
         string appUrl;
         string serverLog;
         string lastSaveFolder;
+        Rectangle normalBounds;
+        System.Windows.Forms.Timer copyFeedbackTimer;
         readonly StringBuilder serverOutput = new StringBuilder();
 
         public MainForm(bool forceKeyPrompt)
@@ -120,31 +125,36 @@ namespace Dara.Desktop
             // Bounds below are in 96-DPI units; WinForms scales them to the monitor DPI.
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.FromArgb(245, 248, 252);
+            BackColor = Color.FromArgb(247, 248, 245);   // #f7f8f5 (--dara-ground)
 
             webView.Dock = DockStyle.Fill;
             webView.DefaultBackgroundColor = BackColor;
             Controls.Add(webView);
 
             splash.Dock = DockStyle.Fill;
-            splash.Padding = new Padding(60, 50, 60, 30);
             splash.BackColor = BackColor;
-            title.Text = "Starting DARA…";
+            accentStrip.Dock = DockStyle.Top;
+            accentStrip.Height = 4;
+            accentStrip.BackColor = Color.FromArgb(36, 56, 46);   // #24382e (--dara-shell)
+            title.Text = "Starting DARA\u2026";
             title.Font = new Font("Segoe UI", 20f, FontStyle.Bold);
-            title.ForeColor = Color.FromArgb(29, 66, 69);
+            title.ForeColor = Color.FromArgb(36, 56, 46);   // #24382e
             title.AutoSize = true;
             title.Location = new Point(60, 50);
             status.Font = new Font("Segoe UI", 11f);
-            status.ForeColor = Color.FromArgb(23, 43, 77);
+            status.ForeColor = Color.FromArgb(74, 80, 76);   // #4a504c (--dara-text-secondary)
             status.AutoSize = false;
-            status.SetBounds(62, 105, 900, 50);
+            status.SetBounds(62, 105, 900, 52);
             status.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
             progress.Style = ProgressBarStyle.Marquee;
-            progress.SetBounds(62, 160, 420, 18);
+            progress.SetBounds(62, 165, 420, 18);
             details.Multiline = true;
             details.ReadOnly = true;
-            details.ScrollBars = ScrollBars.Both;
-            details.WordWrap = false;
+            details.BackColor = Color.White;
+            details.ForeColor = Color.FromArgb(28, 31, 29);   // #1c1f1d (--dara-text)
+            details.BorderStyle = BorderStyle.FixedSingle;
+            details.ScrollBars = ScrollBars.Vertical;
+            details.WordWrap = true;
             details.Font = new Font("Consolas", 9f);
             details.SetBounds(62, 195, 900, 360);
             details.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
@@ -153,31 +163,41 @@ namespace Dara.Desktop
             buttons.SetBounds(60, 570, 900, 45);
             buttons.Anchor = AnchorStyles.Left | AnchorStyles.Bottom | AnchorStyles.Right;
             buttons.Visible = false;
-            SetButton(retryButton, "Try again", delegate { StartDara(); });
-            SetButton(browserButton, "Open in browser", delegate { OpenExternal(appUrl); });
-            SetButton(logButton, "Open log folder", delegate { OpenLogFolder(); });
-            SetButton(closeButton, "Close", delegate { Close(); });
-            splash.Controls.AddRange(new Control[] { title, status, progress, details, buttons });
+            SetButton(retryButton, "Try again", delegate { StartDara(); }, true);
+            SetButton(copyButton, "Copy details", delegate { CopyDetails(); }, false);
+            SetButton(browserButton, "Open in browser", delegate { OpenExternal(appUrl); }, false);
+            SetButton(logButton, "Open log folder", delegate { OpenLogFolder(); }, false);
+            SetButton(closeButton, "Close", delegate { Close(); }, false);
+            splash.Controls.AddRange(new Control[] { accentStrip, title, status, progress, details, buttons });
             Controls.Add(splash);
             splash.BringToFront();
-            splash.Resize += delegate
-            {
-                int width = Math.Max(300, splash.ClientSize.Width - 2 * status.Left);
-                status.Width = width;
-                details.Width = width;
-                buttons.Width = width;
-                details.Height = Math.Max(80, splash.ClientSize.Height - details.Top - 2 * buttons.Height);
-                buttons.Top = details.Bottom + buttons.Height / 3;
-            };
+            splash.Resize += delegate { LayoutSplash(); };
             ResumeLayout(false);
         }
 
-        void SetButton(Button button, string text, EventHandler onClick)
+        void SetButton(Button button, string text, EventHandler onClick, bool primary)
         {
             button.Text = text;
             button.AutoSize = true;
-            button.Padding = new Padding(8, 3, 8, 3);
+            button.Padding = new Padding(12, 4, 12, 4);
+            button.Margin = new Padding(0, 0, 8, 0);
             button.Font = new Font("Segoe UI", 10f);
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 1;
+            if (primary)
+            {
+                button.BackColor = Color.FromArgb(63, 108, 143);   // #3f6c8f (--dara-accent)
+                button.ForeColor = Color.White;
+                button.FlatAppearance.BorderColor = Color.FromArgb(63, 108, 143);
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(45, 81, 112);   // #2d5170
+            }
+            else
+            {
+                button.BackColor = Color.White;
+                button.ForeColor = Color.FromArgb(28, 31, 29);   // #1c1f1d
+                button.FlatAppearance.BorderColor = Color.FromArgb(134, 140, 136);   // #868c88 (--dara-control-border)
+                button.FlatAppearance.MouseOverBackColor = Color.FromArgb(242, 244, 240);   // #f2f4f0
+            }
             button.Click += onClick;
             buttons.Controls.Add(button);
         }
@@ -189,11 +209,34 @@ namespace Dara.Desktop
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            // After DPI scaling: 90 % of the screen, at most about 1500 x 950 logical pixels.
-            var area = Screen.FromControl(this).WorkingArea;
-            float scale = DeviceDpi / 96f;
-            Size = new Size(Math.Min((int)(1500 * scale), area.Width * 9 / 10), Math.Min((int)(950 * scale), area.Height * 9 / 10));
-            CenterToScreen();
+            if (!LoadWindowState())
+            {
+                // After DPI scaling: 90 % of the screen, at most about 1500 x 950 logical pixels; maximize on compact screens.
+                var area = Screen.FromControl(this).WorkingArea;
+                float scale = DeviceDpi / 96f;
+                Size = new Size(Math.Min((int)(1500 * scale), area.Width * 9 / 10), Math.Min((int)(950 * scale), area.Height * 9 / 10));
+                CenterToScreen();
+                if (area.Width / scale <= 1440 || area.Height / scale <= 820)
+                    WindowState = FormWindowState.Maximized;
+            }
+        }
+
+        protected override void OnMove(EventArgs e)
+        {
+            base.OnMove(e);
+            TrackNormalBounds();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            TrackNormalBounds();
+        }
+
+        void TrackNormalBounds()
+        {
+            if (WindowState == FormWindowState.Normal && Bounds.Width >= MinimumSize.Width && Bounds.Height >= MinimumSize.Height)
+                normalBounds = Bounds;
         }
 
         protected override void OnShown(EventArgs e)
@@ -249,7 +292,10 @@ namespace Dara.Desktop
                 if (shownOnce || appUrl == null || starting) return;
                 if (!e.IsSuccess)
                 {
-                    ShowMessagePanel("DARA could not open", "The DARA page did not load (" + e.WebErrorStatus + ").", retryButton, logButton, closeButton);
+                    ShowMessagePanel("DARA could not open",
+                        "The DARA page did not load. Choose Try again, or open the log folder for details.",
+                        "WebView2 error: " + e.WebErrorStatus,
+                        retryButton, copyButton, logButton, closeButton);
                     return;
                 }
                 shownOnce = true;
@@ -319,6 +365,7 @@ namespace Dara.Desktop
                     OpenExternal(appUrl);
                     ShowMessagePanel("DARA is open in your web browser",
                         "Address: " + appUrl + "\r\nKeep this window open while you use DARA. Closing it stops DARA.",
+                        null,
                         browserButton, closeButton);
                     OfferLibraryResume();
                     return;
@@ -330,12 +377,12 @@ namespace Dara.Desktop
             catch (StartupException error)
             {
                 Log("Startup failed: " + error.Message + "\r\n" + error.Details);
-                if (!closing) ShowMessagePanel("DARA could not start", error.Message + "\r\n\r\n" + error.Details, retryButton, logButton, closeButton);
+                if (!closing) ShowMessagePanel("DARA could not start", error.Message, error.Details, retryButton, copyButton, logButton, closeButton);
             }
             catch (Exception error)
             {
                 Log("Startup failed: " + error);
-                if (!closing) ShowMessagePanel("DARA could not start", error.Message + "\r\n\r\n" + error, retryButton, logButton, closeButton);
+                if (!closing) ShowMessagePanel("DARA could not start", error.Message, error.ToString(), retryButton, copyButton, logButton, closeButton);
             }
             finally
             {
@@ -386,7 +433,7 @@ namespace Dara.Desktop
 
         // The installer leaves this file while the structure library it was asked to download is
         // incomplete (Finish later, network error). Its text is the custom element list, if any.
-        // The download itself runs in the server (Advanced > Structure library shows and stops it).
+        // The download itself runs in the server (Settings > Structure library shows and stops it).
         // After a resumed download failed (offline, for example) it asks at most once a day.
         async void OfferLibraryResume()
         {
@@ -403,28 +450,33 @@ namespace Dara.Desktop
                 try { File.WriteAllText(failed, DateTime.Today.ToString("yyyy-MM-dd")); } catch (Exception) { }
             };
             var answer = MessageBox.Show(this,
-                "The structure library download chosen during setup is not finished.\n\n" +
-                "Continue it now? It runs in the background while you use DARA; follow or stop it under Advanced > Structure library. " +
-                "If DARA is closed before it ends, DARA asks again next time.\n\n" +
-                "No: do not ask again (you can still download it there).",
+                "The structure library download from setup is incomplete.\n\n" +
+                "Resume it in the background now? You can check progress or cancel under Settings \u203a Structure library.\n\n" +
+                "Choose No to dismiss this reminder.",
                 "DARA - Structure library", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (answer != DialogResult.Yes) { TryDelete(marker); return; }
             string elements = "";
             try { elements = File.ReadAllText(marker).Trim(); } catch (IOException) { }
-            string selection = elements.Length > 0
-                ? "\"elements\":[\"" + string.Join("\",\"", elements.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)) + "\"]"
-                : "\"packs\":[\"recommended\"]";
-            bool mp = pythonEnvironment.ContainsKey("MP_API_KEY") || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MP_API_KEY"));
+            bool essentialsOnly = string.Equals(elements, "pack:essentials", StringComparison.OrdinalIgnoreCase);
+            string selection = essentialsOnly
+                ? "\"packs\":[\"essentials\"]"
+                : elements.Length > 0
+                    ? "\"elements\":[\"" + string.Join("\",\"", elements.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)) + "\"]"
+                    : "\"packs\":[\"recommended\"]";
+            bool mp = !essentialsOnly && (pythonEnvironment.ContainsKey("MP_API_KEY") || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MP_API_KEY")));
             string sources = mp ? "\"cod\",\"mp\"" : "\"cod\"";
             string url = appUrl;
             int code = await Task.Run(() => HttpPost(url + "api/structure-library/download", "{" + selection + ",\"sources\":[" + sources + "]}"));
-            Log("Structure library download resumed (HTTP " + code + ").");
+            Log(code > 0
+                ? "Structure library download resumed (HTTP " + code + ")."
+                : "Structure library download could not reach the local server.");
             if (code != 200 && code != 409)   // 409: a download is already running
             {
                 if (code == 400 || code == 422) TryDelete(marker);   // the server rejects this selection: asking again cannot help
                 else markFailed();
-                MessageBox.Show(this, "The structure library download could not be started (HTTP " + code + "). " +
-                    "Start it under Advanced > Structure library.", "DARA - Structure library");
+                string detail = code > 0 ? " (HTTP " + code + ")" : " (the local server did not respond)";
+                MessageBox.Show(this, "The structure library download could not be started" + detail + ". " +
+                    "Start it later under Settings \u203a Structure library.", "DARA - Structure library");
                 return;
             }
             var timer = new System.Windows.Forms.Timer();
@@ -562,8 +614,9 @@ namespace Dara.Desktop
             serverReady = false;
             Log("The DARA server stopped (exit code " + SafeExitCode(server) + ").");
             ShowMessagePanel("The DARA server stopped",
-                "The DARA server stopped unexpectedly. Choose Try again to restart it.\r\n\r\n" + ServerDiagnostics(),
-                retryButton, logButton, closeButton);
+                "The DARA server stopped unexpectedly. Choose Try again to restart it.",
+                ServerDiagnostics(),
+                retryButton, copyButton, logButton, closeButton);
         }
 
         string ServerDiagnostics()
@@ -691,25 +744,51 @@ namespace Dara.Desktop
                     {
                         string suggested = Path.GetFileName(e.ResultFilePath);
                         string extension = Path.GetExtension(suggested);
+                        string fallbackDir = Path.GetDirectoryName(e.ResultFilePath);
                         dialog.FileName = suggested;
-                        dialog.InitialDirectory = lastSaveFolder ?? Path.GetDirectoryName(e.ResultFilePath);
+                        dialog.InitialDirectory = (!string.IsNullOrEmpty(lastSaveFolder) && Directory.Exists(lastSaveFolder)) ? lastSaveFolder : fallbackDir;
                         dialog.Filter = extension.Length > 1
                             ? string.Format("{0} file (*{1})|*{1}|All files (*.*)|*.*", extension.Substring(1).ToUpperInvariant(), extension)
                             : "All files (*.*)|*.*";
                         dialog.OverwritePrompt = true;
                         if (dialog.ShowDialog(this) == DialogResult.OK)
                         {
-                            if (File.Exists(dialog.FileName)) File.Delete(dialog.FileName);   // the user confirmed replacing it
-                            e.ResultFilePath = dialog.FileName;
+                            string targetPath = dialog.FileName;
+                            bool replacing = File.Exists(targetPath);
+                            string downloadPath = replacing
+                                ? Path.Combine(Path.GetDirectoryName(targetPath),
+                                    Path.GetFileName(targetPath) + ".dara-part-" + Guid.NewGuid().ToString("N").Substring(0, 8))
+                                : targetPath;
+                            e.ResultFilePath = downloadPath;
                             e.Handled = true;   // no download flyout: the user picked the place
-                            lastSaveFolder = Path.GetDirectoryName(dialog.FileName);
+                            lastSaveFolder = Path.GetDirectoryName(targetPath);
+                            SaveWindowState();
                             var operation = e.DownloadOperation;
                             operation.StateChanged += delegate
                             {
                                 if (operation.State == CoreWebView2DownloadState.Interrupted)
-                                    MessageBox.Show(this, "Saving " + dialog.FileName + " failed: " + operation.InterruptReason, "DARA");
+                                {
+                                    if (replacing) TryDelete(downloadPath);
+                                    MessageBox.Show(this, "Saving " + targetPath + " failed: " + operation.InterruptReason, "DARA");
+                                }
                                 else if (operation.State == CoreWebView2DownloadState.Completed)
-                                    Log("Saved " + operation.ResultFilePath);
+                                {
+                                    if (replacing)
+                                    {
+                                        try
+                                        {
+                                            if (File.Exists(targetPath)) File.Replace(downloadPath, targetPath, null);
+                                            else File.Move(downloadPath, targetPath);
+                                        }
+                                        catch (Exception replaceError)
+                                        {
+                                            TryDelete(downloadPath);
+                                            MessageBox.Show(this, "Saving " + targetPath + " failed: " + replaceError.Message, "DARA");
+                                            return;
+                                        }
+                                    }
+                                    Log("Saved " + targetPath);
+                                }
                             };
                         }
                         else
@@ -730,35 +809,60 @@ namespace Dara.Desktop
             }));
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
+        protected override async void OnFormClosing(FormClosingEventArgs e)
         {
             if (!closeConfirmed && serverReady && server != null && !server.HasExited && e.CloseReason != CloseReason.WindowsShutDown)
             {
-                int active = ActiveAnalyses();
-                if (active > 0)
+                e.Cancel = true;
+                if (checkingClose) return;
+                checkingClose = true;
+                try
                 {
-                    var answer = MessageBox.Show(this,
-                        string.Format("{0} analysis task(s) are still running or waiting in the queue.\n\n" +
-                                      "Closing DARA stops them; they are marked as failed and can be run again later.\n\nClose DARA anyway?", active),
-                        "DARA - Analysis running", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-                    if (answer != DialogResult.Yes) { e.Cancel = true; return; }
+                    int active = await Task.Run(() => ActiveAnalyses());
+                    if (IsDisposed) return;
+                    if (active > 0)
+                    {
+                        string prompt = active == 1
+                            ? "1 analysis task is still running or waiting in the queue.\n\n" +
+                              "Closing DARA stops it; it is marked as failed and can be run again later.\n\nClose DARA anyway?"
+                            : string.Format("{0} analysis tasks are still running or waiting in the queue.\n\n" +
+                              "Closing DARA stops them; they are marked as failed and can be run again later.\n\nClose DARA anyway?", active);
+                        var answer = MessageBox.Show(this, prompt,
+                            "DARA - Analysis running", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                        if (answer != DialogResult.Yes) return;
+                    }
+                    else if (active < 0)
+                    {
+                        var answer = MessageBox.Show(this,
+                            "DARA could not check for running analyses.\n\n" +
+                            "Closing DARA stops any analysis that is running; it is marked as failed and can be run again later.\n\nClose anyway?",
+                            "DARA - Close", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                        if (answer != DialogResult.Yes) return;
+                    }
+                    closeConfirmed = true;
+                    closing = true;
+                    Close();
                 }
-                else if (active < 0)
+                finally
                 {
-                    var answer = MessageBox.Show(this,
-                        "DARA could not check for running analyses.\n\n" +
-                        "Closing DARA stops any analysis that is running; it is marked as failed and can be run again later.\n\nClose anyway?",
-                        "DARA - Close", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-                    if (answer != DialogResult.Yes) { e.Cancel = true; return; }
+                    checkingClose = false;
                 }
+                return;
             }
             closeConfirmed = true;
             closing = true;
+            SaveWindowState();
             base.OnFormClosing(e);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            if (copyFeedbackTimer != null)
+            {
+                copyFeedbackTimer.Stop();
+                copyFeedbackTimer.Dispose();
+                copyFeedbackTimer = null;
+            }
             StopServer();
             Log("DARA.exe closed.");
             base.OnFormClosed(e);
@@ -767,7 +871,7 @@ namespace Dara.Desktop
         // Queued and running tasks; -1 when the server did not answer in time or the answer is unreadable.
         int ActiveAnalyses()
         {
-            string body = HttpGet(appUrl + "api/tasks?limit=1&state=READY,RUNNING,CANCELLING", 3000);
+            string body = HttpGet(appUrl + "api/tasks?limit=1&state=READY,RUNNING,CANCELLING", 1500);
             if (body == null) return -1;
             var match = Regex.Match(body, "\"total_tasks\"\\s*:\\s*(\\d+)");
             return match.Success ? int.Parse(match.Groups[1].Value) : -1;
@@ -833,9 +937,28 @@ namespace Dara.Desktop
         // Helpers
         // ---------------------------------------------------------------------------------------
 
+        void LayoutSplash()
+        {
+            int width = Math.Max(300, splash.ClientSize.Width - 2 * status.Left);
+            status.Width = width;
+            details.Width = width;
+            buttons.Width = width;
+            if (details.Visible)
+            {
+                details.Top = status.Bottom + 12;
+                details.Height = Math.Max(80, splash.ClientSize.Height - details.Top - 2 * buttons.Height);
+                buttons.Top = details.Bottom + buttons.Height / 3;
+            }
+            else
+            {
+                buttons.Top = status.Bottom + 16;
+            }
+        }
+
         void ShowProgress(string heading, string text)
         {
             title.Text = heading;
+            status.ForeColor = Color.FromArgb(74, 80, 76);   // #4a504c
             status.Text = text;
             progress.Style = ProgressBarStyle.Marquee;
             progress.Visible = true;
@@ -843,19 +966,172 @@ namespace Dara.Desktop
             buttons.Visible = false;
             splash.Visible = true;
             splash.BringToFront();
+            LayoutSplash();
         }
 
-        void ShowMessagePanel(string heading, string text, params Button[] visibleButtons)
+        void ShowMessagePanel(string heading, string summary, string detailText, params Button[] visibleButtons)
         {
             title.Text = heading;
-            status.Text = "";
+            status.ForeColor = Color.FromArgb(28, 31, 29);   // #1c1f1d
+            status.Text = summary ?? "";
             progress.Visible = false;
-            details.Text = text;
-            details.Visible = true;
+            details.Text = detailText ?? "";
+            details.Visible = !string.IsNullOrEmpty(detailText);
+            copyButton.Text = "Copy details";
             foreach (Control button in buttons.Controls) button.Visible = Array.IndexOf(visibleButtons, button) >= 0;
             buttons.Visible = true;
             splash.Visible = true;
             splash.BringToFront();
+            LayoutSplash();
+        }
+
+        void CopyDetails()
+        {
+            string text = (title.Text + "\r\n" + status.Text + "\r\n\r\n" + details.Text).Trim();
+            if (text.Length == 0) return;
+            try
+            {
+                Clipboard.SetText(text);
+                copyButton.Text = "Copied";
+                if (copyFeedbackTimer != null)
+                {
+                    copyFeedbackTimer.Stop();
+                    copyFeedbackTimer.Dispose();
+                }
+                copyFeedbackTimer = new System.Windows.Forms.Timer();
+                copyFeedbackTimer.Interval = 2000;
+                copyFeedbackTimer.Tick += delegate
+                {
+                    if (copyFeedbackTimer != null)
+                    {
+                        copyFeedbackTimer.Stop();
+                        copyFeedbackTimer.Dispose();
+                        copyFeedbackTimer = null;
+                    }
+                    if (!IsDisposed) copyButton.Text = "Copy details";
+                };
+                copyFeedbackTimer.Start();
+            }
+            catch (Exception) { }
+        }
+
+        string WindowStatePath()
+        {
+            return Path.Combine(dataDir, "window.json");
+        }
+
+        bool LoadWindowState()
+        {
+            string path = WindowStatePath();
+            if (!File.Exists(path)) return false;
+            try
+            {
+                string json = File.ReadAllText(path, Encoding.UTF8);
+                var folderMatch = Regex.Match(json, "\"lastSaveFolder\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+                if (folderMatch.Success)
+                {
+                    string folder = UnescapeJson(folderMatch.Groups[1].Value);
+                    if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder)) lastSaveFolder = folder;
+                }
+                var xMatch = Regex.Match(json, "\"x\"\\s*:\\s*(-?\\d+)");
+                var yMatch = Regex.Match(json, "\"y\"\\s*:\\s*(-?\\d+)");
+                var wMatch = Regex.Match(json, "\"width\"\\s*:\\s*(\\d+)");
+                var hMatch = Regex.Match(json, "\"height\"\\s*:\\s*(\\d+)");
+                if (!xMatch.Success || !yMatch.Success || !wMatch.Success || !hMatch.Success) return false;
+                int x = int.Parse(xMatch.Groups[1].Value);
+                int y = int.Parse(yMatch.Groups[1].Value);
+                int width = int.Parse(wMatch.Groups[1].Value);
+                int height = int.Parse(hMatch.Groups[1].Value);
+                if (width < MinimumSize.Width || height < MinimumSize.Height) return false;
+                var rect = new Rectangle(x, y, width, height);
+                bool onScreen = false;
+                foreach (var screen in Screen.AllScreens)
+                {
+                    var inter = Rectangle.Intersect(screen.WorkingArea, rect);
+                    if (inter.Width >= 100 && inter.Height >= 80) { onScreen = true; break; }
+                }
+                if (!onScreen) return false;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = rect;
+                normalBounds = rect;
+                if (Regex.IsMatch(json, "\"windowState\"\\s*:\\s*\"Maximized\""))
+                    WindowState = FormWindowState.Maximized;
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        void SaveWindowState()
+        {
+            string path = WindowStatePath();
+            string tmp = path + ".tmp";
+            try
+            {
+                Directory.CreateDirectory(dataDir);
+                Rectangle rect = WindowState == FormWindowState.Normal
+                    ? Bounds
+                    : (!normalBounds.IsEmpty ? normalBounds : RestoreBounds);
+                if (rect.Width < MinimumSize.Width || rect.Height < MinimumSize.Height) return;
+                string state = WindowState == FormWindowState.Maximized ? "Maximized" : "Normal";
+                var sb = new StringBuilder();
+                sb.Append("{\r\n");
+                sb.Append(string.Format("  \"x\": {0},\r\n", rect.X));
+                sb.Append(string.Format("  \"y\": {0},\r\n", rect.Y));
+                sb.Append(string.Format("  \"width\": {0},\r\n", rect.Width));
+                sb.Append(string.Format("  \"height\": {0},\r\n", rect.Height));
+                sb.Append(string.Format("  \"windowState\": \"{0}\",\r\n", state));
+                sb.Append(string.Format("  \"lastSaveFolder\": {0}\r\n",
+                    string.IsNullOrEmpty(lastSaveFolder) ? "null" : "\"" + EscapeJson(lastSaveFolder) + "\""));
+                sb.Append("}\r\n");
+                File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+            }
+            catch (Exception)
+            {
+                TryDelete(tmp);
+            }
+        }
+
+        static string EscapeJson(string value)
+        {
+            var sb = new StringBuilder(value.Length + 8);
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c == '\\') sb.Append("\\\\");
+                else if (c == '"') sb.Append("\\\"");
+                else if (c == '\r') sb.Append("\\r");
+                else if (c == '\n') sb.Append("\\n");
+                else if (c == '\t') sb.Append("\\t");
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        static string UnescapeJson(string value)
+        {
+            var sb = new StringBuilder(value.Length);
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c == '\\' && i + 1 < value.Length)
+                {
+                    char next = value[++i];
+                    if (next == 'r') sb.Append('\r');
+                    else if (next == 'n') sb.Append('\n');
+                    else if (next == 't') sb.Append('\t');
+                    else sb.Append(next);
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
         }
 
         void OpenLogFolder()

@@ -51,6 +51,9 @@ class ASGIClient:
     def post(self, url, json=None):
         return self.request("POST", url, json)
 
+    def delete(self, url):
+        return self.request("DELETE", url)
+
 
 @pytest.fixture
 def client():
@@ -291,6 +294,18 @@ def test_list_groups_series_newest_first(populated, client):
     assert body["series"][0]["unit"] is None and body["series"][0]["n_completed"] == 1
 
 
+def test_list_counts_failed_and_cancelled_members(populated, client):
+    base = datetime(2026, 5, 1, 12, tzinfo=timezone.utc)
+    with _store(populated) as store:
+        for uuid, index, status, order, value in (("u7", 7, "FIZZLED", 3, 900), ("u8", 8, "CANCELLED", 4, 1000)):
+            store.update({"uuid": uuid, "index": index, "status": status, "submitted_time": base,
+                          "job": {"name": f"a_{value}C.xy", "metadata": {"series": _series("s1", "Anneal", order, 5, value)}}})
+    rows = {item["series_id"]: item for item in client.get("/api/series").json()["series"]}
+    # a running (s1) or queued (s2) member is neither completed nor failed: the list keeps polling
+    assert (rows["s1"]["n_tasks"], rows["s1"]["n_completed"], rows["s1"]["n_failed"]) == (5, 2, 2)
+    assert (rows["s2"]["n_tasks"], rows["s2"]["n_completed"], rows["s2"]["n_failed"]) == (2, 1, 0)
+
+
 def test_detail_sorted_by_order_and_stale_summary_refreshed(populated, client, monkeypatch):
     calls = []
 
@@ -335,12 +350,15 @@ def test_detail_items_carry_the_list_row_fields(populated, client, monkeypatch):
     with _store(populated) as store:
         record = store.query_one({"index": 1})
         record["job"]["metadata"]["submission_settings"] = {"sample": "Anneal 500"}
+        record["job"]["metadata"]["series"].update(handoff="seeded", seed_task=2)  # as the worker stores them
         record.update({"user": "amy", "review": {"selection": "version:2"}})
         store.update(record)
     items = {item["task_id"]: item for item in client.get("/api/series/s1").json()["items"]}
     assert items[1]["sample"] == "Anneal 500" and items[1]["user"] == "amy" and items[1]["adopted"] == "version:2"
     assert items[1]["created_on"].startswith("2026-05-01") and items[1]["error_summary"] is None
     assert items[2]["sample"] is None and items[3]["progress"] is None
+    assert (items[1]["handoff"], items[1]["seed_task"]) == ("seeded", 2)
+    assert (items[2]["handoff"], items[2]["seed_task"]) == (None, None)  # first member: nothing handed over
 
 
 # --- stacked-pattern figure -----------------------------------------------------------------
@@ -396,11 +414,19 @@ def figure_series(populated, monkeypatch):
 def test_figure_options_list_completed_tasks_in_order_and_the_phase_union(figure_series, client):
     body = client.get("/api/series/s1/figure-options").json()
     assert [task["task_id"] for task in body["tasks"]] == [2, 1]  # series order; the running task 3 is left out
-    assert [task["label"] for task in body["tasks"]] == ["300C", "500C"]  # the part of the file names that differs
+    assert [task["label"] for task in body["tasks"]] == ["300 °C", "500 °C"]  # the variable, as the series table writes it
     assert [phase["key"] for phase in body["phases"]] == ["ZnO_186_(cod_1)-0", "Fe2O3_167_(cod_2)-0"]
     assert body["phases"][0]["tasks"] == [2, 1] and body["phases"][1]["max_weight_percent"] == 10.0
     assert "COD" not in body["phases"][0]["label"] and all(phase["default"] for phase in body["phases"])
     assert client.get("/api/series/nope/figure-options").status_code == 404
+    with _store(figure_series) as store:  # a sample name wins; without a variable the file name's own part is left
+        first, second = store.query_one({"index": 2}), store.query_one({"index": 1})
+        first["job"]["metadata"]["submission_settings"] = {"sample": "As prepared"}
+        second["job"]["metadata"]["series"]["variable"] = None
+        store.update(first)
+        store.update(second)
+    labels = [task["label"] for task in client.get("/api/series/s1/figure-options").json()["tasks"]]
+    assert labels == ["As prepared", "a_500C"]
 
 
 def test_series_figure_renders_the_selection(figure_series, client):
@@ -408,13 +434,13 @@ def test_series_figure_renders_the_selection(figure_series, client):
     assert svg.status_code == 200 and svg.headers["content-type"] == "image/svg+xml"
     assert 'inline; filename="dara_series_Anneal_patterns_170mm.svg"' in svg.headers["content-disposition"]
     text = svg.content.decode()
-    assert "300C" in text and "500C" in text and "a_300C" not in text and "Zincite" in text and "Intensity (a.u.)" in text
+    assert "300 °C" in text and "500 °C" in text and "a_300C" not in text and "Zincite" in text and "Intensity (a.u.)" in text
     assert "COD" not in text  # the database record is never in the figure
     one = client.get("/api/series/s1/figure.svg?tasks=1&phases=&download=true")
     assert one.status_code == 200 and "attachment" in one.headers["content-disposition"]
     assert "a_300C" not in one.content.decode() and "Zincite" not in one.content.decode()
     named = client.get('/api/series/s1/figure.svg?labels={"1":"Annealed 500 °C"}')
-    assert named.status_code == 200 and "Annealed 500" in named.content.decode() and "300C" in named.content.decode()
+    assert named.status_code == 200 and "Annealed 500" in named.content.decode() and "300 °C" in named.content.decode()
     assert client.get("/api/series/s1/figure.svg?labels=[1]").status_code == 422
     png = client.get("/api/series/s1/figure.png?width_mm=85&dpi=100&normalize=true")
     assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
@@ -434,6 +460,19 @@ def test_series_figure_styles(figure_series, client):
         assert client.get(f"/api/series/s1/figure.svg?{bad}").status_code == 422
 
 
+def test_series_figure_two_theta_window_crops_and_validates(figure_series, client):
+    opts = client.get("/api/series/s1/figure-options").json()
+    assert opts["two_theta_bounds"] == [20.0, 60.0]
+    full = client.get("/api/series/s1/figure.svg").content
+    cropped = client.get("/api/series/s1/figure.svg?tmin=30&tmax=40&normalize=true")
+    assert cropped.status_code == 200
+    assert "_30-40deg.svg" in cropped.headers["content-disposition"]
+    assert cropped.content != full
+    # Cropping outside or inverted returns 422, never 500.
+    assert client.get("/api/series/s1/figure.svg?tmin=40&tmax=30").status_code == 422
+    assert client.get("/api/series/s1/figure.svg?tmin=70&tmax=80").status_code == 422
+
+
 def test_short_labels_keep_only_the_part_that_differs():
     from dara.server.series_router import short_labels
 
@@ -441,6 +480,17 @@ def test_short_labels_keep_only_the_part_that_differs():
     assert short_labels(["CoO-ZnO_900C_60min", "CoO-ZnO_1000C_60min", "CoO-ZnO_1100C_60min"]) == ["900C", "1000C", "1100C"]
     assert short_labels(["sample_a", "sample_a"]) == ["sample_a", "sample_a"]  # nothing differs: names kept whole
     assert short_labels(["only one"]) == ["only one"]
+    # an amount keeps its formula: the cut after the shared "V2O5_" would leave "0p8011-ZrO2_0p2012"
+    assert short_labels(["V2O5_0p8011-ZrO2_0p2012--8min", "V2O5_0p6003-ZrO2_0p4001--8min"]) == [
+        "V2O5_0p8011-ZrO2_0p2012", "V2O5_0p6003-ZrO2_0p4001"]
+    assert short_labels(["V2O5_0p8-ZrO2_0p20", "V2O5_0p8-ZrO2_0p25"]) == ["ZrO2_0p20", "ZrO2_0p25"]
+    assert short_labels(["LFP_300", "LFP_400"]) == ["300", "400"]  # no formula before the number: cut as before
+    assert short_labels(["ZnO_1", "ZnO_1"]) == ["ZnO_1", "ZnO_1"]
+    # the point of a decimal number is not a separator: "0" and "1" would be other values
+    assert short_labels(["NCM_0.5", "NCM_1.5"]) == ["0.5", "1.5"]
+    assert short_labels(["V2O5_0.8011-ZrO2_0.2012", "V2O5_0.5025-ZrO2_0.4990"]) == [
+        "V2O5_0.8011-ZrO2_0.2012", "V2O5_0.5025-ZrO2_0.4990"]
+    assert short_labels(["scan.001", "scan.002"]) == ["001", "002"]  # any other point still separates
 
 
 def test_jobs_are_built_off_the_event_loop_in_file_order(fake, monkeypatch):
@@ -455,3 +505,115 @@ def test_jobs_are_built_off_the_event_loop_in_file_order(fake, monkeypatch):
     _submit(["b.xy", "a.xy"], grouped=False)
     assert threads and threading.main_thread() not in threads
     assert [name for name, _, _ in fake.built] == ["b.xy", "a.xy"]
+
+
+def test_submit_series_optional_user_uses_resolve_user(fake, monkeypatch):
+    monkeypatch.setattr(series_router, "resolve_user", lambda u: (u or "").strip() or "lab-default")
+    body = _submit(["ZnO_300C.xy", "ZnO_500C.xy"], user="")
+    assert len(body["task_ids"]) == 2
+    assert all(user == "lab-default" for _, user in fake.queued)
+
+    fake.queued.clear()
+    ungrouped = _submit(["a.xy", "b.xy"], grouped=False, series_name="", user="  ")
+    assert len(ungrouped["task_ids"]) == 2
+    assert all(user == "lab-default" for _, user in fake.queued)
+
+
+def test_series_cancel_retry_and_delete_endpoints(tmp_path, monkeypatch, client):
+    from uuid import uuid4
+    from dara.server import api_router
+    from dara.server.task_control_router import task_directory
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+    monkeypatch.setattr(series_router, "get_worker_store", lambda: api_router.get_worker_store())
+
+    u1, u2, u3, u4 = (str(uuid4()) for _ in range(4))
+    base = datetime(2026, 5, 1, 12, tzinfo=timezone.utc)
+    records = [
+        {"uuid": u1, "index": 1, "status": "COMPLETED", "submitted_time": base,
+         "job": {"name": "a_300C.xy", "metadata": {"series": _series("s9", "Ramp", 0, 4, 300)}},
+         "summary": {"schema": SUMMARY_SCHEMA, "best_rwp": 4.0, "gof": 1.2, "phases": []}},
+        {"uuid": u2, "index": 2, "status": "RUNNING", "submitted_time": base, "start_time": base,
+         "job": {"name": "a_500C.xy", "metadata": {"series": {
+             **_series("s9", "Ramp", 1, 4, 500), "sequential": True, "prev_uuid": u1}}}},
+        {"uuid": u3, "index": 3, "status": "READY", "submitted_time": base,
+         "job": {"name": "a_700C.xy", "metadata": {"series": {
+             **_series("s9", "Ramp", 2, 4, 700), "sequential": True, "prev_uuid": u2}}}},
+        {"uuid": u4, "index": 4, "status": "FIZZLED", "submitted_time": base,
+         "start_time": base, "end_time": base, "error": "boom", "auto_retries": 2,
+         "summary": {"schema": SUMMARY_SCHEMA},
+         "job": {"name": "a_900C.xy", "metadata": {"series": {
+             **_series("s9", "Ramp", 3, 4, 900), "sequential": True, "prev_uuid": u3,
+             "handoff": "fallback", "seed_task": 3, "fallback_from_sequential": True}}}},
+    ]
+    with api_router.get_worker_store() as store:
+        for rec in records:
+            store.update(rec)
+
+    # 404 checks
+    assert client.post("/api/series/missing/cancel").status_code == 404
+    assert client.post("/api/series/missing/retry").status_code == 404
+    assert client.delete("/api/series/missing").status_code == 404
+
+    # Cancel: READY cancelled before RUNNING -> CANCELLING
+    cancel_res = client.post("/api/series/s9/cancel")
+    assert cancel_res.status_code == 200
+    assert cancel_res.json() == {"series_id": "s9", "cancelled": [3], "stopping": [2]}
+    assert (task_directory(u3) / "cancel.requested").is_file()
+    assert (task_directory(u2) / "cancel.requested").is_file()
+    with api_router.get_worker_store() as store:
+        assert store.query_one({"index": 3})["status"] == "CANCELLED"
+        assert store.query_one({"index": 2})["status"] == "CANCELLING"
+        assert store.query_one({"index": 1})["status"] == "COMPLETED"
+
+    # Delete refuses while any task is active (2 is CANCELLING)
+    del_active = client.delete("/api/series/s9")
+    assert del_active.status_code == 409
+    assert "Stop active tasks" in del_active.json()["detail"]
+
+    # Create progress.json and cancel.requested on FIZZLED u4 and CANCELLED u3
+    for u in (u3, u4):
+        d = task_directory(u)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "cancel.requested").touch()
+        (d / "progress.json").write_text('{"stage": "x"}', encoding="utf-8")
+
+    # Retry default (include_cancelled=False): resets u4 in-place, leaves u3 CANCELLED
+    retry_res = client.post("/api/series/s9/retry")
+    assert retry_res.status_code == 200
+    assert retry_res.json() == {"series_id": "s9", "retried": [4]}
+    with api_router.get_worker_store() as store:
+        r4 = store.query_one({"index": 4})
+        assert r4["status"] == "READY"
+        assert r4["error"] is None and r4["start_time"] is None and r4["end_time"] is None and r4["summary"] is None
+        assert r4["auto_retries"] == 0
+        s4 = r4["job"]["metadata"]["series"]
+        assert s4["order"] == 3 and s4["prev_uuid"] == u3
+        assert "handoff" not in s4 and "seed_task" not in s4 and "fallback_from_sequential" not in s4
+        assert store.query_one({"index": 3})["status"] == "CANCELLED"
+    assert not (task_directory(u4) / "cancel.requested").exists()
+    assert not (task_directory(u4) / "progress.json").exists()
+
+    # Now no FIZZLED tasks remain -> 409 with include_cancelled=False
+    assert client.post("/api/series/s9/retry").status_code == 409
+
+    # Retry with include_cancelled=True resets u3
+    retry_cancelled = client.post("/api/series/s9/retry", {"include_cancelled": True})
+    assert retry_cancelled.status_code == 200
+    assert retry_cancelled.json() == {"series_id": "s9", "retried": [3]}
+    assert not (task_directory(u3) / "cancel.requested").exists()
+    assert not (task_directory(u3) / "progress.json").exists()
+
+    # Mark all members terminal -> DELETE /api/series/s9 deletes everything
+    with api_router.get_worker_store() as store:
+        for idx in (2, 3, 4):
+            rec = store.query_one({"index": idx})
+            rec["status"] = "CANCELLED"
+            store.update(rec)
+    del_res = client.delete("/api/series/s9")
+    assert del_res.status_code == 200
+    assert del_res.json() == {"message": "deleted", "series_id": "s9", "deleted": [1, 2, 3, 4]}
+    with api_router.get_worker_store() as store:
+        assert list(store.query({"job.metadata.series.id": "s9"})) == []
+    for u in (u2, u3, u4):
+        assert not task_directory(u).exists()

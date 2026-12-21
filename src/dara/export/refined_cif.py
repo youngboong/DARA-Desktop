@@ -300,18 +300,21 @@ def _write_structure(name, structure, refinement, phase, meta, *, from_reference
 def phase_structure(name, refinement, reference_cif=None, meta=None):
     """``(structure, from_reference)`` of phase ``name``; ``ValueError`` carries the reason.
 
-    The refined structure comes from the listing (the reference lattice fills the keys of a
-    fixed lattice). When that fails and the lattice was held fixed, the reference structure
-    is returned as is (``from_reference=True``).
+    The refined structure comes from the listing (the reference's standardized conventional
+    cell, the one BGMN held, fills the keys of a fixed lattice). When that fails and the lattice
+    was held fixed, the reference structure is returned as is (``from_reference=True``).
     """
+    from dara.utils import standardized_lattice
+
     phases = getattr(getattr(refinement, "lst_data", None), "phases_results", None) or {}
     phase = phases.get(name)
     reference = _reference_structure(reference_cif)
     fallback = None
     if reference is not None:
+        cell = standardized_lattice(reference)  # the listing's sites sit in this cell, not in a primitive one
         fallback = {
-            **dict(zip(("a", "b", "c"), reference.lattice.abc)),
-            **dict(zip(("alpha", "beta", "gamma"), reference.lattice.angles)),
+            **dict(zip(("a", "b", "c"), cell.abc)),
+            **dict(zip(("alpha", "beta", "gamma"), cell.angles)),
         }
     try:
         getter = getattr(phase, "get_structure", None)

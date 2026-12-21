@@ -25,7 +25,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from dara.miller import hkl_text
+
 KEYS = ("a", "b", "c", "alpha", "beta", "gamma")
+SHOWN_NAMES = {"alpha": "α", "beta": "β", "gamma": "γ", "zero": "zero shift", "displacement": "specimen displacement"}
 OUTLIER_FACTOR = 3.0  # one pass: |Δ2θ| > 3 × r.m.s. ...
 OUTLIER_MIN_DEG = 0.05  # ... and > 0.05° is removed
 SAME_D_RELATIVE = 1e-5  # reflections whose d differ less than this share one position
@@ -132,30 +135,36 @@ def displacement_shift(two_theta, value, radius_mm):
     return -np.degrees(2 * ratio * np.cos(np.radians(np.asarray(two_theta, dtype=float) / 2)))
 
 
+def _shown(names) -> str:
+    """Parameter names as the cell table writes them (β, zero shift), for the refusal messages."""
+    return ", ".join(SHOWN_NAMES.get(name, name) for name in names)
+
+
 def _least_squares(names, x0, model, observed, sigma, extra=2):
     """Weighted non-linear least squares; ``(values, covariance, calculated)``.
 
-    Refused when there are fewer observations than parameters + ``extra`` or a parameter is
-    not determined (design matrix singular)."""
+    Refused when there are fewer observations than parameters + ``extra``, a reflection has no
+    position at the start values (beyond 2θ = 180°) or a parameter is not determined (design
+    matrix singular)."""
     from scipy.optimize import least_squares
 
     n, p = len(observed), len(names)
     if n < p + extra:
         raise CellRefinementError(
             f"{n} usable peak{'s' if n != 1 else ''} for {p} parameter{'s' if p != 1 else ''} "
-            f"({', '.join(names)}); at least {p + extra} are needed")
+            f"({_shown(names)}); at least {p + extra} are needed")
+    if not np.all(np.isfinite(model(np.asarray(x0, float)))):
+        raise CellRefinementError("The cell places some of these peaks beyond 2θ = 180°")
     fit = least_squares(lambda x: (observed - model(x)) / sigma, np.asarray(x0, float), method="lm", x_scale="jac")
     jac = fit.jac
     norms = np.linalg.norm(jac, axis=0)
     missing = [name for name, norm in zip(names, norms) if not norm > 1e-9 * max(norms.max(), 1e-300)]
     if missing:
         raise CellRefinementError(
-            f"The peaks do not determine {', '.join(missing)} (for example only hk0 reflections for c); "
-            "the design matrix is singular")
+            f"These peaks do not determine parameter{'s' if len(missing) > 1 else ''} {_shown(missing)}")
     scaled = jac / norms
     if np.linalg.cond(scaled.T @ scaled) > 1e12:
-        raise CellRefinementError(f"The parameters {', '.join(names)} are not independent for these peaks "
-                                  "(the design matrix is singular)")
+        raise CellRefinementError(f"The parameters {_shown(names)} are not independent for these peaks")
     chi2 = float(np.sum(fit.fun**2)) / (n - p)
     covariance = chi2 * np.linalg.inv(jac.T @ jac)
     return fit.x, covariance, model(fit.x)
@@ -336,10 +345,10 @@ def select_peaks(rows: list[dict], reflections: list[dict], phase: str) -> list[
                                                                  or abs(r["d_angstrom"] - d) > SAME_D_RELATIVE * d)]
         if foreign:
             entry.update(used=False, reason=f"overlaps {foreign[0].get('phase_label') or foreign[0]['phase']} "
-                                            f"{foreign[0]['h']} {foreign[0]['k']} {foreign[0]['l']}")
+                                            f"{hkl_text((foreign[0]['h'], foreign[0]['k'], foreign[0]['l']))}")
         elif split:
             entry.update(used=False, reason="overlapping reflections of this phase with different d: "
-                         + ", ".join(f"{r['h']} {r['k']} {r['l']}" for r in [nearest, *split]))
+                         + ", ".join(hkl_text((r['h'], r['k'], r['l'])) for r in [nearest, *split]))
     for entry in selected:  # one observed peak per reflection: the closest
         if not entry["used"]:
             continue

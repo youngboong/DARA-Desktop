@@ -2,12 +2,15 @@
 // a page with unsaved work registers a warning here and the header asks before leaving.
 
 let guard = null;
-let guardPath = null; // the page that registered it: Back within it (the search-match view) is its own
+let guardPath = null; // the page that registered it: Back within it (the search-match view, the fit workspace) is its own
+
+// A page is its path and the item it shows (`/task/?id=7`): Back from one task to another leaves the page.
+const pageOf = location => `${location.pathname}?${new URLSearchParams(location.search || '').get('id') ?? ''}`;
 
 /** Registers `warning()` (text, or null when nothing would be lost); returns the unregister function. */
 export function setLeaveGuard(warning) {
   guard = warning;
-  guardPath = typeof window === 'undefined' ? null : window.location.pathname;
+  guardPath = typeof window === 'undefined' ? null : pageOf(window.location);
   return () => { if (guard === warning) guard = null; };
 }
 
@@ -15,21 +18,46 @@ export function setLeaveGuard(warning) {
 export const leaveWarning = () => (guard ? guard() || null : null);
 
 /**
- * The browser's Back (or Forward) to another page of the app is a route change too. Installed
- * before the router listens (gatsby-browser.js), this listener hides such a step from the router
- * while a page holds unsaved work: the page steps forward again (also hidden, so it is not
- * mounted afresh) and `ask(text, leave)` asks; `leave()` calls `go(address)` to go on.
+ * The browser's Back or Forward to another page of the app is a route change too. Installed before
+ * the router listens (gatsby-browser.js), this listener stamps a monotonic `daraIndex` on every
+ * history state so it knows the direction and size of a popstate step: while a page holds unsaved
+ * work it steps back (`go(-step)`, hidden from the router so the page is not remounted) and calls
+ * `ask(text, leave)`; `leave()` replays `go(step)` and lets that popstate reach the router.
  */
-export function guardHistory(ask, go) {
+export function guardHistory(ask) {
+  const { history } = window;
+  const withIndex = (state, i) => (state && typeof state === 'object' && !Array.isArray(state) ? { ...state, daraIndex: i } : { daraIndex: i });
+  let index = typeof history.state?.daraIndex === 'number' ? history.state.daraIndex : Math.max(0, (history.length || 1) - 1);
+  if (typeof history.replaceState === 'function') {
+    const origReplace = history.replaceState.bind(history);
+    if (typeof history.state?.daraIndex !== 'number') origReplace(withIndex(history.state, index), '');
+    history.replaceState = (state, ...rest) => origReplace(withIndex(state, index), ...rest);
+  }
+  if (typeof history.pushState === 'function') {
+    const origPush = history.pushState.bind(history);
+    history.pushState = (state, ...rest) => {
+      index += 1;
+      return origPush(withIndex(state, index), ...rest);
+    };
+  }
   let restoring = false;
+  let passing = false;
   window.addEventListener('popstate', event => {
+    const next = event?.state?.daraIndex ?? history.state?.daraIndex;
+    const prev = index;
+    if (typeof next === 'number') index = next;
     if (restoring) { restoring = false; event.stopImmediatePropagation(); return; }
+    if (passing) { passing = false; return; }
     const warning = leaveWarning();
-    if (!warning || window.location.pathname === guardPath) return;
+    if (!warning || pageOf(window.location) === guardPath) return;
     event.stopImmediatePropagation();
-    const target = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    // Fall back to Back (-1 -> restore with go(1)) for an unindexed history entry.
+    const step = typeof next === 'number' && next !== prev ? next - prev : -1;
     restoring = true;
-    window.history.go(1);
-    ask(warning, () => go(target));
+    history.go(-step);
+    ask(warning, () => {
+      passing = true;
+      history.go(step);
+    });
   });
 }

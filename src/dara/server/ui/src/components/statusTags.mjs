@@ -3,10 +3,10 @@
 export const STATUS_TAGS = {
   failed: { text: 'Refinement failed', tone: 'fail' },
   uncertain: { text: 'Uncertain amount', tone: 'review' },
-  at_limit: { text: 'at limit', tone: 'review' },
-  fixed: { text: 'fixed (DB)', tone: 'neutral' },
-  indicative: { text: 'indicative', tone: 'info' },
-  not_resolvable: { text: 'not resolvable', tone: 'neutral' },
+  at_limit: { text: 'At limit', tone: 'review' },
+  fixed: { text: 'Fixed (DB)', tone: 'neutral' },
+  indicative: { text: 'Indicative', tone: 'info' },
+  not_resolvable: { text: 'Not resolvable', tone: 'neutral' },
 };
 
 /**

@@ -158,6 +158,8 @@ def test_methods_paragraph_and_references(plain):
     for token in ("BGMN 4.2.23", "DARA", "Aeris-fds-Pixcel1d-Medipix3", "λ = 1.540598 Å", "Cu Kα"):
         assert token in methods
     assert "zero-point error was fixed at zero" in methods
+    # plain words: the methods name the program (BGMN), not its variables (T22)
+    assert "the background, and the specimen displacement were refined" in methods and "EPS2" not in html
     references = html.split("<h2>6. References</h2>")[1]
     assert references.count("<li>") >= 5
     assert "10.1021/acs.chemmater.5c02820" in references
@@ -217,11 +219,11 @@ def test_summary_sentence_and_confidence_section(plain):
     summary = html.split("<h2>1. Summary</h2>")[1].split("<h2>")[0]
     assert re.search(r"Quantified phases: .*100\.0\u202f±\u202f0\.\d\xa0wt%", summary)
     assert "Overall assessment:" in summary and "GOF = " in summary
-    # Fit-statistics table: two-decimal values and the refined displacement
+    # Fit-statistics table: two-decimal values, DW, and the refined displacement
     fit = html.split("Fit statistics.</caption>")[1].split("</table>")[0]
-    assert '<td class="c nw">7.00</td>' in fit and "−0.24" in fit
+    assert '<td class="r nw">7.00</td>' in fit and "−0.24" in fit
     assert re.findall(r"<th(?: [^>]*)?>(.*?)</th>", fit) == [
-        "Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "Displacement (mm)",
+        "Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "DW", "Displacement (mm)",
     ]
     assert "χ²" not in fit and "Durbin" not in fit
     # the Limitations sentence still quotes d
@@ -326,11 +328,20 @@ def test_report_lists_classified_unexplained_peaks(monkeypatch):
     assert "Unexplained peaks</h3>" in html
     assert "at least 2% of the strongest peak with S/N ≥ 8" in html
     assert "% of strongest" in html and "Interpretation" in html
-    assert '<td class="c nw">45.00</td>' in html and '<td class="c nw">minor</td>' in html
+    assert '<td class="r nw">45.00</td>' in html and '<td class="c nw">minor</td>' in html
     assert '<td class="r nw">60.00</td>' not in html  # a noise-level feature is not listed
     assert "further weak feature" not in html
     # the peak rows are not repeated as a caution bullet
     assert "minor unexplained peak(s)" not in html
+
+
+def test_unexplained_peak_interpretation_writes_miller_indices_as_the_app():
+    from dara.server.report.builder import _interpretation
+
+    entry = {"attribution": {"type": "kbeta", "parent_phase": A, "parent_hkl": [2, 2, -1], "parent_two_theta": 36.0}}
+    assert _interpretation(entry, "Cu").endswith(" (2 2 −1) at 36.00°")
+    entry["attribution"]["parent_hkl"] = [1, 0, 1]
+    assert _interpretation(entry, "Cu").endswith(" (101) at 36.00°")
 
 
 def test_report_without_profiles_has_no_unexplained_table(plain):
@@ -356,7 +367,7 @@ def test_report_style_is_black_and_white_booktabs(plain):
     assert "overflow-wrap:anywhere" not in style
     assert "Latin Modern Roman" in style and "tabular-nums" in style
     assert "1.5px solid #000" in style and ".75px solid #000" in style
-    assert not re.findall(r"#(?!000\b|fff\b)[0-9a-fA-F]{3,6}\b", style)  # only black and white
+    assert not re.findall(r"#(?!000\b|fff\b|e5e5e5\b|f5f5f5\b)[0-9a-fA-F]{3,6}\b", style)  # strictly monochrome
     assert "<colgroup>" in html and 'style="width:' in html
 
 
@@ -370,7 +381,7 @@ def test_analysis_conditions_table_is_human_readable(monkeypatch):
     task["end_time"] = "2026-09-09 04:32:02.661000"
     html = client.get("/api/task/9/report?best=true").text
     conditions = html.split("Analysis conditions.</caption>")[1].split("</table>")[0]
-    rows = dict(re.findall(r'<tr><td class="c">(.*?)</td><td class="c">(.*?)</td></tr>', conditions))
+    rows = dict(re.findall(r'<tr><td[^>]*>(.*?)</td><td[^>]*>(.*?)</td></tr>', conditions))
     assert rows["Analysis mode"].startswith("Reaction-guided")
     assert rows["Elements"] == "Fe, O" and rows["Precursor formulas"] == "Fe<sub>2</sub>O<sub>3</sub>"
     assert rows["Instrument profile"] == "Aeris-fds-Pixcel1d-Medipix3"
@@ -402,7 +413,7 @@ def test_analysis_conditions_keeps_instrument_row(monkeypatch):
     })
     html = client.get("/api/task/9/report?best=true").text
     conditions = html.split("Analysis conditions.</caption>")[1].split("</table>")[0]
-    rows = dict(re.findall(r'<tr><td class="c">(.*?)</td><td class="c">(.*?)</td></tr>', conditions))
+    rows = dict(re.findall(r'<tr><td[^>]*>(.*?)</td><td[^>]*>(.*?)</td></tr>', conditions))
     assert rows["Instrument"] == "Data Collector; Cu; Pixcel1d"
 
 
@@ -452,7 +463,7 @@ def test_user_notes_only_when_recorded_and_escaped(plain):
         3, {"job": {"name": "x.xy"}, "uuid": "u"}, _plain_doc(), "best",
         {"selection": None, "notes": "<b>check</b> peaks", "updated_at": None},
     )
-    assert "6. User review notes" in html and "&lt;b&gt;check&lt;/b&gt; peaks" in html
+    assert "1.1 User review notes" in html and "&lt;b&gt;check&lt;/b&gt; peaks" in html
 
 
 def _annotated(monkeypatch, *, high=False):
@@ -512,14 +523,17 @@ def test_status_footnotes_failed_size_and_at_limit(monkeypatch):
     client, _, _ = _annotated(monkeypatch)
     html = client.get("/api/task/9/report?best=true").text
     table = html.split("Phase quantification.</caption>")[1].split("</table>")[0]
-    assert "Refinement failed" in table and "0.149" in table
+    assert "its amount is not reliable." in html and "Refinement failed. Refinement of" not in html
     assert "Microstrain (%)" in table  # one phase has a value: the column stays
     assert "(at limit)" in table
     assert "Uncertain amount. " in html and "its amount is not reliable" in html
-    assert "(k1 undefined)" in html and "Lattice held at the database values" in html
+    # the failed phase's sentence without the engine's undefined variables (T22)
+    assert "failed; its amount is not reliable." in html and "undefined" not in html
+    assert "Lattice held at the database values" in html
     assert "'Not resolvable' means" not in html  # no cell shows it: failed phase and no size
     assert "All excess broadening was assigned to microstrain" in html
-    assert "Microstrain is the BGMN strain-broadening parameter" in html
+    assert "Microstrain is the strain broadening (in %), refined together with the isotropic crystallite size;" in html
+    assert "k2" not in html and "B1" not in html
 
 
 def test_all_phases_sentence_only_when_overall_is_high(monkeypatch):
@@ -669,7 +683,7 @@ def test_microstrain_column_kept_with_one_value(monkeypatch):
     assert "Microstrain (%)" in _phase_headers(html) and len(_phase_headers(html)) == 8
     table = html.split("Phase quantification.</caption>")[1].split("</table>")[0]
     assert "0.149" in table and "Not detected" in table
-    assert "Microstrain is the BGMN strain-broadening parameter" in html
+    assert "Microstrain is the strain broadening (in %)" in html
 
 
 def _mass_balance_client(monkeypatch, level):
@@ -696,7 +710,7 @@ def _captions(html):
 
 def test_mole_fraction_table_omitted_when_mass_balance_agrees(monkeypatch):
     html = _mass_balance_client(monkeypatch, "ok").get("/api/task/9/report?best=true").text
-    assert "agree within the tolerance (largest deviation 0.04)" in html
+    assert "agree within the tolerance (largest deviation 0.040)" in html
     assert "Element mole fractions" not in html and "<th>Precursors</th>" not in html
     captions = _captions(html)
     assert [number for number, _ in captions] == ["1", "2", "3", "4"]  # no gap
@@ -709,6 +723,30 @@ def test_mole_fraction_table_kept_with_deviation_and_numbering_follows(monkeypat
     captions = _captions(html)
     assert [number for number, _ in captions] == ["1", "2", "3", "4", "5"]
     assert captions[3][1] == "Element mole fractions." and captions[4][1] == "Unexplained observed peaks."
+
+
+def test_a_mass_balance_warning_that_lowers_high_is_told_once_and_named_as_the_reason(monkeypatch):
+    """A fit graded high whose mass balance is a warning (1 Fe2O3 : 9 Al2O3 against 50/50 wt%): the
+    summary states the mass balance once, and 4.1 names it as the reason instead of "the pattern" (SW1)."""
+    from dara.server import api_router, confidence as confidence_module
+
+    amounts = [{"formula": "Fe2O3", "moles": 1.0, "input": "Fe2O3"},
+               {"formula": "Al2O3", "moles": 9.0, "input": "9 Al2O3"}]
+    monkeypatch.setattr(api_router, "_mass_balance_amounts", lambda task, document: (amounts, "input"))
+    monkeypatch.setattr(confidence_module, "confidence_for_selection", lambda *args, **kwargs: {
+        "overall": {"level": "high", "label": "High confidence",
+                    "reasons": ["All 2 phases are supported by every criterion."]},
+        "phases": {A: {"level": "confident", "evidence": {}}, B: {"level": "confident", "evidence": {}}},
+    })
+    final = _refinement(7.0, names=(A, B))
+    for result in final.lst_data.phases_results.values():
+        result.gewicht = (result.gewicht[0], 0.001)  # a small e.s.d.: the deviation stands
+    html = _context(monkeypatch, final=final, results=[final])[0].get("/api/task/9/report?best=true").text
+    summary = html.split("<h2>1. Summary</h2>")[1].split("<h2>")[0]
+    assert "Overall assessment: Check recommended." in summary
+    assert summary.count("Mass balance:") == 1 and "(largest deviation 0.290)." in summary
+    verdicts = html.split("Phase verdicts</h3>")[1].split("<h3>")[0]
+    assert "comes from the mass balance (below)." in verdicts and "the pattern" not in verdicts
 
 
 def test_docx_export_of_a_report_with_trimmed_tables():
@@ -725,5 +763,94 @@ def test_docx_export_of_a_report_with_trimmed_tables():
     document = Document(io.BytesIO(html_to_docx(html)))
     headers = [[cell.text for cell in table.rows[0].cells] for table in document.tables]
     assert headers[0] == ["Condition", "Value"]
-    assert headers[1] == ["Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "Displacement (mm)"]
+    assert headers[1] == ["Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "DW", "Displacement (mm)"]
     assert len(headers[2]) == 7 and "Microstrain (%)" not in headers[2]
+
+
+def test_rietveld_caption_mentions_shading_only_with_excluded_intervals():
+    """The caption said "Shaded intervals were excluded" on every report, shaded or not (M33)."""
+    review = {"selection": None, "notes": "", "updated_at": None}
+    task = {"job": {"name": "x.xy"}, "uuid": "u-caption"}
+
+    def caption(search_kwargs):
+        doc = SimpleNamespace(final_result=_refinement(7.0), best_rwp=7.0, results=[], xrd_data=SimpleNamespace(),
+                              search_kwargs=search_kwargs, task_label="t")
+        return re.search(r"<figcaption>(.*?)</figcaption>", build_report_html(3, task, doc, "best", review)).group(1)
+
+    assert "Shaded" not in caption({})
+    assert "Shaded" not in caption({"refinement_params": {"excluded_ranges": []}})
+    assert caption({"refinement_params": {"excluded_ranges": [[20.5, 21.5]]}}).endswith(
+        "(observed − calculated, grey). Shaded intervals were excluded from refinement.")
+
+
+# --- identification report --------------------------------------------------------------
+
+ZNO, RUTILE = "ZnO_186_(cod_9004178)-0", "TiO2_136_(cod_9007432)-0"
+
+
+def _identification_report(rir, excluded=None, hkl_labels=False):
+    from dara.server.report.builder import build_identification_report_html
+
+    import pandas as pd
+
+    x = np.linspace(20, 80, 1201)
+    y = 100 + 900 * np.exp(-0.5 * ((x - 36.25) / 0.08) ** 2) + 500 * np.exp(-0.5 * ((x - 27.45) / 0.08) ** 2)
+    fit = SimpleNamespace(
+        plot_data=SimpleNamespace(x=x, y_obs=y, y_calc=None, y_bkg=np.full_like(x, 100.0), structs={}),
+        lst_data=SimpleNamespace(phases_results={ZNO: object(), RUTILE: object()}),
+        peak_data=pd.DataFrame({"2theta": [36.25, 27.45], "phase": [ZNO, RUTILE], "intensity": [900.0, 500.0],
+                                "h": [1, 1], "k": [0, 1], "l": [1, 0]}),
+    )
+    phases = [{"name": name, "spacegroup": number, "matched": 5, "expected": 6, "score": 0.9, "lattice_scale": 1.001,
+               "shift": 0.02} for name, number in ((ZNO, 186), (RUTILE, 136))]
+    document = SimpleNamespace(
+        final_result=fit, phases=phases, xrd_data=SimpleNamespace(), results=[], candidate_sources=["cod"],
+        search_kwargs={"wavelength": "Cu", "refinement_params": {"excluded_ranges": excluded or []}},
+    )
+    return build_identification_report_html(4, {"index": 4, "job": {"name": "mix.xy"}}, document, {},
+                                             observed=[], scherrer={"k": 0.89}, rir=rir, hkl_labels=hkl_labels)
+
+
+def _rir_rows(zno, rutile, note=None):
+    return [{"phase": ZNO, "rir": 5.2, "weight_percent_rir": zno, "note": None},
+            {"phase": RUTILE, "rir": 3.4, "weight_percent_rir": rutile, "note": note}]
+
+
+def test_identification_rir_amounts_only_when_every_phase_has_one():
+    """With one phase without a usable RIR line the others were normalised among themselves and read as
+    the sample's amounts (F64): no amount is given then, and the report says why."""
+    complete = _identification_report({"phases": _rir_rows(61.5, 38.5), "complete": True, "missing": [],
+                                       "assumptions": []})
+    assert "Zincite, ZnO (61.5 wt% by RIR)" in complete and "so the amounts are semi-quantitative" in complete
+    assert "normalised to the identified phases" in complete and "Chung" in complete
+    assert "RIR amounts are not given" not in complete
+
+    note = "no usable line (1 1 0: merged)"
+    incomplete = _identification_report({"phases": _rir_rows(None, None, note), "complete": False, "missing": [RUTILE],
+                                         "assumptions": []})
+    plain = re.sub(r"</?sub>", "", incomplete)
+    assert plain.count("RIR amounts are not given: Rutile, TiO2 has no usable RIR line.") == 2  # summary and table note
+    assert "wt% by RIR" not in incomplete and "semi-quantitative" not in plain.split("Experimental")[0]
+    assert "normalised" not in incomplete and "Chung" not in incomplete and "I/Ic" in incomplete
+    table = incomplete.split("Semi-quantitative phase analysis.")[1].split("</table>")[0]
+    assert re.findall(r"<tr><td[^>]*>.*?</td><td[^>]*>.*?</td><td[^>]*>(.*?)</td>", table) == ["—", "—"]  # wt% (RIR)
+    assert note in incomplete  # the reason per phase stays
+
+    # a result cached before the "missing" list: the other phase's 100 % is not shown either
+    legacy = _identification_report({"phases": _rir_rows(100.0, None, note), "complete": False, "assumptions": []})
+    assert "100.0" not in legacy and "RIR amounts are not given: Rutile" in re.sub(r"</?sub>", "", legacy)
+    both = _identification_report({"phases": _rir_rows(None, None), "complete": False, "missing": [ZNO, RUTILE],
+                                   "assumptions": []})
+    sentence = "RIR amounts are not given: Zincite, ZnO and Rutile, TiO2 have no usable RIR line."
+    assert sentence in re.sub(r"</?sub>", "", both)
+
+
+def test_identification_caption_mentions_shading_only_with_excluded_intervals():
+    rir = {"phases": _rir_rows(61.5, 38.5), "complete": True, "missing": [], "assumptions": []}
+    plain = re.search(r"<figcaption>(.*?)</figcaption>", _identification_report(rir)).group(1)
+    assert "Shaded" not in plain and "at the lattice scale and 2θ shift fitted by the search-match" in plain
+    assert "Miller indices" not in plain
+    shaded = re.search(r"<figcaption>(.*?)</figcaption>", _identification_report(rir, [[30.0, 31.0]])).group(1)
+    assert shaded.endswith("No pattern was refined. Shaded intervals were excluded.")
+    with_hkl = re.search(r"<figcaption>(.*?)</figcaption>", _identification_report(rir, [[30.0, 31.0]], hkl_labels=True)).group(1)
+    assert "No pattern was refined. Shaded intervals were excluded. Miller indices" in with_hkl

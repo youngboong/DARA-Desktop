@@ -661,3 +661,241 @@ def test_cli_recipe_server_url_and_batch_glob_no_wait(
     assert [s["wf_id"] for s in subs] == [31, 32]
     assert not out_dir.exists()
     assert not csv_out.exists()
+
+
+def test_cli_defaults_to_port_8898_and_honors_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pat = tmp_path / "p1.xy"
+    pat.write_text("10 10\n", encoding="utf-8")
+
+    seen_urls: list[str | None] = []
+    fake_client = MagicMock(spec=DaraClient)
+    fake_client.submit.return_value = {"task_id": 7, "status": "COMPLETED", "needs_human_review": False}
+
+    def _capture_client(base_url: str | None = None) -> MagicMock:
+        seen_urls.append(base_url)
+        return fake_client
+
+    monkeypatch.setattr(cli, "DaraClient", _capture_client)
+    monkeypatch.delenv("DARA_SERVER_URL", raising=False)
+    assert cli.main(["run", str(pat), "--mode", "elemental", "--quiet"]) == 0
+    assert seen_urls[-1] == "http://127.0.0.1:8898"
+
+    monkeypatch.setenv("DARA_SERVER_URL", "http://custom-host:9999")
+    assert cli.main(["run", str(pat), "--mode", "elemental", "--quiet"]) == 0
+    assert seen_urls[-1] == "http://custom-host:9999"
+
+
+def test_cli_library_subcommand_dispatches_packs_json(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cli.main(["library", "packs", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    pack_ids = [pack["id"] for pack in payload["packs"]]
+    assert "essentials" in pack_ids
+    assert "recommended" in pack_ids
+
+
+def test_cli_status_in_progress_returns_exit_code_3() -> None:
+    fake_client = MagicMock(spec=DaraClient)
+    for st in ("READY", "QUEUED", "RUNNING", "CANCELLING"):
+        fake_client.summary.return_value = {"task_id": 4, "status": st}
+        assert cli._exit_code_for_result(fake_client.summary.return_value, waited=True) == 3
+
+    # Precedence: 1 (failed) > 3 (in progress) > 2 (review) > 0 (pass)
+    assert cli._exit_code_for_result(
+        [{"status": "COMPLETED", "needs_human_review": True}, {"status": "RUNNING"}], waited=True
+    ) == 3
+    assert cli._exit_code_for_result(
+        [{"status": "RUNNING"}, {"status": "FIZZLED"}], waited=True
+    ) == 1
+    assert cli._exit_code_for_result({"status": "RUNNING"}, waited=False) == 0
+
+
+def test_cli_operational_subcommands_and_new_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pat = tmp_path / "sample.xy"
+    pat.write_text("10 100\n20 200\n30 150\n", encoding="utf-8")
+    cif = tmp_path / "ref.cif"
+    cif.write_text("data_ref\n", encoding="utf-8")
+
+    captured: list[dict[str, Any]] = []
+    fake_client = MagicMock(spec=DaraClient)
+
+    def _capture_client(base_url=None, **kwargs):
+        captured.append({"base_url": base_url, **kwargs})
+        return fake_client
+
+    monkeypatch.setattr(cli, "DaraClient", _capture_client)
+
+    fake_client.health.return_value = {"status": "ok", "version": "1.3.21"}
+    assert cli.main(["health", "--token", "secret", "--timeout", "15"]) == 0
+    assert captured[-1] == {"base_url": "http://127.0.0.1:8898", "api_token": "secret", "timeout": 15.0}
+    assert json.loads(capsys.readouterr().out)["status"] == "ok"
+
+    fake_client.health.return_value = {"status": "degraded"}
+    assert cli.main(["health", "--quiet"]) == 1
+
+    fake_client.inspect.return_value = {"filename": "sample.xy", "format": "xy"}
+    assert cli.main(["inspect", str(pat)]) == 0
+    assert json.loads(capsys.readouterr().out)["format"] == "xy"
+
+    fake_client.profiles.return_value = {"profiles": ["Aeris-fds-Pixcel1d-Medipix3"]}
+    assert cli.main(["profiles"]) == 0
+    assert "Aeris-fds-Pixcel1d-Medipix3" in json.loads(capsys.readouterr().out)["profiles"]
+
+    fake_client.cancel.return_value = {"status": "CANCELLING"}
+    assert cli.main(["cancel", "42"]) == 0
+    fake_client.cancel.assert_called_once_with(42)
+    capsys.readouterr()
+
+    fake_client.submit.return_value = {"task_id": 8, "status": "COMPLETED", "needs_human_review": False}
+    assert cli.main([
+        "run", str(pat), "--mode", "elemental", "--cod-only",
+        "--excluded", "28-29.5,43-45",
+        "--cif", str(cif),
+        "--internal-standard", "Al2O3:10",
+        "--temperature", "500", "--atmosphere", "Ar",
+        "--max-wait", "120", "--poll-interval", "0.5", "--quiet",
+    ]) == 0
+    kw = fake_client.submit.call_args.kwargs
+    assert kw["use_mp"] is False
+    assert kw["excluded_ranges"] == [[28.0, 29.5], [43.0, 45.0]]
+    assert kw["additional_cifs"] == [str(cif)]
+    assert kw["internal_standard"] == {"formula": "Al2O3", "wt_percent": 10.0}
+    assert kw["temperature"] == 500.0
+    assert kw["atmosphere"] == "Ar"
+    assert kw["max_wait"] == 120.0
+    assert kw["poll_interval"] == 0.5
+
+
+def test_client_resilience_proxy_bypass_token_and_scn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import requests
+
+    assert ".scn" in SUPPORTED_PATTERN_EXTS
+
+    monkeypatch.setenv("DARA_API_TOKEN", "lan-tok")
+    c_local = DaraClient("http://127.0.0.1:8898")
+    assert c_local.session.trust_env is False
+    assert c_local.session.headers["Authorization"] == "Bearer lan-tok"
+
+    c_remote = DaraClient("http://192.168.1.50:8898", api_token="explicit-tok")
+    assert c_remote.session.trust_env is True
+    assert c_remote.session.headers["Authorization"] == "Bearer explicit-tok"
+
+    # Transient RequestException retry in wait()
+    attempts = {"n": 0}
+
+    class _FlakySession:
+        headers: dict[str, str] = {}
+
+        def get(self, url, timeout=None):
+            attempts["n"] += 1
+            if attempts["n"] <= 2:
+                raise requests.ConnectionError("transient blip")
+            return _FakeResponse({"task_id": 5, "status": "COMPLETED", "needs_human_review": False})
+
+    flaky = DaraClient("http://server:8898", session=_FlakySession())  # type: ignore[arg-type]
+    assert flaky.wait(5, poll_interval=0.0, max_wait=5.0)["status"] == "COMPLETED"
+    assert attempts["n"] == 3
+
+    # Non-sequential batch derives unique idempotency_key per file and applies per_file_chemistry
+    p1 = tmp_path / "Bi2O3-V2O5_400C.xy"
+    p2 = tmp_path / "ZnO_500C.xy"
+    p1.write_text("10 10\n20 20\n30 30\n", encoding="utf-8")
+    p2.write_text("10 10\n20 20\n30 30\n", encoding="utf-8")
+    session = _FakeSession()
+    session.on_post("/api/submit", {"wf_id": 1}, {"wf_id": 2})
+    client = DaraClient("http://server:8898", session=session)  # type: ignore[arg-type]
+    client.batch(
+        [p1, p2],
+        mode="elemental",
+        idempotency_key="batch-k",
+        external_id="EXT-B",
+        per_file_chemistry=True,
+        wait=False,
+    )
+    keys = [call["data"]["idempotency_key"] for call in session.calls]
+    assert len(set(keys)) == 2
+    assert keys[0].startswith("batch-k:1:")
+    assert keys[1].startswith("batch-k:2:")
+    assert all(call["data"]["external_id"] == "EXT-B" for call in session.calls)
+    assert "Zn" in json.loads(session.calls[1]["data"]["elements"])
+
+
+def test_cli_watch_once_baseline_stability_archive_and_per_file_chemistry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    watch_dir = tmp_path / "drop"
+    watch_dir.mkdir()
+    old_scan = watch_dir / "old_Fe2O3.xy"
+    old_scan.write_text("10 10\n20 20\n30 30\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    csv_path = tmp_path / "watch.csv"
+    archive_dir = tmp_path / "archive"
+    state_file = tmp_path / "state.json"
+
+    fake_client = MagicMock(spec=DaraClient)
+    fake_client.submit.return_value = {
+        "task_id": 12,
+        "status": "COMPLETED",
+        "filename": "new_ZnO.xy",
+        "needs_human_review": False,
+        "verdict": "high",
+        "rwp": 4.2,
+    }
+    monkeypatch.setattr(cli, "DaraClient", lambda base_url=None: fake_client)
+
+    # First run without --include-existing records old_Fe2O3.xy as baseline and submits nothing.
+    code = cli.main([
+        "watch", str(watch_dir), "--once", "--settle", "0.05",
+        "--state-file", str(state_file),
+        "--out-dir", str(out_dir),
+        "--export", str(csv_path),
+        "--archive-dir", str(archive_dir),
+        "--per-file-chemistry",
+    ])
+    assert code == 0
+    assert fake_client.submit.call_count == 0
+
+    # Add a new scan and re-run --once: only new_ZnO.xy is submitted and archived.
+    new_scan = watch_dir / "new_ZnO.xy"
+    new_scan.write_text("10 15\n20 25\n30 35\n", encoding="utf-8")
+    code = cli.main([
+        "watch", str(watch_dir), "--once", "--settle", "0.05",
+        "--state-file", str(state_file),
+        "--out-dir", str(out_dir),
+        "--export", str(csv_path),
+        "--archive-dir", str(archive_dir),
+        "--per-file-chemistry",
+        "--cod-only",
+        "--external-id", "DIFF1",
+    ])
+    assert code == 0
+    assert fake_client.submit.call_count == 1
+    call_kwargs = fake_client.submit.call_args.kwargs
+    assert call_kwargs["use_mp"] is False
+    assert call_kwargs["external_id"] == "DIFF1:new_ZnO"
+    assert call_kwargs["idempotency_key"].startswith("watch:new_ZnO.xy:")
+    assert "Zn" in call_kwargs["recipe"]["elements"]
+    assert not new_scan.exists()
+    assert (archive_dir / "new_ZnO.xy").exists()
+    assert old_scan.exists()
+    assert (out_dir / "new_ZnO.summary.json").exists()
+    rows = list(csv.DictReader(io.StringIO(csv_path.read_text(encoding="utf-8"))))
+    assert len(rows) == 1 and rows[0]["task_id"] == "12"
+    capsys.readouterr()
+
+    # Re-run with --include-existing ignores already-archived/baselined state cleanly when nothing new.
+    code = cli.main([
+        "watch", str(watch_dir), "--once", "--settle", "0.01",
+        "--state-file", str(state_file),
+        "--archive-dir", str(archive_dir),
+        "--quiet",
+    ])
+    assert code == 0
+    assert fake_client.submit.call_count == 1

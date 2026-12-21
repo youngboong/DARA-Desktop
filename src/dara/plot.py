@@ -185,9 +185,34 @@ def peaks_in_fit_range(peaks, angles):
     ]
 
 
+def _missing_in_fit_range(peaks, classes, angles):
+    """Filter missing peaks (and aligned class labels, if any) to the refinement's 2θ range."""
+    if peaks is None:
+        return None, None
+    values = np.asarray(peaks, dtype=float).reshape(-1, 2)
+    angles = np.asarray(angles, dtype=float)
+    angles = angles[np.isfinite(angles)]
+    if not angles.size:
+        return values[:0], ([] if classes is not None else None)
+    mask = np.isfinite(values[:, 0]) & (values[:, 0] >= angles.min()) & (values[:, 0] <= angles.max())
+    kept_classes = None
+    if classes is not None:
+        cls_list = list(classes)
+        if len(cls_list) == len(values):
+            kept_classes = [cls_list[i] for i in np.flatnonzero(mask)]
+    return values[mask], kept_classes
+
+
 FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
-AXIS = "#8c8c8c"
-GRID = "#f0f0f0"
+# Plot chrome as the page draws it: ink (--dara-text), secondary ink (--dara-text-secondary),
+# hairline (--dara-border-strong), the workspace plot's grid.
+TEXT = "#1c1f1d"
+TEXT_SECONDARY = "#4a504c"
+AXIS = "#c9cdc6"
+GRID = "#eef0ec"
+# Phase colours of the screen plots: TRAY_LINES of ui/src/components/composition.mjs, so a phase keeps
+# its colour from page to page (tests/test_plot_layout.py compares the two lists).
+PHASE_COLORS = ("#3d7a4e", "#3f6c8f", "#8a6100", "#9c5b3f", "#6b5b9a", "#2f7d78", "#7d7356", "#9a4f72")
 
 
 def visualize(
@@ -197,6 +222,7 @@ def visualize(
     extra_peaks: list[list[float]] | np.ndarray | None = None,
     intensity_mismatch_peaks: list[list[float]] | np.ndarray | None = None,
     phase_colors: dict[str, str] | None = None,
+    missing_classes: list[str] | None = None,
 ):
     """Visualize the result from the refinement. It uses plotly as the backend engine.
 
@@ -205,20 +231,16 @@ def visualize(
             for matched peaks whose calculated height/area deviates from
             observed; drawn the same way as ``missing_peaks``/``extra_peaks``
             when provided.
+        missing_classes: optional per-point significance class (``"significant"`` or
+            ``"minor"``) aligned with ``missing_peaks``; significant peaks draw a
+            filled marker (symbol 53) and minor peaks an open marker (symbol 153).
     """
-    colormap = [
-        "#4e79a7",
-        "#f28e2b",
-        "#59a14f",
-        "#b07aa1",
-        "#9c755f",
-        "#76b7b2",
-        "#edc948",
-        "#7f7f7f",
-    ]
+    from dara.export.pattern_data import measured_frame
 
     plot_data = result.plot_data
-    missing_peaks = peaks_in_fit_range(missing_peaks, plot_data.x)
+    # intensities in the units of the measured file, as every export writes them (not the .dia's)
+    observed, calculated, background = measured_frame(plot_data)
+    missing_peaks, kept_missing_classes = _missing_in_fit_range(missing_peaks, missing_classes, plot_data.x)
     extra_peaks = peaks_in_fit_range(extra_peaks, plot_data.x)
     intensity_mismatch_peaks = peaks_in_fit_range(intensity_mismatch_peaks, plot_data.x)
 
@@ -229,7 +251,7 @@ def visualize(
     fig.add_trace(
         go.Scatter(
             x=plot_data.x,
-            y=plot_data.y_obs,
+            y=observed.tolist(),
             mode="markers",
             marker=dict(color="rgba(0,0,0,.75)", size=3, symbol="circle"),
             name="Observed",
@@ -240,7 +262,7 @@ def visualize(
     fig.add_trace(
         go.Scatter(
             x=plot_data.x,
-            y=plot_data.y_calc,
+            y=calculated.tolist(),
             mode="lines",
             line=dict(color="#d4380d", width=1.5),
             name="Calculated",
@@ -251,7 +273,7 @@ def visualize(
     fig.add_trace(
         go.Scatter(
             x=plot_data.x,
-            y=plot_data.y_bkg,
+            y=background.tolist(),
             mode="lines",
             line=dict(color="#c99a2e", width=1.2, dash="dash"),
             name="Background",
@@ -259,7 +281,7 @@ def visualize(
         )
     )
 
-    diff = np.array(plot_data.y_obs) - np.array(plot_data.y_calc)
+    diff = observed - calculated
     # Difference is always kept on its own scale. ``diff_offset`` remains in
     # the public signature for compatibility with older Python callers.
     fig.add_trace(
@@ -285,17 +307,14 @@ def visualize(
     relative = ", relative" if weight_fractions and len(weight_fractions) < len(plot_data.structs) else ""
 
     peak_data = result.peak_data
-    from dara.miller import usual_hkl_lookup
+    from dara.miller import FixedMetric, hkl_text, refined_lattice, space_group_number, usual_hkl
 
-    usual = usual_hkl_lookup(result)
-    max_y = max(np.array(result.plot_data.y_obs) + np.array(result.plot_data.y_bkg))
-    min_y_diff = min(
-        np.array(result.plot_data.y_obs) - np.array(result.plot_data.y_calc)
-    )
+    max_y = max(observed + background)
+    min_y_diff = min(diff)
     # Adding dashed lines for phases
     for i, (phase_name, phase) in enumerate(plot_data.structs.items()):
-        # add area under the curve between the curve and the plot_data["y_bkg"]
-        color = (phase_colors or {}).get(phase_name, colormap[i % len(colormap)])
+        # add area under the curve between the curve and the background
+        color = (phase_colors or {}).get(phase_name, PHASE_COLORS[i % len(PHASE_COLORS)])
 
         label = phase_display_name(phase_name)
         name = (f"{label} ({weight_fractions[phase_name] * 100:.2f} wt%{relative})"
@@ -303,7 +322,7 @@ def visualize(
         fig.add_trace(
             go.Scatter(
                 x=plot_data.x,
-                y=plot_data.y_bkg,
+                y=background.tolist(),
                 mode="lines",
                 line=dict(color=color, width=0),
                 fill=None,
@@ -317,7 +336,7 @@ def visualize(
         fig.add_trace(
             go.Scatter(
                 x=plot_data.x,
-                y=np.array(phase) + np.array(plot_data.y_bkg),
+                y=np.array(phase) + background,
                 mode="lines",
                 line=dict(color=color, width=1.5),
                 fill="tonexty",
@@ -326,18 +345,30 @@ def visualize(
                 legendgroup=phase_name,
                 meta="phase-profile",
                 hovertemplate=("2θ %{x:.4f}°<br>Phase + background: %{y:.5g}"
-                               f"<br>{escape(phase_name)}<extra>{label}</extra>"),
+                               f"<extra>{label}</extra>"),
             )
         )
         refl = peak_data[peak_data["phase"] == phase_name]["2theta"]
         phase_peaks = peak_data[peak_data["phase"] == phase_name]
         intensity = phase_peaks["intensity"]
         reflection_y = (i + 1) * -max_y * 0.1 + min_y_diff
+        lattice = refined_lattice(result, phase_name)
+        metric = None if lattice is None else FixedMetric(lattice)
+        d_line = ""
         if {"h", "k", "l"}.issubset(phase_peaks.columns):
+            listed = [tuple(int(value) for value in item) for item in zip(phase_peaks["h"], phase_peaks["k"], phase_peaks["l"])]
             # the indices a paper writes, as in the report figures and the reflection list
-            hkl = [usual(phase_name, item) for item in zip(phase_peaks["h"], phase_peaks["k"], phase_peaks["l"])]
+            hkl = [usual_hkl(item, space_group_number(phase_name), metric) for item in listed]
+            rows = [[*indices, value] for indices, value in zip(hkl, intensity)]
+            texts = [hkl_text(indices) for indices in hkl]
+            if metric is not None:
+                # d of the refined cell, as the peak list prints it (d_source "lattice"); the tick's 2θ
+                # includes the specimen displacement, so Bragg's law on it gives another d
+                rows = [row + [float(metric.d_hkl(item))] for row, item in zip(rows, listed)]
+                d_line = "<br>d %{customdata[4]:.4f} Å"
         else:
-            hkl = [("?", "?", "?")] * len(phase_peaks)
+            rows = [["?", "?", "?", value] for value in intensity]
+            texts = ["(? ? ?)"] * len(rows)
         fig.add_trace(
             go.Scatter(
                 x=refl,
@@ -353,29 +384,42 @@ def visualize(
                 showlegend=False,
                 visible="legendonly",
                 meta="reflection",
-                customdata=[[h, k, l, value] for (h, k, l), value in zip(hkl, intensity)],
+                customdata=rows,
+                text=texts,
                 hovertemplate=(
-                    "2θ %{x:.4f}°<br>hkl (%{customdata[0]} %{customdata[1]} %{customdata[2]})"
-                    "<br>Relative reflection intensity: %{customdata[3]:.4g}"
-                    f"<br>{escape(phase_name)}<extra>{label}</extra>"
+                    f"2θ %{{x:.4f}}°{d_line}<br>hkl %{{text}}"
+                    "<br>Intensity: %{customdata[3]:.1f}"
+                    f"<extra>{label}</extra>"
                 ),
             )
         )
 
     if missing_peaks is not None:
         missing_peaks = np.array(missing_peaks).reshape(-1, 2)
+        if kept_missing_classes is not None:
+            symbols = [53 if cls == "significant" else 153 for cls in kept_missing_classes]
+            marker = dict(color="#cf1322", symbol=symbols, size=7, opacity=0.8, line=dict(color="#cf1322", width=1.5))
+            texts = [
+                "Significant unexplained peak" if cls == "significant" else "Minor unexplained peak"
+                for cls in kept_missing_classes
+            ]
+            hover = "2θ %{x:.4f}°<br>%{text}<extra>Unexplained peak</extra>"
+        else:
+            marker = dict(color="#cf1322", symbol=53, size=7, opacity=0.6)
+            texts = [f"{x:.2f}, {y:.2f}" for x, y in missing_peaks]
+            hover = "2θ %{x:.4f}°<br>Observed peak not explained<extra>Missing peak</extra>"
         fig.add_trace(
             go.Scatter(
                 x=missing_peaks[:, 0],
                 y=np.zeros_like(missing_peaks[:, 0]),
                 mode="markers",
-                marker=dict(color="#cf1322", symbol=53, size=7, opacity=0.6),
+                marker=marker,
                 name="Unexplained peaks",
                 showlegend=True,
                 visible=True,
                 meta="diagnostic",
-                text=[f"{x:.2f}, {y:.2f}" for x, y in missing_peaks],
-                hovertemplate="2θ %{x:.4f}°<br>Observed peak not explained<extra>Missing peak</extra>",
+                text=texts,
+                hovertemplate=hover,
             )
         )
 
@@ -433,7 +477,7 @@ def visualize(
             title=dict(text="2θ (°)", standoff=8),
         ),
         legend_title="",
-        font=dict(family=FONT, size=12, color="rgba(0,0,0,.88)"),
+        font=dict(family=FONT, size=12, color=TEXT),
         plot_bgcolor="white",
         yaxis=dict(domain=[0.36, 1], showline=True, linewidth=1,
                    linecolor=AXIS, mirror=True, title="Intensity", gridcolor=GRID,
@@ -455,7 +499,7 @@ def visualize(
                   line=dict(color=AXIS, width=1))
 
     # add tick
-    fig.update_xaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5)
-    fig.update_yaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5)
+    fig.update_xaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5, tickfont=dict(color=TEXT_SECONDARY))
+    fig.update_yaxes(ticks="outside", tickwidth=1, tickcolor=AXIS, ticklen=5, tickfont=dict(color=TEXT_SECONDARY))
 
     return fig

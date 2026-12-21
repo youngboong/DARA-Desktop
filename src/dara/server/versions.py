@@ -487,7 +487,8 @@ def renumber_version_confidence(document, summary):
             ref.update(source_index=index, candidate_number=new)
             if new is not None and old != new:
                 replacements = [
-                    (start.format(f"Candidate {old}"), start.format(f"Candidate {new}"))
+                    (start.format(f"{word} {old}"), start.format(f"{word} {new}"))
+                    for word in ("Fit", "Candidate")
                     for start in starts
                 ]
                 updated = []
@@ -506,6 +507,7 @@ def renumber_version_confidence(document, summary):
 def _curve_shift_caution(record: dict, refinement) -> str | None:
     """Warning text when the fitted background left the user-defined curve, else ``None``."""
     from dara import background_curve
+    from dara.export.pattern_data import measured_frame
 
     params = record.get("refinement_params") or {}
     anchors = params.get("background_anchors")
@@ -513,7 +515,8 @@ def _curve_shift_caution(record: dict, refinement) -> str | None:
     if not anchors or data is None:
         return None
     try:
-        shift, two_theta = background_curve.curve_shift(data.x, data.y_bkg, anchors, params)
+        # the fitted background in the measured file's units, as the anchors were drawn (not the .dia's)
+        shift, two_theta = background_curve.curve_shift(data.x, measured_frame(data)[2], anchors, params)
     except Exception:  # noqa: BLE001 - the version is stored without the caution
         logger.warning("Background curve shift unavailable", exc_info=True)
         return None

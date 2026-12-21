@@ -57,7 +57,15 @@ class ASGIClient:
     def __init__(self, app: FastAPI):
         self.app = app
 
-    def request(self, method: str, url: str, *, body: bytes = b"", content_type: str = "application/json"):
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        body: bytes = b"",
+        content_type: str = "application/json",
+        extra_headers: list[tuple[bytes, bytes]] | None = None,
+    ):
         async def run():
             parts = urlsplit(url)
             messages = []
@@ -69,6 +77,8 @@ class ASGIClient:
                 messages.append(message)
 
             headers = [(b"content-type", content_type.encode("utf-8"))]
+            if extra_headers:
+                headers.extend(extra_headers)
             await self.app(
                 {
                     "type": "http",
@@ -279,6 +289,14 @@ def test_build_machine_summary_rietveld_ident_and_non_completed():
     assert out["auto_retries"] == 1
     json.dumps(out)  # strictly JSON-serializable
 
+    # An unexplained peak carries its height relative to the strongest net peak (the verdict's measure).
+    riet_summary["final_result"]["peak_diagnostics"]["missing_classified"] = [
+        {"two_theta": 46.578, "class": "significant", "rel_height": 0.02701, "snr": 15.3},
+        {"two_theta": 50.0, "class": "noise", "rel_height": 0.001, "snr": 1.2},
+    ]
+    peaks = automation_summary.build_machine_summary(rec, rietveld_summary=riet_summary)["unexplained_peaks"]
+    assert peaks == [{"two_theta": 46.578, "class": "significant", "rel_intensity": 0.027}]
+
     # Identification COMPLETED
     ident_rec = {
         "index": 8,
@@ -337,6 +355,48 @@ def test_build_machine_summary_rietveld_ident_and_non_completed():
     assert fizz_out["verdict"] is None and fizz_out["needs_human_review"] is True
     assert "No peaks" in fizz_out["error"]
     assert fizz_out["reason_codes"] == ["no_peaks"]
+
+
+def test_machine_summary_reports_the_adopted_fit(monkeypatch):
+    """An adopted candidate (or a member merged into it) or version is reported, not the automatic fit."""
+    bi, vb, v2 = "Bi2O3_14_(cod_9012546)", "VBiO4_15_(cod_9013437)", "V2O5_59_(cod_2020756)"
+    automatic = {
+        "rwp": 6.24, "phases": [bi, vb, v2], "weight_percent": {bi: 56.8, vb: 9.9, v2: 33.3},
+        "fit_quality": {"gof": 1.94}, "confidence": {"overall": {"level": "high"}}, "cautions": [],
+    }
+    candidate = {
+        "rwp": 7.5, "phases": [[f"{bi}.cif"], [f"{v2}.cif"]], "highlighted_phases": [bi, v2],
+        "weight_percent": {bi: 60.0, v2: 40.0}, "fit_quality": {"gof": 2.1},
+        "confidence": {"overall": {"level": "check"}}, "cautions": [], "source_index": 3,
+        "merged_results": [{
+            "source_index": 5, "rwp": 7.6, "highlighted_phases": [bi, "V2O5_59_(cod_1000)"],
+            "weight_percent": {bi: 61.0, "V2O5_59_(cod_1000)": 39.0}, "fit_quality": {"gof": 2.2},
+        }],
+    }
+    payload = {"status": "COMPLETED", "final_result": automatic, "all_results": [candidate]}
+
+    def summary_for(selection):
+        record = {"index": 6, "uuid": "u6", "status": "COMPLETED", "review": {"selection": selection},
+                  "job": {"name": "t6.xy", "metadata": {}}}
+        return automation_summary.build_machine_summary(record, document=object(), rietveld_summary=payload)
+
+    best = summary_for("best")
+    assert (best["rwp"], best["verdict"], len(best["phases"])) == (6.24, "high", 3)
+    adopted = summary_for(3)
+    assert adopted["adopted"] == 3 and adopted["rwp"] == 7.5 and adopted["gof"] == 2.1
+    assert adopted["verdict"] == "check" and [p["wt_pct"] for p in adopted["phases"]] == [60.0, 40.0]
+    member = summary_for(5)
+    assert member["rwp"] == 7.6 and member["phases"][1]["source"] == "cod:1000"
+    assert summary_for(9)["rwp"] == 6.24  # an index that no longer exists: the automatic fit
+
+    version = {"rwp": 10.62, "phases": [bi, vb, v2], "weight_percent": {bi: 73.27, vb: 6.24, v2: 20.49},
+               "fit_quality": {"gof": 3.288}, "confidence": {"overall": {"level": "check"}}, "cautions": []}
+    monkeypatch.setattr(api_router, "_adopted_version_record", lambda job: {"version": 2, "summary": version})
+    monkeypatch.setattr(api_router, "enrich_version_summary", lambda job, doc, record, summary: summary)
+    adopted_version = summary_for("version:2")
+    assert adopted_version["adopted"] == "version:2"
+    assert (adopted_version["rwp"], adopted_version["gof"], adopted_version["verdict"]) == (10.62, 3.288, "check")
+    assert adopted_version["phases"][0]["wt_pct"] == 73.27
 
 
 # ---------------------------------------------------------------------------
@@ -849,3 +909,79 @@ def test_worker_auto_adopt_high_policy(tmp_path, monkeypatch, auto_adopt_high, v
     else:
         assert not (rec.get("review") or {}).get("auto_adopted")
         assert not (rec.get("review") or {}).get("adopted")
+
+
+# ---------------------------------------------------------------------------
+# 8. Health probe, by-external-id parity, and optional LAN API token auth
+# ---------------------------------------------------------------------------
+
+
+def test_health_route_and_optional_api_token_middleware(monkeypatch):
+    from dara.server.app import app as real_app
+
+    client = ASGIClient(real_app)
+
+    monkeypatch.delenv("DARA_API_TOKEN", raising=False)
+    r_open = client.get("/api/health")
+    assert r_open.status_code == 200
+    body = r_open.json()
+    assert body["status"] == "ok"
+    assert body["auth_enabled"] is False
+    assert isinstance(body["worker_alive"], bool)
+    assert client.get("/api/instrument-profiles").status_code == 200
+
+    monkeypatch.setenv("DARA_API_TOKEN", "xrd-lan-secret")
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200 and r_health.json()["auth_enabled"] is True
+
+    assert client.get("/api/instrument-profiles").status_code == 401
+    assert client.request(
+        "GET", "/api/instrument-profiles", extra_headers=[(b"authorization", b"Bearer wrong")]
+    ).status_code == 401
+    assert client.request(
+        "GET", "/api/instrument-profiles", extra_headers=[(b"authorization", b"Bearer xrd-lan-secret")]
+    ).status_code == 200
+    assert client.request(
+        "GET", "/api/instrument-profiles", extra_headers=[(b"x-api-key", b"xrd-lan-secret")]
+    ).status_code == 200
+
+
+def test_by_external_id_matches_summary_json_for_completed_tasks(tmp_path, monkeypatch):
+    from test_identification import IDS, _mixture_xy
+    from test_rir import RUTILE, ZNO
+    from dara.server import quick_refine
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+    monkeypatch.setenv("DARA_COD_CACHE_DIR", str(tmp_path / "cod"))
+    (tmp_path / "cod").mkdir()
+    shutil.copy(ZNO, tmp_path / "cod" / "9004178.cif")
+    shutil.copy(RUTILE, tmp_path / "cod" / "9007432.cif")
+    content, positions = _mixture_xy()
+    monkeypatch.setattr(
+        quick_refine,
+        "_compute_peaks",
+        lambda *a, **k: pd.DataFrame({"2theta": positions, "intensity": [1.0] * len(positions)}),
+    )
+
+    app = FastAPI()
+    app.include_router(api_router.router)
+    app.include_router(identification_router.router)
+    client = ASGIClient(app)
+
+    r1 = client.post_form(
+        "/api/identification",
+        {
+            "user": "sdl",
+            "reference_ids": json.dumps(IDS),
+            "elements": '["Zn","Ti","O"]',
+            "external_id": "PARITY-1",
+        },
+        files=[("pattern_file", "mix.xy", content)],
+    )
+    assert r1.status_code == 200, r1.text
+    task_id = r1.json()["wf_id"]
+
+    full_summary = client.get(f"/api/task/{task_id}/summary.json").json()
+    ext_summary = client.get("/api/tasks/by-external-id/PARITY-1").json()["tasks"][0]
+    assert ext_summary == full_summary
+    assert ext_summary["explained"] is not None

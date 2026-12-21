@@ -71,6 +71,17 @@ def test_usual_hkl_is_shared_by_plot_list_and_figures():
     assert usual("Unknown", (1, -1, 0)) == (1, -1, 0)  # no space group or lattice: as listed
 
 
+def test_miller_index_text_is_the_rule_of_the_app():
+    """Text for a person writes Miller indices as the app does (plotLabels.mjs hklText): a minus sign
+    (U+2212), the indices spaced when one is negative or above 9."""
+    from dara.miller import hkl_text
+
+    assert hkl_text((2, 2, -1)) == "(2 2 −1)"
+    assert hkl_text([1, 0, 1]) == "(101)"
+    assert hkl_text([1, 0, 10]) == "(1 0 10)"
+    assert hkl_text("1 1 -2".split()) == "(1 1 −2)"  # the text of a peak-list row
+
+
 def test_table_counts_unexplained_peaks_like_the_report():
     # T13: table.csv said 23 (noise included) where the page and the report say 16
     from dara.server.table_export import task_table_rows
@@ -96,6 +107,22 @@ def test_observed_peaks_at_counted_unexplained_positions_stay_unassigned():
     assert [row["phase"] for row in out] == [None, "Ni", "Ni"]
     assert [row.get("unexplained_class") for row in out] == ["significant", None, "noise"]
     assert unassign_unexplained(rows, {}) == rows  # no classification: unchanged
+
+
+def test_observed_peak_at_a_classified_unexplained_peak_gets_the_height_the_verdict_quotes():
+    # T12: the verdict quotes a peak's height (% of the strongest net peak); its row in the list had none
+    from dara.server.api_router import unassign_unexplained
+
+    rows = [{"two_theta_deg": 15.74, "phase": "Ni", "hkl": "1 1 1", "rel_height_percent": None},
+            {"two_theta_deg": 20.00, "phase": "Ni", "hkl": "2 0 0", "rel_height_percent": None},
+            {"two_theta_deg": 30.00, "phase": None, "hkl": None, "rel_height_percent": None}]
+    diagnostics = {"missing_classified": [{"two_theta": 15.741, "class": "significant", "rel_height": 0.1234},
+                                          {"two_theta": 30.0, "class": "noise", "rel_height": 0.0051}]}
+    out = unassign_unexplained(rows, diagnostics)
+    assert [row["rel_height_percent"] for row in out] == [12.3, None, 0.5]
+    # an identification's unexplained peaks carry no height: the field stays empty
+    plain = unassign_unexplained(rows, {"missing_classified": [{"two_theta": 15.741, "class": "significant"}]})
+    assert plain[0]["rel_height_percent"] is None and plain[0]["unexplained_class"] == "significant"
 
 
 def test_reference_search_finds_a_hydroxide_by_any_spelling(monkeypatch):

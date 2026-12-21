@@ -36,7 +36,10 @@ Switches go after `START.cmd`, for example `START.cmd -Reinstall`.
 | `-PythonExe <path>` | Expert option: use this interpreter as it is and skip setup (same as `DARA_PYTHON`). |
 | `-NoBrowser` | Do not open a browser window. |
 | `-SkipApiKeySetup` | Do not show the Materials Project key dialog. |
+| `-SetApiKey` | Reopen the Materials Project API key dialog to enter or replace the saved key, then restart DARA. |
 | `-StartupTimeoutSeconds <n>` | How long to wait for the server (default 180). |
+
+In the installed desktop app (where `START.cmd` is not used), close DARA, then run `"<install folder>\DARA.exe" --set-api-key` in Windows Run (`Win+R`) to enter or replace the Materials Project API key.
 
 ## Exit codes
 

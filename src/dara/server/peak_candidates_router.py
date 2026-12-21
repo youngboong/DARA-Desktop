@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from dara.server import api_router, peak_significance, selected_refinement_router, versions
@@ -30,6 +30,9 @@ router = APIRouter(prefix="/api")
 
 POOLS = ("candidate", "input", "library", "cod")
 _COD_STEM = re.compile(r"_\(cod_(\d+)\)-\d+$")
+_COD_SOURCE_RE = re.compile(r"^cod:(\d+)$")
+_MP_SOURCE_RE = re.compile(r"^mp:((?:mp|mvc)-\d+)$")
+_LIBRARY_SOURCE_RE = re.compile(r"^library:([0-9a-f]{32})$")
 _LIBRARY_MEMO_MAX = 256
 _LIBRARY_MEMO: "OrderedDict[tuple, tuple | None]" = OrderedDict()
 _LIBRARY_MEMO_LOCK = threading.Lock()
@@ -44,6 +47,26 @@ class PeakCandidatesRequest(BaseModel):
         default_factory=lambda: list(POOLS), min_length=1, max_length=4
     )
     limit: int = Field(default=20, ge=1, le=50)
+    extra_elements: list[str] = Field(default_factory=list, max_length=8)
+
+
+def _clean_extra_elements(values: list[str]) -> list[str]:
+    if not values:
+        return []
+    from pymatgen.core import Element
+
+    cleaned: set[str] = set()
+    for raw in values:
+        token = str(raw).strip()
+        if not token:
+            continue
+        if Element.is_valid_symbol(token):
+            cleaned.add(token)
+        elif token.islower() and Element.is_valid_symbol(token.capitalize()):
+            cleaned.add(token.capitalize())
+        else:
+            raise HTTPException(422, f"Unknown element symbol: {token}")
+    return sorted(cleaned)
 
 
 async def _load(task_id):
@@ -185,7 +208,9 @@ def _cod_code(pattern) -> str | None:
     return str(code) if code is not None else None
 
 
-def _compute(document, refinement, request: PeakCandidatesRequest, ctx, window) -> dict:
+def _compute(
+    document, refinement, request: PeakCandidatesRequest, ctx, window, extra_elements: list[str] | None = None
+) -> dict:
     started = time.perf_counter()
     pools = set(request.pools)
     patterns = _task_patterns(document, refinement, ctx, window, pools)
@@ -197,11 +222,14 @@ def _compute(document, refinement, request: PeakCandidatesRequest, ctx, window) 
     if "cod" in pools:
         elements = list(getattr(document, "elements", None) or [])
         precursors = list(getattr(document, "precursors", None) or [])
+        merged_elements = sorted({*elements, *(extra_elements or [])})
+        has_extra = bool(extra_elements)
         cod = (
             peak_significance.cod_reference_patterns(
-                elements, precursors, ctx.wavelength["alpha1_a"], window, mode="background"
+                merged_elements, precursors, ctx.wavelength["alpha1_a"], window,
+                mode="background", fetch=has_extra,
             )
-            if elements
+            if merged_elements
             else []
         )
         if cod is None:
@@ -278,7 +306,8 @@ async def peak_candidates(task_id: int, request: PeakCandidatesRequest):
         raise HTTPException(
             422, f"2θ positions must lie inside the measured range {window[0]:.2f}-{window[1]:.2f}°."
         )
-    result = await asyncio.to_thread(_compute, document, refinement, request, ctx, window)
+    extra = _clean_extra_elements(request.extra_elements)
+    result = await asyncio.to_thread(_compute, document, refinement, request, ctx, window, extra)
     elapsed = time.perf_counter() - started
     logger.info(
         "peak-candidates task %s: %d targets, %d candidates, pending=%s, %.2f s",
@@ -295,3 +324,62 @@ async def peak_candidates(task_id: int, request: PeakCandidatesRequest):
         "candidates": result["candidates"],
         "elapsed_s": round(elapsed, 3),
     }
+
+
+def _resolve_cached_reference_cif(source: str) -> Path:
+    from dara import structure_db
+
+    if match := _COD_SOURCE_RE.match(source):
+        path = structure_db.cod_cache_dir() / f"{match.group(1)}.cif"
+        if not structure_db.is_valid_cif_file(path):
+            raise HTTPException(404, f"COD entry {match.group(1)} is not in the local cache.")
+        return path
+    if match := _MP_SOURCE_RE.match(source):
+        path = structure_db.mp_cache_dir() / f"{match.group(1)}.cif"
+        if not structure_db.is_valid_cif_file(path):
+            raise HTTPException(404, f"Materials Project entry {match.group(1)} is not in the local cache.")
+        return path
+    if match := _LIBRARY_SOURCE_RE.match(source):
+        from dara.server import reference_library_router as library
+
+        path = library.library_directory() / f"{match.group(1)}.cif"
+        if not structure_db.is_valid_cif_file(path):
+            raise HTTPException(404, f"Reference library entry {match.group(1)} is not cached.")
+        return path
+    raise HTTPException(422, "source must match 'cod:<code>', 'mp:<material_id>', or 'library:<id>'.")
+
+
+def _simulate_reference_sticks(path: Path, wavelength_a: float, window: tuple[float, float]) -> list[list[float]]:
+    import warnings
+
+    from dara.cif import Cif
+    from dara.search.prefilter import simulate_structure_reflections
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        structure = Cif.from_file(path).to_structure()
+        tt, intensity, _ = simulate_structure_reflections(structure, wavelength_a, window)
+    position, rel_int = peak_significance._merged_sticks(np.asarray(tt, float), np.asarray(intensity, float))
+    shown = rel_int >= peak_significance.PREVIEW_STICK_REL
+    return [
+        [round(float(t), 3), round(float(r), 1)]
+        for t, r in zip(position[shown], rel_int[shown])
+    ]
+
+
+@router.get("/task/{task_id}/reference-sticks")
+async def reference_sticks(
+    task_id: int,
+    source: str = Query(...),
+    sel: str = Query("best"),
+):
+    path = _resolve_cached_reference_cif(source)
+    record, document = await _load(task_id)
+    selection = versions.parse_selection(sel)
+    refinement, document = _resolve_refinement(document, record, selection)
+    ctx = api_router._peak_context(document, job_key=record.get("uuid"))
+    window = ctx.measured_range(refinement)
+    if ctx.wavelength is None or window is None:
+        raise HTTPException(422, "The wavelength or the measured range of this task is unknown.")
+    sticks = await asyncio.to_thread(_simulate_reference_sticks, path, ctx.wavelength["alpha1_a"], window)
+    return {"sticks": sticks}

@@ -543,6 +543,17 @@ def test_sticks_are_drawn_where_the_lines_are():
         assert np.abs(drawn - _two_theta(A_D, scale)).max() < 0.02, (scale, row["lattice_scale"], row["shift"])
 
 
+def test_a_shift_at_the_edge_of_its_window_is_marked():
+    # a specimen displaced by more than the +-0.3 deg the fit may follow: the row's 2theta shift sits at the limit
+    cands = [_cand("cod:1", "Aa", A_D, A_I)]
+    x, y = _pattern([(A_D, A_I, 20000, 1.0)])
+    row = qr.rank(x, y, cands)["ranking"][0]
+    assert abs(row["shift"]) < qr.CONFIG.shift_max_deg and row["shift_at_limit"] is False
+    displaced = qr.rank(x, np.interp(x - 0.45, x, y), cands)["ranking"][0]
+    assert displaced["shift"] == pytest.approx(qr.CONFIG.shift_max_deg) and displaced["shift_at_limit"] is True
+    assert qr.shift_at_limit(-0.3) and not qr.shift_at_limit(-0.25)
+
+
 def test_ranking_reports_a_wavelength_mismatch_without_blocking(monkeypatch):
     import io
 
@@ -965,6 +976,11 @@ def test_a_saved_identification_keeps_the_ranking_it_was_accepted_from(tmp_path,
     router_module.store_ranking(uuid, job["params"], {**result, "_candidates": [cand], "status": "done"}, [cand])
     result_back, candidates = router_module.stored_ranking(uuid, params)
     assert result_back == result and [c.source for c in candidates] == ["cod:1"] and candidates[0].sticks is not None
+    # a row kept before rows carried shift_at_limit gets it on the way back
+    router_module.store_ranking(uuid, params, {**result, "ranking": [{"source": "cod:1", "shift": -0.3}]}, [cand])
+    assert router_module.stored_ranking(uuid, params)[0]["ranking"] == [
+        {"source": "cod:1", "shift": -0.3, "shift_at_limit": True}]
+    router_module.store_ranking(uuid, job["params"], {**result, "_candidates": [cand], "status": "done"}, [cand])
     assert router_module.stored_ranking(uuid, {**params, "use_mp": False}) is None  # other inputs
     kept = router_module.stored_ranking
     router_module._JOBS.clear()
@@ -1052,6 +1068,46 @@ def test_lost_compounds_get_an_mp_stand_in_or_a_row_without_structure(fetch_cach
     assert all(row.get("stand_in_for") in (None, "cod:1000002") for row in out["ranking"])
 
 
+def test_formulas_without_an_mp_stand_in_are_not_asked_again_for_a_day(fetch_caches, monkeypatch):
+    """A re-ranking does not ask Materials Project again for a formula it had no structure of (SV3);
+    after the memo's lifetime it does. An offline-cache answer or a failed query is not remembered."""
+    from dara import known_phases, structure_db
+
+    monkeypatch.setattr(known_phases, "mp_configured", lambda: True)
+    monkeypatch.setattr(structure_db, "mp_cache_rows", lambda: {})
+    monkeypatch.setattr(qr, "_NO_STAND_IN", {}, raising=False)
+    calls, answer = [], {"offline": False, "fail": False}
+
+    def query(self, **kwargs):
+        calls.append(kwargs.get("formulas"))
+        if answer["fail"]:
+            raise ConnectionError("unreachable")
+        self.offline_cache_used = int(answer["offline"])
+        return []
+
+    monkeypatch.setattr(structure_db.MaterialsProjectDatabase, "_query", query)
+    lost = [{"source": "cod:9011573", "formula": "Fe9.5O16", "spacegroup": 186, "reason": "unreadable CIF"}]
+
+    def rank():
+        pool = qr.Pool()
+        qr._stand_ins(pool, [dict(row) for row in lost], L1, (10.0, 86.0), include_theoretical=False, query=True)
+        assert [row["formula"] for row in pool.unranked] == ["Fe9.5O16"]  # still listed without a structure
+
+    rank()
+    rank()
+    assert calls == [["Fe9.5O16"]]  # one query for two rankings
+    qr._NO_STAND_IN["Fe9.5O16"] -= qr.MP_MEMO_TTL_S + 1  # a day later
+    rank()
+    assert len(calls) == 2
+    for case in ("offline", "fail"):
+        qr._NO_STAND_IN.clear()
+        answer.update(offline=case == "offline", fail=case == "fail")
+        before = len(calls)
+        rank()
+        rank()
+        assert len(calls) == before + 2, case
+
+
 def test_search_match_errors_name_no_exception_class():
     import requests
 
@@ -1060,3 +1116,67 @@ def test_search_match_errors_name_no_exception_class():
     text = _error_text(requests.exceptions.SSLError("HTTPSConnectionPool(...): certificate verify failed"))
     assert "SSLError" not in text and "internet connection" in text
     assert _error_text(ValueError("Bad pattern.")) == "Bad pattern."
+
+
+def test_add_symbols_sets_library_cif_source_label(monkeypatch):
+    from dara.server import quick_rank_router as router_module, reference_library_router
+
+    monkeypatch.setattr(
+        reference_library_router,
+        "_read_registry",
+        lambda: [{"id": "abc123456789", "filename": "NaCl_custom.cif"}],
+    )
+    rows = [
+        {"source": "lib:abc123456789", "spacegroup": 225},
+        {"source": "cod:9004178", "spacegroup": 186},
+    ]
+    router_module._add_symbols(rows)
+    assert rows[0]["source_label"] == "NaCl_custom.cif"
+    assert "source_label" not in rows[1]
+
+
+def test_task_search_match_honors_explicit_null_range_reset(tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from dara.server import api_router, quick_rank_router as router_module
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+    x = np.linspace(10.0, 90.0, 401)
+    y = np.ones_like(x)
+    pattern = SimpleNamespace(angles=x, intensities=y)
+    record = {
+        "uuid": "test-uuid-range-reset",
+        "job": {"name": "mix.xy", "metadata": {"submission_settings": {"use_cod": True, "use_mp": False, "must_elements": []}}},
+    }
+    kwargs = {
+        "elements": ["Zn", "O"],
+        "precursors": [],
+        "cif_dbs": [],
+        "search_kwargs": {
+            "wavelength": "Cu",
+            "refinement_params": {
+                "wmin": 20.0,
+                "wmax": 60.0,
+                "excluded_ranges": [[25.0, 27.0]],
+            },
+        },
+    }
+    seen = []
+    monkeypatch.setattr(api_router, "_saved_task_input", lambda task_id: (record, kwargs, pattern))
+    monkeypatch.setattr(router_module, "_mismatch", lambda *a: None)
+    monkeypatch.setattr(router_module, "_run", lambda params: seen.append(params) or {"ranking": [], "combination": [], "caveats": []})
+    router_module._JOBS.clear()
+
+    async def scenario():
+        # Omitted range keeps stored bounds
+        await router_module.quick_ranking_task(77, router_module.TaskQuickRankingRequest())
+        assert (seen[-1]["wmin"], seen[-1]["wmax"], seen[-1]["excluded_ranges"]) == (20.0, 60.0, [[25.0, 27.0]])
+        # Explicit nulls and [] clear stored bounds
+        await router_module.quick_ranking_task(
+            77,
+            router_module.TaskQuickRankingRequest(two_theta_min=None, two_theta_max=None, excluded_ranges=[]),
+        )
+        assert (seen[-1]["wmin"], seen[-1]["wmax"], seen[-1]["excluded_ranges"]) == (None, None, None)
+
+    asyncio.run(scenario())

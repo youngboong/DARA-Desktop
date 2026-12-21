@@ -1,14 +1,23 @@
 import React from 'react';
 import Loadable from 'react-loadable';
 import { Alert, Button, Modal, Popconfirm, Select, Spin, Typography } from 'antd';
+import { UploadOutlined } from '@ant-design/icons';
 import { API } from './QuickRefineProgress';
 import { cagliotiLine, curveRangeText, curveText } from './instrumentCurve.mjs';
+import UploadButton from './UploadButton';
+import { failureText } from './versions.mjs';
+import { SpaceGroupSymbol } from './ChemicalFormula';
 
 const { Text } = Typography;
 const Plot = Loadable({ loader: () => import('./RefinementPlotly'), loading: () => <Spin /> });
 
-const STANDARDS = [{ value: 'LaB6', label: 'LaB6 (Pm3\u0304m)' }, { value: 'Si', label: 'Si (Fd3\u0304m)' }, { value: 'Al2O3', label: 'Al2O3 corundum' }];
+const STANDARDS = [
+  { value: 'LaB6', label: <>LaB<sub>6</sub> (<SpaceGroupSymbol symbol="Pm-3m" />)</> },
+  { value: 'Si', label: <>Si (<SpaceGroupSymbol symbol="Fd-3m" />)</> },
+  { value: 'Al2O3', label: <>Al<sub>2</sub>O<sub>3</sub> corundum</> },
+];
 const RADIATIONS = ['Cu', 'Co', 'Cr', 'Fe', 'Mo'];
+const PATTERN_FILES = '.xy,.xye,.xrdml,.raw,.rasx,.txt,.scn,.ras,.brml,.csv,.dat,.asc';
 const curveUrl = profile => `${API}/instrument-profiles/${encodeURIComponent(profile)}/fwhm-curve`;
 const detail = async (response, fallback) => {
   try { const body = await response.json(); return typeof body.detail === 'string' ? body.detail : fallback; } catch (e) { return fallback; }
@@ -70,15 +79,16 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
   React.useEffect(() => {
     if (!open || !profile) return undefined;
     let current = true;
+    setRadiation(RADIATIONS.includes(wavelength) ? wavelength : 'Cu');
     setStored(undefined); setResult(null); setMeasuring(false); setFile(null); setError('');
     fetch(curveUrl(profile))
       .then(async response => {
         if (response.status === 404) return null;
-        if (!response.ok) throw new Error(await detail(response, `HTTP ${response.status}`));
+        if (!response.ok) throw new Error(await detail(response, 'DARA could not read the stored curve. Close this dialog and open it again.'));
         return response.json();
       })
       .then(curve => { if (current) { setStored(curve); setMeasuring(!curve); } })
-      .catch(failure => { if (current) { setStored(null); setMeasuring(true); setError(failure.message); } });
+      .catch(failure => { if (current) { setStored(null); setMeasuring(true); setError(failureText(failure)); } });
     return () => { current = false; };
   }, [open, profile]);
   const measure = async () => {
@@ -92,15 +102,15 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
       const curve = await response.json();
       setResult(curve); setMeasuring(false);
       if (curve.stored) { setStored(curve); onChange?.(curve); }
-    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+    } catch (failure) { setError(failureText(failure)); } finally { setBusy(false); }
   };
   const remove = async () => {
     setBusy(true); setError('');
     try {
       const response = await fetch(curveUrl(profile), { method: 'DELETE' });
-      if (!response.ok) throw new Error(await detail(response, `HTTP ${response.status}`));
+      if (!response.ok) throw new Error(await detail(response, 'The curve was not removed. Try again.'));
       setStored(null); setResult(null); setMeasuring(true); onChange?.(null);
-    } catch (failure) { setError(failure.message); } finally { setBusy(false); }
+    } catch (failure) { setError(failureText(failure)); } finally { setBusy(false); }
   };
   const shown = result || stored;
   const footer = measuring
@@ -108,18 +118,31 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
       <Button key="measure" type="primary" loading={busy} onClick={measure}>Measure curve</Button>]
     : [stored ? <Popconfirm key="remove" title="Remove FWHM curve for this profile? Sizes will fall back to constant FWHM or uncorrected."
       okText="Remove" okButtonProps={{ danger: true }} onConfirm={remove}><Button danger disabled={busy}>Remove curve</Button></Popconfirm> : null,
-    <Button key="again" onClick={() => { setMeasuring(true); setError(''); }}>Measure again…</Button>,
+    <Button key="again" onClick={() => { setMeasuring(true); setFile(null); setError(''); }}>Measure again…</Button>,
     <Button key="close" type="primary" onClick={onClose}>Close</Button>].filter(Boolean);
-  return <Modal title={`Instrument FWHM curve of ${profileLabel}`} open={open} width={600} onCancel={onClose} footer={stored === undefined ? null : footer} destroyOnClose>
+  return <Modal title={`Instrument FWHM curve of ${profileLabel}`} open={open} width={600} centered onCancel={onClose} footer={stored === undefined ? null : footer} destroyOnClose>
     <p className="dara-footnote" style={{ marginBottom: 12 }}>
       Fit a Caglioti FWHM(2θ) curve from a line-broadening standard (LaB₆, Si, or Al₂O₃).
     </p>
     {stored === undefined ? <Spin /> : null}
-    {measuring ? <div className="dara-toolbar" style={{ alignItems: 'flex-end' }}>
-      <label>Standard<br /><Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 160 }} options={STANDARDS} /></label>
-      <label>Radiation<br /><Select aria-label="Radiation of the standard pattern" value={radiation} onChange={setRadiation} style={{ width: 90 }}
-        options={RADIATIONS.map(value => ({ value, label: value }))} /></label>
-      <label>Standard pattern<br /><input aria-label="Standard pattern file" type="file" onChange={event => setFile(event.target.files[0] || null)} /></label>
+    {measuring ? <div className="dara-toolbar" style={{ alignItems: 'flex-start' }}>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span>Standard</span>
+        <Select aria-label="Standard material" value={standard} onChange={setStandard} style={{ width: 175 }} options={STANDARDS} />
+      </label>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span>Radiation</span>
+        <Select aria-label="Radiation of the standard pattern" value={radiation} onChange={setRadiation} style={{ width: 90 }}
+          options={RADIATIONS.map(value => ({ value, label: value }))} />
+      </label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span>Standard pattern</span>
+        <UploadButton accept={PATTERN_FILES} maxCount={1} fileList={file ? [file] : []}
+          beforeUpload={picked => { setFile(picked); return false; }} onRemove={() => setFile(null)}
+          icon={<UploadOutlined aria-hidden="true" />} srSuffix=": standard pattern">
+          Select file
+        </UploadButton>
+      </div>
     </div> : null}
     {!measuring && shown ? <CurveReport curve={shown} fresh={Boolean(result)} /> : null}
     {result && !result.usable && stored ? <Text type="secondary" className="dara-footnote">{`Stored curve (${curveText(stored)}) unchanged.`}</Text> : null}

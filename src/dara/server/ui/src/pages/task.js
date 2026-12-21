@@ -2,59 +2,62 @@ import React from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
 import { Alert, Badge, Button, Checkbox, Descriptions, Divider, Dropdown, Input, InputNumber, List, message, Modal, Popover, Radio, Select, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
-import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, EllipsisOutlined, InfoCircleOutlined, LeftOutlined, LineChartOutlined, RightOutlined, SaveOutlined, SearchOutlined, SlidersOutlined } from '@ant-design/icons';
+import { AimOutlined, ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, CompressOutlined, CopyOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, EditOutlined, EllipsisOutlined, ExpandOutlined, InfoCircleOutlined, LeftOutlined, LineChartOutlined, RightOutlined, SaveOutlined, SearchOutlined, SlidersOutlined } from '@ant-design/icons';
 import Loadable from 'react-loadable'
 import parse from 'html-react-parser';
-import { gofTone, peakCountTone, toneColor } from '../components/statusTone.mjs';
-import { buildRefinementView, countedUnexplained, exclusionViewRange, isTraceSelected, keepUnexplained, legendKey, withTreatedObserved } from '../components/refinementPlotState.mjs';
-import { topResidualPeaks, viewChangeFromRelayout } from '../components/plotNavigation.mjs';
+import { gofTone, peakCountTone, rwpTone, toneColor } from '../components/statusTone.mjs';
+import { buildRefinementView, countedUnexplained, exclusionViewRange, isTraceSelected, keepUnexplained, legendKey, readoutValue, withTreatedObserved } from '../components/refinementPlotState.mjs';
+import { clampRange, finiteRange, panRangeBy, topResidualPeaks, viewChangeFromRelayout, zoomRangeBy } from '../components/plotNavigation.mjs';
 import { NAVIGATION_CONFIG, NAVIGATION_DRAGMODE } from '../components/usePlotView';
 import { formatParameterWithEsd, latticeParameterRows, latticeStateNote } from '../components/latticeParameters.mjs';
-import { crystalliteSizeCell, microstrainCell } from '../components/crystalliteSize.mjs';
+import { crystalliteSizeCell, microstrainCell, orientationCell } from '../components/crystalliteSize.mjs';
 import { amountTag } from '../components/statusTags.mjs';
 import { knownPhaseNotes, mpFallbackNotes, phaseSetUrl } from '../components/knownPhases.mjs';
 import StatusTag from '../components/StatusTag';
-import { PhaseSelectionButton, RefinementControlsDialog, ReviewPanel, TaskFailurePanel, downloadReport, useTaskReview } from '../components/ResultWorkflows';
+import { PhaseSelectionButton, ReviewPanel, TaskFailurePanel, downloadReport, useTaskReview } from '../components/ResultWorkflows';
 import { TaskProgress } from '../components/PracticalControls';
-import ChemicalFormula, { SpaceGroupSymbol } from '../components/ChemicalFormula';
+import ChemicalFormula, { FormulaText, SpaceGroupSymbol } from '../components/ChemicalFormula';
 import FigureExportDialog, { useFigureStyle } from '../components/FigureExportDialog';
 import { withFigureParams } from '../components/figureExport.mjs';
 import FitCautions from '../components/FitCautionsPanel';
 import { cautionDisplay, cautionRemedies, cautionSortValue, cautionTagColor, cautionTooltip, countCautions } from '../components/fitCautions.mjs';
-import { listContext, positionText, resultsHref, seriesOf, taskHref } from '../components/sampleNav.mjs';
-import { SMOOTH_WINDOWS, figureHref, levelRank, missingCell, patternFiles, patternHref, treatedObservedName, treatmentQuery, unexplainedSummary, unexplainedTooltipLines, reasonsText } from '../components/confidence.mjs';
-import { agreementText, isIdentification, peakStatusText, phasesFoundText, refinedTasks, rirText, scherrerByPhase, sizeText } from '../components/identification.mjs';
-import { latticePercent, sourceInfo } from '../components/quickRanking.mjs';
-import { ConfidenceBanner, DisplacementTag, DownloadMenu, OverallTag, ScreeningTags, StateTag, VerdictTag } from '../components/ConfidenceViews';
+import { compareHref, listContext, positionText, resultsHref, seriesOf, taskHref } from '../components/sampleNav.mjs';
+import { SMOOTH_WINDOWS, figureHref, levelRank, massBalanceText, missingCell, patternFiles, patternHref, selectionParams, treatedObservedName, treatmentQuery, unexplainedSummary, unexplainedTooltipLines, reasonsText } from '../components/confidence.mjs';
+import { NOT_VERIFIED, agreementText, isIdentification, peakStatusText, pendingRefinements, phasesFoundText, refineQueuedText, refinedTasks, rirAmounts, rirText, rirWithheldText, scherrerByPhase, sizeText, stoppedRefinement, unassignedPeaks, verifyMarks } from '../components/identification.mjs';
+import { navigate } from 'gatsby';
+import { CELL_SHIFT_HELP, fittedShiftText, latticePercent, shiftLimitTag, sourceInfo } from '../components/quickRanking.mjs';
+import { ConfidenceBanner, DisplacementTag, DownloadMenu, KpiChip, OverallTag, ScreeningTags, StateTag, VerdictTag, fileLink, menuChoice } from '../components/ConfidenceViews';
+import { GuardedLink } from '../components/HeaderMenu';
 import VersionsPanel, { useVersions } from '../components/VersionsPanel';
 import QuickRefineProgress, { API, NOT_AVAILABLE, postJson, requestJson, useQuickRefine } from '../components/QuickRefineProgress';
-import PeakCandidatesDrawer, { DRAWER_WIDTH } from '../components/PeakCandidatesDrawer';
+import PeakCandidatesDrawer from '../components/PeakCandidatesDrawer';
 import FitCompare from '../components/FitCompare';
 import StructureRefineDrawer, { StructureResults } from '../components/StructureRefineDrawer';
 import { structurePhases } from '../components/structureModel.mjs';
 import PeakListTab from '../components/PeakListTab';
 import RirSemiQuant from '../components/RirSemiQuant';
 import LeBailDialog from '../components/LeBailDialog';
-import useAdvancedTools from '../components/useAdvancedTools';
 import useTaskAnnotations from '../components/useTaskAnnotations';
 import { cleanAnnotationText, newAnnotationId, plotAnnotations, removeAnnotation, upsertAnnotation } from '../components/plotAnnotations.mjs';
 import InternalStandardCard from '../components/InternalStandardCard';
 import BackgroundEditor, { BackgroundCurvePanel } from '../components/BackgroundEditor';
 import { addAnchor, anchorError, anchorLabel, curveWarnings, fitSeries, pchip, removeAnchor, seedAnchors, traceNumbers } from '../components/backgroundAnchors.mjs';
 import useKeyboardShortcuts, { FIT_MODAL_CLASS, HELP_MODAL_CLASS } from '../components/useKeyboardShortcuts';
-import { MOUSE_HELP, SHORTCUT_HELP, sampleStep } from '../components/keyboardShortcuts.mjs';
+import { SHORTCUT_HELP, mouseHelp, sampleStep } from '../components/keyboardShortcuts.mjs';
 import {
-  collectHints, hintsPending, observedPeak, peakFromPlotClick, peakShapes, phaseGroupNames, previewTrace, significantPeaks, updatePeakSelection,
+  hintsPending, observedPeak, peakFromPlotClick, peakShapes, phaseGroupNames, previewTrace, significantPeaks, updatePeakSelection,
 } from '../components/peakSelection.mjs';
+import { plotBoxStyle, readParamsOpen, shownDeltaRows, writeParamsOpen } from '../components/fitWorkspace.mjs';
 import { noFitHints, searchOptionsText } from '../components/resultsList.mjs';
 import { colorPhaseTraces, compositionSegments, fillIndex, fillKeys, tidyFormula, trayLine } from '../components/composition.mjs';
+import { PLOT_BACKGROUND, PLOT_EXCLUDED } from '../components/plotTheme.mjs';
 import {
   BASELINE_LABEL, QUICK_CHECK_HINT, REFINE_ALL_FIRST, addedLabel, alternativeLink, alternativeOfVerdict, availableComparisonBase, baselineRequest, comparisonBase,
   controlsLabel, deltaBaseText, deltaStrip, deltaText, leBailPhases, displayedCandidateOf, fitFromSearch, phaseSymbolLookup, searchWithFit,
   formulaOfPhase, isQuickCheck, canonicalSelection, knownDisplayFormula, needsBaseline, parseSelection, plotQuery, refineAllRequest, relabelPhaseTraces,
   rememberDisplayFormulas, removeManyRequest,
   referenceVariants, replacementOf, runText, selectOptionGroups, selectionLabel, spacegroupOfPhase, versionGone, versionPhaseOptions, versionReadyText,
-  weightSpread, weightText, NEAR_RWP_RATIO, phaseRecordLine, displayFormula, distinctPhaseLabel, formatSelection, formatSpaceGroup, phaseTableTsv, plainSpaceGroup } from '../components/versions.mjs';
+  weightSpread, weightText, NEAR_RWP_RATIO, phaseRecordLine, displayFormula, distinctPhaseLabel, formatSelection, formatSpaceGroup, phaseTableTsv, plainSpaceGroup, failureText } from '../components/versions.mjs';
 
 const { Text } = Typography;
 const HINT_POLL_MS = 3000;
@@ -66,12 +69,12 @@ async function downloadResultArchive(taskId, resultIndex) {
   const query = resultIndex === undefined ? '' : `?idx=${resultIndex}`;
   const response = await fetch(`${URL}/task/${taskId}/download${query}`);
   if (!response.ok) {
-    let detail = `Download failed (HTTP ${response.status})`;
+    let detail = '';
     try {
       const body = await response.json();
-      detail = body.detail || detail;
+      detail = typeof body.detail === 'string' ? body.detail : '';
     } catch (_) {
-      // Keep the HTTP status when the server did not return JSON.
+      // No JSON: the HTTP status stays in the browser's log; the page says what failed.
     }
     throw new Error(detail);
   }
@@ -98,7 +101,7 @@ function DownloadButton({ taskId, resultIndex, children, ...buttonProps }) {
       await downloadResultArchive(taskId, resultIndex);
       message.success('Result ZIP downloaded.');
     } catch (error) {
-      message.error(error.message || 'Could not download the result.');
+      message.error(`Could not download the result. ${failureText(error, 'Try again.')}`);
     } finally {
       setLoading(false);
     }
@@ -146,7 +149,7 @@ const Container = styled.div`
 
 .phase-identity-secondary {
   color: var(--dara-text-secondary);
-  font-size: 0.86em;
+  font-size: var(--dara-font-12);
   font-weight: normal;
 }
 
@@ -176,12 +179,53 @@ const TitleContriner = styled.div`
   display: flex;
   justify-content: space-between;
   align-items: center;
+  margin-bottom: var(--dara-space-3);
 `
 
 const ResultTitleContainer = styled.div`
   display: flex;
   justify-content: space-between;
   align-items: center;
+`
+
+/* Sticky table headers inside the workspace's short tab pane: single-table CSS sticky avoids
+   rc-table split-header clipping while .ant-tabs-content-holder provides both X and Y scroll. */
+const WorkspaceMain = styled.div`
+  .dara-ws-tabs .dara-fit-table {
+    max-width: none;
+  }
+  .dara-ws-tabs .ant-table table {
+    width: max-content;
+    min-width: 100%;
+  }
+  .dara-ws-tabs thead.ant-table-thead > tr > th {
+    position: sticky;
+    top: var(--dara-ws-sticky-top, 0px);
+    z-index: 3;
+    background: var(--dara-surface);
+    box-shadow: inset 0 -1px 0 var(--dara-border-strong);
+  }
+  .dara-ws-tabs thead.ant-table-thead > tr > th.ant-table-column-has-sorters:hover {
+    background: var(--dara-surface-sunken);
+  }
+  .dara-ws-tabs .ant-table-thead > tr > th.dara-ws-actions-col,
+  .dara-ws-tabs .ant-table-tbody > tr > td.dara-ws-actions-col {
+    position: sticky;
+    right: 0;
+    padding-left: var(--dara-space-2);
+    padding-right: var(--dara-space-2);
+    background: var(--dara-surface);
+    text-align: center;
+  }
+  .dara-ws-tabs .ant-table-thead > tr > th.dara-ws-actions-col {
+    z-index: 4;
+  }
+  .dara-ws-tabs .ant-table-tbody > tr > td.dara-ws-actions-col {
+    z-index: 2;
+  }
+  .dara-ws-tabs .ant-table-tbody > tr.ant-table-row:hover > td.dara-ws-actions-col {
+    background: var(--dara-surface-sunken);
+  }
 `
 
 
@@ -203,12 +247,15 @@ function plotUrl(taskId, plotId) {
   return `${URL}/task/${taskId}/plot${plotQuery(plotId === null ? 'best' : plotId)}`;
 }
 
+// The plot of a fit could not be read (the HTTP status stays in the browser's log).
+const PLOT_FAILED = 'The plot could not be loaded. Reload the page; if it fails again, restart DARA.';
+
 function loadPlot(taskId, plotId) {
   const requestUrl = plotUrl(taskId, plotId);
   if (!plotRequests.has(requestUrl)) {
     const request = fetch(requestUrl)
       .then(response => {
-        if (!response.ok) throw new Error(`Could not load plot (HTTP ${response.status}).`);
+        if (!response.ok) throw new Error(PLOT_FAILED);
         return response.json();
       })
       // Older servers returned a JSON string. Keep compatibility while the
@@ -231,12 +278,14 @@ function preloadPlot(taskId, plotId) {
 }
 
 
-/** A plot-toolbar switch with its label: the label is clickable and sits tight to its switch. */
-function PlotSwitch({ label, ariaLabel = label, help, checked, onChange }) {
-  return <label className="dara-toolbar-item">
-    <Tooltip title={help}><span>{label}</span></Tooltip>
-    <Switch size="small" aria-label={ariaLabel} checked={checked} onChange={onChange} />
-  </label>;
+/** A plot-toolbar switch with its label: the label is clickable and sits tight to its switch; its tooltip shows on hover and on keyboard focus. */
+function PlotSwitch({ label, ariaLabel = label, help, checked, onChange, spread = false }) {
+  return <Tooltip title={help} mouseEnterDelay={0.35}>
+    <label className="dara-toolbar-item" style={spread ? { justifyContent: 'space-between', width: '100%' } : undefined}>
+      <span>{label}</span>
+      <Switch size="small" aria-label={ariaLabel} checked={checked} onChange={onChange} />
+    </label>
+  </Tooltip>;
 }
 
 const ANNOTATING_HINT = 'Click pattern to add label · drag to move · click label to edit/delete';
@@ -246,6 +295,19 @@ const SCALE_OPTIONS = [
   { value: 'log', label: 'Log' },
 ];
 
+function dedupeRanges(ranges = []) {
+  const seen = new Set();
+  const out = [];
+  for (const item of ranges) {
+    if (!Array.isArray(item) || item.length < 2) continue;
+    const [lo, hi] = [Number(item[0]), Number(item[1])];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) continue;
+    const key = `${lo.toFixed(4)}:${hi.toFixed(4)}`;
+    if (!seen.has(key)) { seen.add(key); out.push([lo, hi]); }
+  }
+  return out;
+}
+
 function formatSignedResidual(value) {
   const abs = Math.abs(value);
   const sign = value >= 0 ? '+' : '−';
@@ -253,12 +315,16 @@ function formatSignedResidual(value) {
   return `${sign}${mag}`;
 }
 
-/** Inline text field of a plot label at (px, py) of the plot: Enter or leaving the field saves, Esc cancels. */
-function AnnotationEditor({ editor, onCommit, onCancel, onDelete }) {
+/** Inline text field of a plot label clamped within plot bounds: Enter or leaving saves, Esc cancels. */
+function AnnotationEditor({ editor, bounds = null, onCommit, onCancel, onDelete }) {
   const [text, setText] = React.useState(editor.text);
   const done = React.useRef(false);
   const finish = action => { if (!done.current) { done.current = true; action(); } };
-  return <div className="dara-annotation-editor" style={{ left: editor.px, top: editor.py - 4 }}>
+  const maxLeft = Number.isFinite(bounds?.width) ? Math.max(8, bounds.width - (onDelete ? 276 : 240)) : null;
+  const maxTop = Number.isFinite(bounds?.height) ? Math.max(8, bounds.height - 40) : null;
+  const left = maxLeft === null ? Math.max(8, editor.px) : Math.max(8, Math.min(editor.px, maxLeft));
+  const top = maxTop === null ? Math.max(8, editor.py - 4) : Math.max(8, Math.min(editor.py - 4, maxTop));
+  return <div className="dara-annotation-editor" style={{ left, top }}>
     <Input size="small" autoFocus value={text} maxLength={120} placeholder="Label text" aria-label="Annotation text" style={{ width: 220 }}
       onChange={event => setText(event.target.value)}
       onKeyDown={event => {
@@ -266,7 +332,7 @@ function AnnotationEditor({ editor, onCommit, onCancel, onDelete }) {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(onCancel); }
       }}
       onBlur={() => finish(() => onCommit(text))} />
-    {onDelete ? <Tooltip title="Delete this label"><Button size="small" danger icon={<DeleteOutlined />} aria-label="Delete label"
+    {onDelete ? <Tooltip title="Delete this label"><Button size="small" danger icon={<DeleteOutlined aria-hidden="true" />} aria-label="Delete label"
       onMouseDown={event => event.preventDefault()} onClick={() => finish(onDelete)} /></Tooltip> : null}
   </div>;
 }
@@ -277,8 +343,8 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   unexplained = null,
   // Background curve editing: {anchors, selected, onChange, onAdd, onRemove, onSelect, blocked(x)} or null.
   anchorEdit = null,
-  // Leaves the Phases / Peaks / Structure tab bar in view under the workspace plot, down to a 768 px screen.
-  height = 'clamp(320px, min(58vh, calc(100vh - 380px)), 1000px)', compact = false,
+  // The default serves the identification page; the workspace passes height="fill", the task page its own clamp.
+  height = 'clamp(340px, min(62vh, calc(100vh - 320px)), 1000px)', compact = false, fitName = null,
   // Display treatment of the observed trace ({kalpha2, smooth}) and its setter; null hides the control.
   display = null, onDisplayChange = null,
   // Told whether label editing is on, when the caller shows the hint (and pauses its own peak-click hint).
@@ -309,6 +375,9 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   const sameLegendClicked = React.useRef(false);
   // Cursor readout written straight to the DOM, so hovering never re-renders the plot.
   const readoutRef = React.useRef(null);
+  const hoveredTraceRef = React.useRef(null);
+  const cursorXRef = React.useRef(null);
+  const [helpOpen, setHelpOpen] = React.useState(false);
   // Width of the plot: below COMPACT_LEGEND_WIDTH the legend column is made narrower.
   const [plotWidth, setPlotWidth] = React.useState(null);
   const [plotHeight, setPlotHeight] = React.useState(null); // room for the hkl labels above the peaks
@@ -332,6 +401,43 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   // Keyboard shortcuts act through this handle; it always reads the latest state.
   const latest = React.useRef({});
   latest.current = { plot, xRange };
+  // A plot inside a scrolling page leaves the wheel to the page: there Ctrl+wheel (or a pinch) zooms,
+  // and touch swipes scroll the page instead of Plotly cancelling touchstart (RA15).
+  const wheelNeedsCtrl = compact || identification;
+  React.useEffect(() => {
+    const element = containerRef.current;
+    if (!wheelNeedsCtrl || !element) return undefined;
+    const stopTouch = event => event.stopPropagation();
+    element.addEventListener('touchstart', stopTouch, { capture: true, passive: true });
+    return () => element.removeEventListener('touchstart', stopTouch, { capture: true });
+  }, [wheelNeedsCtrl, plot]);
+  // Banner unexplained-peak buttons zoom the inline plot to ±1° (F12), reusing Max residual's relayout path.
+  React.useEffect(() => {
+    if (!compact || typeof window === 'undefined') return undefined;
+    const onZoomPeak = event => {
+      const tt = Number(event?.detail?.twoTheta);
+      const half = Number(event?.detail?.half) || 1;
+      if (!Number.isFinite(tt)) return;
+      setXRange(clampRange([tt - half, tt + half], finiteRange(latest.current.plot?.layout?.xaxis?.range)));
+      setYRange(null);
+      const section = containerRef.current?.closest?.('.dara-inline-fit') || containerRef.current;
+      section?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    };
+    window.addEventListener('dara:zoom-peak', onZoomPeak);
+    return () => window.removeEventListener('dara:zoom-peak', onZoomPeak);
+  }, [compact]);
+  // Dismiss an open plot-help tooltip on Escape without moving focus or closing the workspace modal (RA8).
+  React.useEffect(() => {
+    if (!helpOpen || typeof window === 'undefined') return undefined;
+    const onKey = event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setHelpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [helpOpen]);
   React.useImperativeHandle(ref, () => ({
     reset: () => { setXRange(null); setYRange(null); setResidualIndex(-1); setResetKey(value => value + 1); },
     toggleFitY: () => { setFitY(value => !value); setYRange(null); },
@@ -339,8 +445,18 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
       const a = Number(lo);
       const b = Number(hi);
       if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return;
-      setXRange([Math.min(a, b), Math.max(a, b)]);
+      // Clamped as drawn, so the state is the window on screen (Figure… offers it as "Current zoom").
+      setXRange(clampRange([Math.min(a, b), Math.max(a, b)], finiteRange(latest.current.plot?.layout?.xaxis?.range)));
       setYRange(null);
+    },
+    // Keys: `factor` × the 2θ window about its centre (0.5 in, 2 out); `fraction` of its width sideways (negative: left).
+    zoomBy: factor => {
+      const next = zoomRangeBy(latest.current.xRange, factor, finiteRange(latest.current.plot?.layout?.xaxis?.range));
+      if (next) setXRange(next);
+    },
+    panBy: fraction => {
+      const next = panRangeBy(latest.current.xRange, fraction, finiteRange(latest.current.plot?.layout?.xaxis?.range));
+      if (next) setXRange(next);
     },
     togglePhase: name => {
       const current = latest.current.plot;
@@ -390,7 +506,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
         setPlot(response);
         if (onGroups) onGroups(phaseGroupNames(response));
       })
-      .catch(error => { if (active) setError(error.message); });
+      .catch(error => { if (active) setError(failureText(error, PLOT_FAILED)); });
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task_id, plot_id]);
@@ -405,7 +521,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     const sel = encodeURIComponent(plot_id === null ? 'best' : String(plot_id));
     requestJson(`/task/${task_id}/pattern-treated?sel=${sel}&${treatment}`)
       .then(body => { if (active) setTreated({ query: treatment, intensity: body.intensity }); })
-      .catch(failure => { if (active) setTreated({ query: treatment, error: failure.message || 'Request failed' }); });
+      .catch(failure => { if (active) setTreated({ query: treatment, error: failureText(failure) }); });
     return () => { active = false; };
   }, [task_id, plot_id, treatment]);
   const shownTreated = treatment && treated?.query === treatment && !treated.error ? treated : null;
@@ -418,11 +534,17 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   // output. It reads the colours from phaseColor, because Plotly normalizes the colours of drawn traces in place.
   const labelKey = (labeled || []).map((trace, index) => [trace?.name, phaseColor && ['phase-profile', 'reflection'].includes(plot.data[index]?.meta)
     ? phaseColor(plot.data[index].legendgroup) : ''].join('\u0000')).join('\u0001') + (unexplained ? `\u0002${unexplained.join(',')}` : '');
-  const view = React.useMemo(() => (plot ? buildRefinementView({ ...plot, data: labeled }, {
-    selection, showDiagnostics, showPhaseProfiles, showReflections, scale, yRange, xRange, fitY, plotWidth, title, hklLabels, dAxis, plotHeight: hklLabels ? plotHeight : null,
+  // One object while the traces read the same: their arrays then stay the same objects, and a zoom
+  // redraws without Plotly recalculating every trace.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const labeledPlot = React.useMemo(() => (plot ? { ...plot, data: labeled } : null), [plot, labelKey, shownTreated]);
+  const view = React.useMemo(() => (labeledPlot ? buildRefinementView(labeledPlot, {
+    selection, showDiagnostics, showPhaseProfiles, showReflections, scale, yRange, xRange, fitY, plotWidth, title, hklLabels, dAxis, plotHeight,
+    userLabels: showAnnotations || annotating ? annotations : [], rawFit: Boolean(shownTreated),
   }) : null),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [plot, labelKey, shownTreated, selection, showDiagnostics, showPhaseProfiles, showReflections, scale, yRange, xRange, fitY, plotWidth, title, hklLabels, dAxis, hklLabels && plotHeight]);
+  [labeledPlot, shownTreated, selection, showDiagnostics, showPhaseProfiles, showReflections, scale, yRange, xRange, fitY, plotWidth, title, hklLabels, dAxis, plotHeight,
+    annotations, showAnnotations, annotating]);
   // The edited curve and its anchors are two extra traces; without editing the key is constant, so
   // the plot is not redrawn. During a drag RefinementPlotly restyles them directly.
   const editing = Boolean(anchorEdit);
@@ -437,10 +559,10 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
       traces = [...traces,
         { x: grid, y: pchip(anchors, grid), type: 'scatter', mode: 'lines', name: 'Edited background', meta: 'bg-curve',
           // Not in plot.data, so the legend click handlers could not toggle it.
-          line: { color: '#1677ff', width: 2 }, hoverinfo: 'skip', showlegend: false },
+          line: { color: PLOT_BACKGROUND, width: 2 }, hoverinfo: 'skip', showlegend: false },
         { x: anchors.map(point => point[0]), y: anchors.map(point => point[1]), type: 'scatter', mode: 'markers', name: 'Anchors',
           meta: 'bg-anchors', cliponaxis: false, showlegend: false,
-          marker: { size: 7, color: anchors.map((_, index) => (index === selected ? '#1677ff' : 'rgba(255,255,255,0)')), line: { color: '#1677ff', width: 1.5 } },
+          marker: { size: 7, color: anchors.map((_, index) => (index === selected ? PLOT_BACKGROUND : 'rgba(255,255,255,0)')), line: { color: PLOT_BACKGROUND, width: 1.5 } },
           hovertemplate: '2θ %{x:.3f}°<br>%{y:.1f}<extra>Anchor</extra>' }];
     }
     return traces;
@@ -475,17 +597,20 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     const next = residualIndex >= 0 ? (residualIndex + 1) % residualPeaks.length : 0;
     const peak = residualPeaks[next];
     setResidualIndex(next);
-    setXRange([peak.twoTheta - 2, peak.twoTheta + 2]);
+    setXRange(clampRange([peak.twoTheta - 2, peak.twoTheta + 2], view?.fullXRange));
     setYRange(null);
   };
   const peaksKey = JSON.stringify(peaks);
   const labelsShown = (showAnnotations || annotating) && annotations.length > 0;
+  // Excluded ranges and selected peaks cross the Bragg band (y axis 3) as they cross the pattern.
+  const bandToo = shapes => (view?.layout?.yaxis3
+    ? [...shapes, ...shapes.filter(shape => shape.yref === 'y domain').map(shape => ({ ...shape, yref: 'y3 domain' }))] : shapes);
   const layout = React.useMemo(() => (view ? { ...view.layout, autosize: true,
-    annotations: [...(view.layout.annotations || []), ...(labelsShown ? plotAnnotations(annotations, { scale }) : [])],
-    shapes: [...(view.layout.shapes || []), ...excludedRanges.flatMap(([x0, x1]) => [
-      { type: 'rect', xref: 'x', yref: 'y domain', x0, x1, y0: 0, y1: 1, fillcolor: 'rgba(130,130,130,0.15)', line: { width: 0 }, layer: 'below' },
-      { type: 'rect', xref: 'x2', yref: 'y2 domain', x0, x1, y0: 0, y1: 1, fillcolor: 'rgba(130,130,130,0.15)', line: { width: 0 }, layer: 'below' },
-    ]), ...peakShapes(peaks)],
+    annotations: [...(view.layout.annotations || []), ...(labelsShown ? plotAnnotations(annotations, { scale, xRange: view.layout.xaxis?.range }) : [])],
+    shapes: [...(view.layout.shapes || []), ...bandToo([...excludedRanges.flatMap(([x0, x1]) => [
+      { type: 'rect', xref: 'x', yref: 'y domain', x0, x1, y0: 0, y1: 1, fillcolor: PLOT_EXCLUDED, line: { width: 0 }, layer: 'below' },
+      { type: 'rect', xref: 'x2', yref: 'y2 domain', x0, x1, y0: 0, y1: 1, fillcolor: PLOT_EXCLUDED, line: { width: 0 }, layer: 'below' },
+    ]), ...peakShapes(peaks)])],
     dragmode: NAVIGATION_DRAGMODE,
     uirevision: `${task_id}-${plot_id}-${resetKey}` } : null),
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -493,7 +618,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   // Label editing (RefinementPlotly attachAnnotating): the labels follow the view's own annotations.
   const annotationOffset = view?.layout?.annotations?.length || 0;
   const annotate = annotating && !compact && !anchorEdit ? {
-    offset: annotationOffset, ids: annotations.map(item => item.id),
+    offset: annotationOffset, ids: annotations.map(item => item.id), scale,
     onAdd: (x, intensity, px, py) => setLabelEditor({ id: null, x, intensity, px, py, text: '' }),
     onEdit: (id, px, py) => setLabelEditor({ ...annotations.find(item => item.id === id), px, py }),
     onMove: (id, x, intensity) => {
@@ -517,18 +642,15 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   };
   // Ranges are React state: Plotly's own reset/autoscale buttons would only
   // restore the state they were last given, so Reset zoom replaces them.
-  // An identification's figure is the phase-identification figure of its Download menu (one export
-  // control): no screen-view image buttons here.
-  const config = React.useMemo(() => ({ responsive: true, displaylogo: false, ...NAVIGATION_CONFIG,
-    ...(identification ? { modeBarButtonsToRemove: [...NAVIGATION_CONFIG.modeBarButtonsToRemove, 'toImage'] } : {}) }), [identification]);
-  const figureName = identification ? null : `dara_${task_id}_${String(plot_id ?? 'best').replace(':', '_')}_figure`;
+  // A figure is saved through the Figure… dialog of the Download menu (one export control): no mode bar.
+  const config = React.useMemo(() => ({ responsive: true, displaylogo: false, ...NAVIGATION_CONFIG, displayModeBar: false }), []);
   // Plotly keeps the handlers of its last redraw; these stable ones always call the current render's.
   const handlers = React.useRef({});
-  const plotHandlers = React.useMemo(() => Object.fromEntries(['onLegendClick', 'onLegendDoubleClick', 'onDoubleClick', 'onClick', 'onHover', 'onRelayout']
-    .map(name => [name, event => handlers.current[name](event)])), []);
+  const plotHandlers = React.useMemo(() => Object.fromEntries(['onLegendClick', 'onLegendDoubleClick', 'onDoubleClick', 'onClick', 'onHover', 'onUnhover',
+    'onAfterPlot', 'onCursor', 'onNavigate', 'onRelayout'].map(name => [name, event => handlers.current[name](event)])), []);
   if (error) return <Alert type="error" showIcon message={error} />;
   // The container is measured while loading too, so the first draw already has the final width.
-  if (!plot) return <div ref={containerRef} style={{ width: '100%' }}><Spin /></div>;
+  if (!plot) return <div ref={containerRef} style={{ ...plotBoxStyle(height, true), display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spin /></div>;
   const toggleLegend = event => {
     const index = event.curveNumber;
     const trace = plot.data[index];
@@ -544,9 +666,17 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     // Plotly can count quick clicks on different legend items as a double
     // click. Only isolate when both clicks really targeted the same item.
     if (!sameLegendClicked.current) return false;
-    const selectedKey = legendKey(plot.data[event.curveNumber], event.curveNumber);
-    setSelection(Object.fromEntries(plot.data.map((trace, index) => [legendKey(trace, index),
-      trace.legendgroup ? legendKey(trace, index) === selectedKey : isTraceSelected(trace, index, selection)])));
+    // Only a phase is isolated: a double-click on Observed, a curve or a marker row changes nothing.
+    const clicked = plot.data[event.curveNumber];
+    if (!clicked?.legendgroup) return false;
+    const selectedKey = legendKey(clicked, event.curveNumber);
+    setSelection(previous => {
+      // The second double-click on the phase shown alone shows all phases again.
+      const alone = plot.data.every((trace, index) => !trace.legendgroup
+        || (legendKey(trace, index) === selectedKey) === isTraceSelected(trace, index, previous));
+      return Object.fromEntries(plot.data.map((trace, index) => [legendKey(trace, index),
+        trace.legendgroup ? alone || legendKey(trace, index) === selectedKey : isTraceSelected(trace, index, previous)]));
+    });
     setYRange(null);
     return false;
   };
@@ -556,26 +686,46 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     if (peak !== null) onPeakClick(peak, Boolean(event.event?.shiftKey));
   };
   const wavelength = Number(plot.layout?.meta?.wavelength_angstrom);
+  // The readout follows the mouse over the panels (2θ, d) and clears when it leaves; the curve under
+  // the mouse adds its name and value (hover events), until it is left or the plot is redrawn.
+  const readoutCell = key => readoutRef.current?.querySelector(`[data-k="${key}"]`);
+  const setReadout = (key, text) => { const cell = readoutCell(key); if (cell) cell.textContent = text; };
+  const writeTraceValue = (trace, twoTheta) => {
+    const displayY = readoutValue(trace, twoTheta, scale);
+    setReadout('i', !Number.isFinite(displayY) ? '' : trace?.meta === 'difference' ? formatSignedResidual(displayY)
+      : !['y2', 'y3'].includes(trace?.yaxis) ? Math.round(displayY).toLocaleString('en-US') : '');
+  };
+  const hidePoint = () => {
+    hoveredTraceRef.current = null;
+    const part = readoutCell('p');
+    if (part) part.hidden = true;
+  };
+  const showCursor = twoTheta => {
+    cursorXRef.current = twoTheta;
+    const element = readoutRef.current;
+    if (!element) return;
+    element.classList.toggle('dara-readout-live', twoTheta !== null);
+    if (twoTheta === null) { hidePoint(); return; }
+    const d = wavelength > 0 ? wavelength / (2 * Math.sin((twoTheta * Math.PI) / 360)) : null;
+    setReadout('x', twoTheta.toFixed(3));
+    setReadout('d', Number.isFinite(d) ? d.toFixed(4) : '–');
+    if (hoveredTraceRef.current) writeTraceValue(hoveredTraceRef.current, twoTheta);
+  };
   const showReadout = event => {
     const point = event?.points?.[0];
-    const element = readoutRef.current;
-    if (!point || !element || !Number.isFinite(Number(point.x))) return;
-    const twoTheta = Number(point.x);
-    const d = wavelength > 0 ? wavelength / (2 * Math.sin((twoTheta * Math.PI) / 360)) : null;
-    const set = (key, text) => { const cell = element.querySelector(`[data-k="${key}"]`); if (cell) cell.textContent = text; };
-    element.classList.add('dara-readout-live');
-    set('x', twoTheta.toFixed(3));
-    set('d', Number.isFinite(d) ? d.toFixed(4) : '–');
+    const part = readoutCell('p');
+    if (!point || !part) return;
     // Names may carry <sub>/<i> (phase labels); everything else in them is shown as text.
-    const name = String(point.data?.name || 'I').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const trace = point.data ? { ...point.data, x: point.fullData?.x ?? point.data.x, y: point.fullData?.y ?? point.data.y } : point.fullData;
+    const name = String(trace?.name || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/&lt;(\/?)(sub|i)&gt;/g, '<$1$2>');
-    const cell = element.querySelector('[data-k="n"]');
+    const cell = readoutCell('n');
     if (cell) cell.innerHTML = name;
-    // A stick strip's y is its row, not an intensity; sqrt scale plots signedSqrt(I).
-    const rawY = Number(point.y);
-    const displayY = scale === 'sqrt' && !['reflection', 'difference', 'diagnostic'].includes(point.data?.meta)
-      ? Math.sign(rawY) * rawY * rawY : rawY;
-    set('i', point.data?.yaxis !== 'y2' && Number.isFinite(displayY) ? Math.round(displayY).toLocaleString('en-US') : '');
+    hoveredTraceRef.current = name ? trace : null;
+    // Pair the hovered curve's name with its interpolated intensity at the cursor 2θ, never a distant 2-D point (RP3).
+    const at = Number.isFinite(cursorXRef.current) ? cursorXRef.current : Number(event?.xvals?.[0]);
+    writeTraceValue(trace, at);
+    part.hidden = !name;
   };
   handlers.current = {
     onLegendClick: toggleLegend,
@@ -583,6 +733,11 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     onDoubleClick: resetView,
     onClick: handleClick,
     onHover: showReadout,
+    onUnhover: hidePoint,
+    onAfterPlot: hidePoint,
+    onCursor: showCursor,
+    // Wheel and pan: the window is drawn once, with its Auto-Y range and labels.
+    onNavigate: range => setXRange(clampRange(range, view.fullXRange)),
     onRelayout: event => {
       const change = viewChangeFromRelayout(event, { full: view.fullXRange });
       if ('xRange' in change) setXRange(change.xRange);
@@ -590,7 +745,8 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
       if ('yRange' in change) setYRange(change.yRange);
     },
   };
-  const hasDiagnosticMarkers = Boolean(plot?.data?.some(trace => trace?.meta === 'diagnostic'
+  // Markers as drawn: the page's count of unexplained peaks may leave none.
+  const hasDiagnosticMarkers = Boolean(legendLabeled?.some(trace => trace?.meta === 'diagnostic'
     && (Array.isArray(trace.x) ? trace.x.some(Number.isFinite) : Boolean(trace.x?.bdata))));
   const activeResidual = residualPeaks.length
     ? residualPeaks[residualIndex >= 0 && residualIndex < residualPeaks.length ? residualIndex : 0]
@@ -599,7 +755,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     title={residualIndex >= 0
       ? `2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)}) · click for next`
       : `Jump to largest residual: 2θ ${activeResidual.twoTheta.toFixed(2)}° (ΔI ${formatSignedResidual(activeResidual.residual)})`}>
-    <Button size="small" icon={<AimOutlined />} onClick={jumpResidual}>
+    <Button size="small" icon={<AimOutlined aria-hidden />} onClick={jumpResidual}>
       {residualIndex >= 0 ? `Residual ${residualIndex + 1}/${residualPeaks.length}` : 'Max residual'}
     </Button>
   </Tooltip> : null;
@@ -607,26 +763,38 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     + (onDisplayChange && kalpha2Offered && display?.kalpha2 ? 1 : 0)
     + (onDisplayChange && display?.smooth ? 1 : 0);
   const displayMenuContent = <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 200 }}>
-    {wavelength > 0 ? <PlotSwitch label="d axis" help="Top d-spacing axis (Å, Kα1)" checked={dAxis} onChange={setDAxis} /> : null}
-    {!identification || hasDiagnosticMarkers ? <PlotSwitch label="Markers" ariaLabel="Peak markers" help="Unexplained-peak and diagnostic markers" checked={showDiagnostics} onChange={setShowDiagnostics} /> : null}
-    {annotations.length ? <PlotSwitch label="Labels" ariaLabel="Show annotations" help="Show plot annotations" checked={labelsShown}
+    {wavelength > 0 ? <PlotSwitch spread label="d axis" help="Top d-spacing axis (Å, Kα1)" checked={dAxis} onChange={setDAxis} /> : null}
+    {hasDiagnosticMarkers ? <PlotSwitch spread label="Markers" ariaLabel="Peak markers" help="Unexplained-peak and diagnostic markers" checked={showDiagnostics} onChange={setShowDiagnostics} /> : null}
+    {annotations.length ? <PlotSwitch spread label="Labels" ariaLabel="Show annotations" help="Show plot annotations" checked={labelsShown}
       onChange={value => { setShowAnnotations(value); if (!value) { setAnnotating(false); setLabelEditor(null); } }} /> : null}
     {onDisplayChange ? <>
       <Divider style={{ margin: '2px 0' }} />
       <Tooltip title={identification ? 'Display only; peak tables use raw data' : 'Display only; fit, residual, and tables use raw data'}>
         <span className="dara-toolbar-caption">Display only</span>
       </Tooltip>
-      {kalpha2Offered ? <Tooltip title="Rachinger Kα2 stripping (I(Kα2)/I(Kα1) = 0.5)">
-        <Checkbox checked={display.kalpha2} onChange={event => onDisplayChange({ ...display, kalpha2: event.target.checked })}>Strip Kα2</Checkbox>
-      </Tooltip> : null}
-      <label className="dara-toolbar-item" style={{ justifyContent: 'space-between' }}>
+      {kalpha2Offered ? <PlotSwitch spread label="Strip Kα2" help="Rachinger Kα2 stripping (I(Kα2)/I(Kα1) = 0.5)"
+        checked={Boolean(display.kalpha2)} onChange={checked => onDisplayChange({ ...display, kalpha2: checked })} /> : null}
+      <label className="dara-toolbar-item" style={{ justifyContent: 'space-between', width: '100%' }}>
         <Tooltip title="Savitzky–Golay smoothing (order 2, window in points)"><span>Smooth</span></Tooltip>
-        <Select size="small" aria-label="Smoothing window" value={display.smooth} onChange={value => onDisplayChange({ ...display, smooth: value })} style={{ width: 72 }}
-          options={SMOOTH_WINDOWS.map(points => ({ value: points, label: points ? String(points) : 'Off' }))} />
+        <Select size="small" aria-label="Smoothing window" value={display.smooth} onChange={value => onDisplayChange({ ...display, smooth: value })} style={{ width: 80 }}
+          options={SMOOTH_WINDOWS.map(points => ({ value: points, label: points ? `${points} pts` : 'Off' }))} />
       </label>
     </> : null}
   </div>;
-  const hasDisplayMenu = wavelength > 0 || !identification || hasDiagnosticMarkers || annotations.length > 0 || Boolean(onDisplayChange);
+  const hasDisplayMenu = wavelength > 0 || hasDiagnosticMarkers || annotations.length > 0 || Boolean(onDisplayChange);
+  const hklSwitch = <PlotSwitch label="hkl" ariaLabel="hkl labels" help="hkl labels: Miller indices of the strongest visible reflections" checked={hklLabels}
+    onChange={value => { setHklLabels(value); setYRange(null); }} />;
+  const helpText = `Drag: zoom · Shift/right-drag: pan · ${wheelNeedsCtrl ? 'Ctrl+wheel' : 'Wheel'}: zoom 2θ · Double-click: reset · Click legend: toggle phase${onPeakClick ? ' · Click peak: search (Shift: multi)' : ''} · ?: shortcuts`;
+  const helpId = `dara-plot-help-${compact ? 'inline' : identification ? 'ident' : 'ws'}`;
+  const navigationHelp = <Tooltip trigger={['hover', 'focus']} open={helpOpen} onOpenChange={setHelpOpen} title={helpText}>
+    <button type="button" className="dara-plot-help" aria-label="Plot navigation help" aria-describedby={helpId}
+      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, padding: 0, border: 0,
+        borderRadius: 'var(--dara-radius)', background: 'none', color: 'var(--dara-text-hint)', fontSize: 'var(--dara-font-14)',
+        lineHeight: 1, cursor: 'help' }}
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setHelpOpen(false); } }}>
+      <InfoCircleOutlined aria-hidden="true" /><span id={helpId} hidden>{helpText}</span>
+    </button>
+  </Tooltip>;
   return <>
     {/* The page preview keeps lightweight Scale + Reset zoom controls; the workspace adds full tools. */}
     {compact ? <div className="dara-toolbar dara-plot-toolbar">
@@ -637,58 +805,58 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
             options={SCALE_OPTIONS} />
         </label>
       </div>
+      <div className="dara-toolbar-group" aria-label="Shown on the plot">{hklSwitch}</div>
       <div className="dara-toolbar-group">
         {residualButton}
         <Button size="small" onClick={resetView}>Reset zoom</Button>
+        {navigationHelp}
       </div>
     </div> : <div className="dara-toolbar dara-plot-toolbar">
       {/* Axes | primary overlays | display popover & view */}
       <div className="dara-toolbar-group" aria-label="Axes">
         <label className="dara-toolbar-item">
           <span>Scale</span>
-          <Select size="small" value={scale} onChange={value => { setScale(value); setYRange(null); }} style={{ width: 80 }}
+          <Select size="small" aria-label="Intensity scale" value={scale} onChange={value => { setScale(value); setYRange(null); }} style={{ width: 80 }}
             options={SCALE_OPTIONS} />
         </label>
-        <PlotSwitch label="Auto-Y" help="Auto-fit Y axis to visible 2θ range (F)" checked={fitY} onChange={value => { setFitY(value); setYRange(null); }} />
+        <PlotSwitch label="Auto-Y" help="Auto-Y: fit the intensity axis to the visible 2θ range (F)" checked={fitY} onChange={value => { setFitY(value); setYRange(null); }} />
       </div>
       <div className="dara-toolbar-group" aria-label="Shown on the plot">
         {identification ? null : <>
-          <PlotSwitch label="Profiles" ariaLabel="Phase profiles" help="Phase profiles" checked={showPhaseProfiles} onChange={setShowPhaseProfiles} />
-          <PlotSwitch label="Bragg" ariaLabel="Bragg positions" help="Bragg positions" checked={showReflections} onChange={value => { setShowReflections(value); setYRange(null); }} />
+          <PlotSwitch label="Profiles" ariaLabel="Phase profiles" help="Phase profiles: the calculated pattern of each phase" checked={showPhaseProfiles} onChange={setShowPhaseProfiles} />
+          <PlotSwitch label="Bragg" ariaLabel="Bragg positions" help="Bragg positions: a row of reflection ticks for each phase" checked={showReflections} onChange={value => { setShowReflections(value); setYRange(null); }} />
         </>}
-        <PlotSwitch label="hkl" ariaLabel="hkl labels" help="Miller indices (hkl) of strongest visible reflections" checked={hklLabels} onChange={value => { setHklLabels(value); setYRange(null); }} />
+        {hklSwitch}
         {anchorEdit ? null : <Tooltip title="Add/edit plot annotations">
-          <Button size="small" type={annotating ? 'primary' : 'default'} icon={<EditOutlined />} aria-label="Annotate" aria-pressed={annotating}
-            onClick={() => { setAnnotating(value => !value); setLabelEditor(null); setShowAnnotations(true); }} /></Tooltip>}
+          <Button size="small" type={annotating ? 'primary' : 'default'} icon={<EditOutlined aria-hidden />} aria-pressed={annotating}
+            onClick={() => { setAnnotating(value => !value); setLabelEditor(null); setShowAnnotations(true); }}>Annotate</Button></Tooltip>}
       </div>
       <div className="dara-toolbar-group">
         {hasDisplayMenu ? <Popover trigger="click" placement="bottomRight" title="Display options" content={displayMenuContent}>
           <Button size="small" aria-haspopup="dialog">
             Display
             {activeDisplayCount ? <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: 'var(--dara-accent)', marginLeft: 5, verticalAlign: 'middle' }} aria-label={`${activeDisplayCount} active`} /> : null}
-            {' '}<DownOutlined />
+            {' '}<DownOutlined aria-hidden />
           </Button>
         </Popover> : null}
         {residualButton}
         <Button size="small" onClick={resetView}>Reset zoom</Button>
-        <Tooltip title={`Drag: zoom · Shift/right-drag: pan · Wheel: zoom 2θ · Double-click: reset · Click legend: toggle phase${onPeakClick ? ' · Click peak: search (Shift: multi)' : ''} · ?: shortcuts`}>
-          <InfoCircleOutlined aria-label="Plot navigation help" style={{ color: 'var(--dara-text-hint)' }} />
-        </Tooltip>
+        {navigationHelp}
       </div>
     </div>}
     {treatment && treated?.query === treatment && treated.error ? <div style={{ marginBottom: 4 }}><Text type="secondary" style={{ fontSize: 12 }}>
-      {`Treated pattern unavailable (${treated.error}); showing raw observed data.`}</Text></div> : null}
+      {`Display options not applied: the plot shows the measured pattern. ${treated.error}`}</Text></div> : null}
     <div ref={readoutRef} className="dara-readout" aria-label="Cursor position">
       <span className="dara-readout-hint" />
       <span className="dara-readout-value">2θ <b data-k="x">–</b>°</span>
       {wavelength > 0 ? <span className="dara-readout-value">d <b data-k="d">–</b> Å</span> : null}
-      <span className="dara-readout-value"><span data-k="n">I</span> <b data-k="i">–</b></span>
+      <span className="dara-readout-value" data-k="p" hidden><span data-k="n" /> <b data-k="i" /></span>
     </div>
-    {annotate && !onAnnotatingChange ? <div className="dara-footnote" style={{ marginBottom: 4 }}>{ANNOTATING_HINT}</div> : null}
-    <div ref={containerRef} style={{ width: '100%', position: 'relative' }}>
-    <Plotly key={`${task_id}-${plot_id}`} data={data} xBounds={view.fullXRange} layout={layout} config={config} figureName={figureName} anchorEdit={anchorEditing} annotate={annotate}
-      {...plotHandlers} useResizeHandler style={{ height, width: '100%' }} />
-    {labelEditor && annotate ? <AnnotationEditor key={`${labelEditor.id}-${labelEditor.px}-${labelEditor.py}`} editor={labelEditor} onCommit={commitLabel}
+    {annotate ? <div className="dara-footnote" style={{ marginBottom: 4 }}>{ANNOTATING_HINT}</div> : null}
+    <div ref={containerRef} tabIndex={0} role="group" aria-label={identification ? 'Pattern plot' : fitName ? `Fit plot, ${fitName}` : 'Fit plot'} className="dara-plot-box" style={{ ...plotBoxStyle(height), position: 'relative' }}>
+    <Plotly key={`${task_id}-${plot_id}`} data={data} xBounds={view.fullXRange} layout={layout} config={config} anchorEdit={anchorEditing} annotate={annotate} wheelNeedsCtrl={wheelNeedsCtrl}
+      {...plotHandlers} useResizeHandler style={{ height: height === 'fill' ? '100%' : height, width: '100%' }} />
+    {labelEditor && annotate ? <AnnotationEditor key={`${labelEditor.id}-${labelEditor.px}-${labelEditor.py}`} editor={labelEditor} bounds={{ width: plotWidth, height: plotHeight }} onCommit={commitLabel}
       onCancel={() => setLabelEditor(null)}
       onDelete={labelEditor.id ? () => { setLabelEditor(null); saveAnnotations(removeAnnotation(annotations, labelEditor.id)); } : null} /> : null}
     </div>
@@ -804,26 +972,29 @@ function PhaseIdentity({ reference, formulaHtml, metadata, compact = false, show
         {/* Compact rows still name the space group: candidates often differ only by polymorph. In a
             narrow tray compartment it wraps out of sight as a whole instead of being cut. */}
         {compact && phase.spaceGroup ? <span className="phase-identity-sg" style={{ fontWeight: 400, color: 'var(--dara-text-secondary)' }}>{' '}{metadata?.database_spacegroup_symbol || metadata?.spacegroup_symbol ? <SpaceGroupSymbol symbol={metadata.database_spacegroup_symbol || metadata.spacegroup_symbol} /> : formatSpaceGroup(null, phase.spaceGroup)}{showDatabaseId && parsedPhase.databaseId ? `, ${databaseLabel(parsedPhase.databaseId)}` : ''}</span> : null}</span>
-      {!compact && secondary ? <span className="phase-identity-secondary" style={{ fontSize: '0.86em', color: 'var(--dara-text-secondary)' }}>{secondary}</span> : null}
+      {!compact && secondary ? <span className="phase-identity-secondary" style={{ fontSize: 'var(--dara-font-12)', color: 'var(--dara-text-secondary)' }}>{secondary}</span> : null}
     </span>
   );
 }
 
+/** The peak counts that need a look (no zero-count tags); `null` when every count is zero. */
 function PeakDiagnosticTags({ diagnostics }) {
   if (!diagnostics) return <Text type="secondary">Diagnostics unavailable</Text>;
   const counts = diagnostics?.counts || {};
   const unexplained = unexplainedSummary(diagnostics);
+  const unexplainedCount = unexplained ? unexplained.significant + unexplained.minor + unexplained.instrument : Number(counts.missing) || 0;
+  if (!unexplainedCount && !counts.extra && !counts.intensity_mismatch) return null;
   return (
     <Space size="small" wrap>
-      {unexplained ? (
+      {!unexplainedCount ? null : unexplained ? (
         <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{unexplainedTooltipLines(diagnostics).join('\n') || 'No unexplained peaks.'}</div>}>
           <Tag color={unexplained.color}>{unexplained.text}</Tag>
         </Tooltip>
       ) : (
-        <Tag color={toneColor(peakCountTone(counts.missing))}>{`Unexplained ${counts.missing || 0}`}</Tag>
+        <Tag color={toneColor(peakCountTone(counts.missing))}>{`Unexplained ${counts.missing}`}</Tag>
       )}
-      <Tag>{`Extra ${counts.extra || 0}`}</Tag>
-      <Tag>{`Intensity mismatch ${counts.intensity_mismatch || 0}`}</Tag>
+      {counts.extra ? <Tag>{`Extra ${counts.extra}`}</Tag> : null}
+      {counts.intensity_mismatch ? <Tag>{`Intensity mismatch ${counts.intensity_mismatch}`}</Tag> : null}
     </Space>
   );
 }
@@ -833,21 +1004,23 @@ function formatMetric(value, digits = 2) {
     ? '—' : Number(value).toFixed(digits);
 }
 
-/** Rwp, GOF and DW; the other statistics are in the Rwp tooltip. `dwOnly`: beside a delta row that already has Rwp and GOF. */
-function FitQualitySummary({ quality, dwOnly = false }) {
+/**
+ * Rwp, GOF and DW chips with one plain sentence each (as the page's verdict bar), as loose chips
+ * of the row they sit in. `dwOnly`: in a delta row that already has Rwp and GOF.
+ */
+function FitQualitySummary({ quality, cautions = null, dwOnly = false }) {
   if (!quality) return <Text type="secondary">Fit statistics unavailable</Text>;
-  const details = [
-    `Rp ${formatMetric(quality.rp)}%`, `Rexp ${formatMetric(quality.rexp)}%`, `χ² ${formatMetric(quality.chi_squared)}`,
-    `2θ ${formatMetric(quality.two_theta_min)}–${formatMetric(quality.two_theta_max)}°`,
-    `${quality.data_points ?? '—'} points, ${quality.iterations ?? '—'} iterations`,
-  ];
-  if (dwOnly) return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{['Durbin–Watson residual autocorrelation', ...details].join('\n')}</div>}>
-    <Tag>DW {formatMetric(quality.durbin_watson)}</Tag></Tooltip>;
-  return <Space size="small" wrap>
-    <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{details.join('\n')}</div>}><Tag>Rwp {formatMetric(quality.rwp)} %</Tag></Tooltip>
-    <Tooltip title="Goodness of fit (Rwp / Rexp)"><Tag color={toneColor(gofTone(quality.gof))}>GOF {formatMetric(quality.gof)}</Tag></Tooltip>
-    <Tooltip title="Durbin–Watson statistic (ideal ≈ 2; < 1 indicates correlated residuals)"><Tag color={toneColor(Number(quality.durbin_watson) < 1 ? 'review' : 'neutral')}>DW {formatMetric(quality.durbin_watson)}</Tag></Tooltip>
-  </Space>;
+  const dwVal = Number(quality.durbin_watson);
+  const dwWarn = Number.isFinite(dwVal) && dwVal < 1;
+  const dw = <KpiChip label="DW" value={formatMetric(quality.durbin_watson)} review={dwWarn}
+    tip="Durbin–Watson: 2 means independent residuals; below 1 the e.s.d. values are underestimated." />;
+  if (dwOnly) return dw;
+  const details = `Weighted-profile R-factor over 2θ ${formatMetric(quality.two_theta_min)}–${formatMetric(quality.two_theta_max)}°; Rexp ${formatMetric(quality.rexp)} %, Rp ${formatMetric(quality.rp)} %.`;
+  return <>
+    <KpiChip label="Rwp" value={`${formatMetric(quality.rwp)} %`} review={rwpTone(quality.rwp, cautions) === 'review'} tip={details} />
+    <KpiChip label="GOF" value={formatMetric(quality.gof)} review={gofTone(quality.gof) === 'review'} tip="Goodness of fit, Rwp / Rexp; flagged above 3." />
+    {dw}
+  </>;
 }
 
 const STOP_STAGE_LABEL = { screening: 'reference screening', search: 'phase search', final_refinement: 'final refinement' };
@@ -864,7 +1037,7 @@ function SearchSummary({ summary = {} }) {
     {summary.final_refinement_skipped ? <Tag color="orange">{`${summary.final_refinement_skipped} final refinement(s) skipped (time limit)`}</Tag> : null}
     {/* Phases that collapsed or repeated another one were dropped and the fit refined again. */}
     {summary.pruned_phases?.length ? <Tooltip title={<div>{summary.pruned_phases.map(item =>
-      <div key={`${item.candidate}-${item.phase}`}>{`${item.phase} (${PRUNE_REASON[item.reason] || item.reason}${item.weight_percent == null ? '' : `, ${item.weight_percent} wt%`})`}</div>)}</div>}>
+      <div key={`${item.candidate}-${item.phase}`}>{`${phaseRecordLine(item.phase)} (${PRUNE_REASON[item.reason] || item.reason}${item.weight_percent == null ? '' : `, ${weightText(item.weight_percent)} wt%`})`}</div>)}</div>}>
       <Tag>{`${summary.pruned_phases.length} phase(s) dropped after final refinement`}</Tag>
     </Tooltip> : null}
   </Space>;
@@ -888,44 +1061,68 @@ function parameterText(name, parameter) {
   return value ? `${name} = ${value}` : null;
 }
 
-/** Preferred-orientation model of a phase ("SPHAR4", "none") when the fit says anything about it; no
- * strength: BGMN's listing gives none. `reduced` when BGMN lowered the requested order. */
-function orientationView(row) {
-  const po = row.preferred_orientation;
-  if (!po || !(po.corrected || po.requested || po.reduced_by_bgmn)) return null;
-  return { model: po.corrected ? po.model : 'none', reduced: Boolean(po.reduced_by_bgmn) };
-}
+/** Preferred-orientation cell of a phase (`orientationCell`) when the fit says anything about it; no
+ * strength: the refinement listing gives none. */
+const orientationView = row => orientationCell(row.preferred_orientation);
 
 /** The background of the automatic fit: "Auto" (BGMN does not report its number of terms), "n terms", "manual curve (n points)". */
 const backgroundText = model => (model?.mode === 'fixed' ? `${model.terms} terms`
   : model?.mode === 'curve' ? `manual curve (${model.anchors} points)` : model?.mode === 'auto' ? 'Auto' : null);
 
-function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confidence = null, rowActions = null, spread = null, weightsRelative = false, format = undefined }) {
+const isAngleRow = row => (row.names || []).some(name => name === 'alpha' || name === 'beta' || name === 'gamma') || /^[αβγ]/.test(row.label || '');
+
+function renderLatticeItem(value, index, prefix = '') {
+  const valText = formatParameterWithEsd(value.parameter);
+  if (!valText) return null;
+  const stateTag = latticeStateNote(value) ? <StatusTag kind={value.state === 'at_limit' ? 'at_limit' : 'fixed'}
+    tooltip={value.state === 'at_limit' ? 'Parameter hit refinement bound (no e.s.d.).' : 'Fixed at database cell (not refined).'} /> : null;
+  const item = <span key={`${prefix}${value.label}-${index}`} className="dara-lp-item"
+    style={value.fixed ? { color: 'var(--dara-text-secondary)' } : undefined}>
+    <span className="dara-lp-key">{`${value.label} =`}</span>
+    <span>{valText}{stateTag}</span>
+  </span>;
+  if (value.fixed) return <Tooltip key={`${prefix}${value.label}-${index}`} title="Set by the space group">{item}</Tooltip>;
+  return value.constrained
+    ? <Tooltip key={`${prefix}${value.label}-${index}`} title="Constrained equal by the space group">{item}</Tooltip>
+    : item;
+}
+
+function renderLatticeBlock(rows, prefix = '') {
+  const lengths = rows.filter(row => !isAngleRow(row)).map((row, index) => renderLatticeItem(row, index, prefix)).filter(Boolean);
+  const angles = rows.filter(isAngleRow).map((row, index) => renderLatticeItem(row, index, prefix)).filter(Boolean);
+  if (!lengths.length && !angles.length) return null;
+  return <div className="dara-lp-block">
+    {lengths.length ? <div className="dara-lp-group">{lengths}</div> : null}
+    {angles.length ? <div className="dara-lp-angles">{angles}</div> : null}
+  </div>;
+}
+
+function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confidence = null, rowActions = null, spread = null, weightsRelative = false, format = undefined, inWorkspace = false }) {
   const dataSource = phases.map(phase => ({ phase, ...(details?.[phase] || {}) }));
   const verdictColumn = confidence?.phases ? [{
-    title: <Tooltip title="Phase confidence verdict"><span>Verdict</span></Tooltip>,
-    key: 'verdict', width: 120,
+    title: <Tooltip title="How well the pattern supports this phase"><span>Verdict</span></Tooltip>,
+    key: 'verdict', showSorterTooltip: false,
     sorter: (a, b) => levelRank(confidence.phases[a.phase]?.level) - levelRank(confidence.phases[b.phase]?.level),
-    render: (_, row) => <VerdictTag verdict={confidence.phases[row.phase]} format={format} /> }] : [];
+    render: (_, row) => <VerdictTag verdict={confidence.phases[row.phase]} format={format} phase={row.phase} /> }] : [];
   // A quiet column, only when a phase of this fit was refined with a texture correction.
   const orientationColumn = dataSource.some(row => orientationView(row)) ? [{
-    title: <Tooltip title="BGMN spherical-harmonics preferred orientation (SPHAR order)">
+    title: <Tooltip title="Correction for crystallites that lie in a preferred direction (texture)">
       <span>Pref. orientation</span></Tooltip>,
     key: 'orientation', render: (_, row) => {
       const po = orientationView(row);
-      if (!po) return <Text type="secondary">none</Text>;
-      return <>{po.model === 'none' ? <Text type="secondary">none</Text> : po.model}
-        {po.reduced ? <>{' '}<Tooltip title={`Requested ${row.preferred_orientation.requested}; reduced by BGMN.`}>
-          <Text type="secondary" className="dara-th-note">(reduced by BGMN)</Text></Tooltip></> : null}</>;
+      const text = !po || po.text === 'None' ? <Text type="secondary">None</Text> : po.text;
+      // Wrap long model names ("Spherical harmonics, order 4") instead of pushing later columns off 1366 px.
+      const wrapped = <span style={{ display: 'inline-block', maxWidth: '9em', whiteSpace: 'normal' }}>{text}</span>;
+      return po?.tooltip ? <Tooltip title={po.tooltip}>{wrapped}</Tooltip> : wrapped;
     } }] : [];
-  return <Table size="small" pagination={false} rowKey="phase" scroll={{ x: 'max-content' }} tableLayout="auto" dataSource={dataSource}
+  return <Table className={inWorkspace ? undefined : 'dara-standalone-table'} size="small" pagination={false} rowKey="phase" scroll={{ x: 'max-content' }} tableLayout="auto" dataSource={dataSource}
     columns={[
-      { title: 'Phase', dataIndex: 'phase', width: 245,
+      { title: 'Phase', dataIndex: 'phase',
         render: phase => <PhaseIdentity reference={phase} metadata={metadata?.[phase]} showDatabaseId /> },
       ...verdictColumn,
       { title: weightsRelative
-        ? <Tooltip title="Normalized over Rietveld phases only (Le Bail phase excluded); ± BGMN e.s.d."><span>wt% ± e.s.d.<div className="dara-th-note">relative to the Rietveld phases</div></span></Tooltip>
-        : <Tooltip title="Normalized over crystalline phases (amorphous/unidentified excluded); ± BGMN e.s.d."><span>wt% ± e.s.d.</span></Tooltip>,
+        ? <Tooltip title="Share of the Rietveld phases only (a Le Bail phase has no amount); ± is the estimated standard deviation from this fit."><span>wt% ± e.s.d.<div className="dara-th-note">relative to the Rietveld phases</div></span></Tooltip>
+        : <Tooltip title="Share of the crystalline phases (amorphous and unidentified material excluded); ± is the estimated standard deviation from this fit."><span>wt% ± e.s.d.</span></Tooltip>,
         className: 'dara-num',
         render: (_, row) => {
           if (row.le_bail) return <StatusTag text="Le Bail" tooltip="Le Bail fit (free reflection intensities; no wt%)" />;
@@ -936,53 +1133,50 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
             {/* On its own line, so the right-aligned amounts keep one decimal column. */}
             {tag ? <div><StatusTag text={tag.text} tone={tag.tone} tooltip={tag.tooltip} /></div> : null}
             {/* Model dependence of the amount: the ± above is for this one fit only. */}
-            {range ? <Tooltip title={`wt% range across ${range.n} candidates within ${Math.round((NEAR_RWP_RATIO - 1) * 100)}% of best Rwp`}>
-              <div><Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>{`${range.min.toFixed(1)}–${range.max.toFixed(1)} wt% across ${range.n} candidates`}</Text></div>
+            {range ? <Tooltip title={`wt% range across ${range.n} fits within ${Math.round((NEAR_RWP_RATIO - 1) * 100)} % of the best Rwp`}>
+              <div><Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>{`${range.min.toFixed(1)}–${range.max.toFixed(1)} wt% across ${range.n} fits`}</Text></div>
             </Tooltip> : null}</span>;
         } },
-      { title: <Tooltip title="Refined lattice parameters (± BGMN e.s.d.; symmetry constraints indicated)"><span>Lattice parameters</span></Tooltip>,
+      { title: <Tooltip title="Refined lattice parameters with their estimated standard deviations; muted values are set by the space group."><span>Lattice parameters</span></Tooltip>,
         render: (_, row) => {
           const spaceGroup = metadata?.[row.phase]?.spacegroup_number;
           const values = latticeParameterRows(row.lattice_parameters || {}, spaceGroup);
           const refined = metadata?.[row.phase];
           // A phase refined in a subgroup setting is shown first in its database setting (as on cards).
           const database = row.database_lattice ? latticeParameterRows(row.database_lattice, row.database_lattice.spacegroup_number) : [];
-          return values.length ? <Space direction="vertical" size={1}>
+          return values.length ? <Space direction="vertical" size={2}>
+            {/* A stored cell whose angles contradict the crystal system: its six values, named for what they are. */}
+            {values.some(value => value.primitive) ? <Tooltip title="These are the values of the primitive cell as stored, not the conventional cell of the space group.">
+              <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>Primitive cell</Text>
+            </Tooltip> : null}
             {database.length ? <>
               <Tooltip title="Converted from refined subgroup cell (approximate e.s.d., correlations ignored)">
                 <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>
                   In the <SpaceGroupSymbol symbol={refined?.database_spacegroup_symbol || ''} /> setting</Text>
               </Tooltip>
-              {database.map((value, index) => <span key={`db-${value.label}-${index}`} style={{ whiteSpace: 'nowrap' }}>{parameterText(value.label, value.parameter)}</span>)}
+              {renderLatticeBlock(database, 'db-')}
             </> : null}
             {refined?.setting_note && refined.spacegroup_symbol ? <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)', marginTop: database.length ? 4 : 0 }}>
               {database.length ? 'Refined in ' : 'Lattice in '}<SpaceGroupSymbol symbol={refined.spacegroup_symbol} />{database.length ? '' : ' setting'}</Text> : null}
-            {/* One line per parameter: value, unit and (symmetry) never split. */}
-            {values.map((value, index) => <span key={`${value.label}-${index}`} style={{ whiteSpace: 'nowrap' }}>
-              {parameterText(value.label, value.parameter)}
-              {latticeStateNote(value) ? <StatusTag kind={value.state === 'at_limit' ? 'at_limit' : 'fixed'}
-                tooltip={value.state === 'at_limit' ? 'Parameter hit refinement bound (no e.s.d.).' : 'Fixed at database cell (not refined).'} /> : null}
-              {value.constrained ? <Tooltip title={value.fixed
-                ? 'Fixed by space-group symmetry'
-                : 'Constrained equal by space-group symmetry'}>
-                <Text type="secondary" style={{ marginLeft: 6, fontSize: 'var(--dara-font-12)', whiteSpace: 'nowrap' }}>(symmetry)</Text>
-              </Tooltip> : null}
-            </span>)}
+            {renderLatticeBlock(values)}
           </Space> : '—';
         } },
       ...orientationColumn,
-      { title: 'Density', className: 'dara-num', render: (_, row) => row.xray_density == null ? '—' : `${Number(row.xray_density).toFixed(3)} g/cm³` },
-      { title: <Tooltip title="Phase-specific R-factor (BGMN Rphase)"><span>Rphase</span></Tooltip>, className: 'dara-num', render: (_, row) => row.rphase == null ? '—' : `${Number(row.rphase).toFixed(2)}%` },
-      { title: 'Crystallite size', className: 'dara-num', render: (_, row) => {
+      // Units once, in the titles; the cells are bare numbers.
+      { title: <Tooltip title="Calculated from the refined cell and structure"><span>Density (g/cm³)</span></Tooltip>, className: 'dara-num', render: (_, row) => row.xray_density == null ? '—' : Number(row.xray_density).toFixed(3) },
+      { title: <Tooltip title="R-factor of this phase alone"><span>Rphase (%)</span></Tooltip>, className: 'dara-num', render: (_, row) => row.rphase == null ? '—' : Number(row.rphase).toFixed(2) },
+      { title: <Tooltip title="Crystallite size from peak broadening"><span>Crystallite size (nm)</span></Tooltip>, className: 'dara-num', render: (_, row) => {
         const cell = crystalliteSizeCell(row);
         return cell.tooltip ? <Tooltip title={cell.tooltip}><span>{cell.text}</span></Tooltip> : cell.text;
       } },
-      { title: <Tooltip title="BGMN microstrain = sqrt(k2) (%)"><span>Microstrain (%)</span></Tooltip>, className: 'dara-num', render: (_, row) => {
+      { title: <Tooltip title="Microstrain from peak broadening"><span>Microstrain (%)</span></Tooltip>, className: 'dara-num', render: (_, row) => {
         const cell = microstrainCell(row);
         const text = cell.tooltip ? <Tooltip title={cell.tooltip}><span>{cell.text}</span></Tooltip> : cell.text;
-        return cell.note ? <span>{text} <Tooltip title={cell.note}><InfoCircleOutlined style={{ color: 'var(--dara-text-secondary)' }} /></Tooltip></span> : text;
+        return cell.note ? <span>{text} <Tooltip title={cell.note} trigger={['hover', 'focus']}><InfoCircleOutlined aria-label={cell.note} tabIndex={0} style={{ color: 'var(--dara-text-secondary)' }} /></Tooltip></span> : text;
       } },
-      ...(rowActions ? [{ title: <span className="dara-sr-only">Actions</span>, key: 'row-actions', width: 48, render: (_, row) => rowActions(row) }] : []),
+      ...(rowActions ? [{ title: <span className="dara-sr-only">Actions</span>, key: 'row-actions',
+        ...(inWorkspace ? { width: 40, className: 'dara-ws-actions-col' } : { width: 48, fixed: 'right' }),
+        render: (_, row) => rowActions(row) }] : []),
     ]} />;
 }
 
@@ -1005,37 +1199,50 @@ function screeningCardTooltip(result, finalResult) {
     ? ` (2θ ${formatMetric(quality.two_theta_min, 0)}–${formatMetric(quality.two_theta_max, 0)}°)` : '';
   const sameAsBest = finalResult?.phases?.length && phaseSetKey(result.highlighted_phases) === phaseSetKey(finalResult.phases);
   return `Screening fit${range} (restricted/fast); Rwp and wt% not final.${sameAsBest
-    ? ` Final fit Rwp: ${formatMetric(finalResult.fit_quality?.rwp ?? finalResult.rwp)}%.` : ''}`;
+    ? ` Final fit Rwp: ${formatMetric(finalResult.fit_quality?.rwp ?? finalResult.rwp)} %.` : ''}`;
 }
 
-function DeltaStrip({ rows, lead = 'vs v1:', extra = null }) {
-  const shown = rows.filter(row => row.a !== null || row.b !== null);
-  if (!shown.length) return null;
-  // A change that rounds to zero is not colored as better or worse.
-  const visible = row => row.delta !== null && Number(Math.abs(row.delta).toFixed(row.digits ?? 2)) !== 0;
-  return <div style={{ marginBottom: 8 }}>
-    <Space wrap size={[4, 4]}>
-      <Text type="secondary">{lead}</Text>
-      {/* Chips stay neutral (a better GOF can still be a poor one); only the arrow says which way it moved. */}
-      {shown.map(row => {
-        const tone = !visible(row) || row.key.startsWith('wt:') ? null : row.better ? 'var(--dara-ok)' : row.delta > 0 ? 'var(--dara-review)' : null;
-        return <Tag key={row.key}>
-          {row.key.startsWith('wt:') ? <ChemicalFormula formula={row.label} /> : row.label} {deltaText(row)}
-          {tone ? <span aria-label={row.better ? 'improved' : 'worse'} style={{ color: tone, marginLeft: 4 }}>{row.better ? <ArrowDownOutlined /> : <ArrowUpOutlined />}</span> : null}
-        </Tag>;
-      })}
-      {extra}
-    </Space>
-  </div>;
+/**
+ * A version's metrics, said once as changes against its base (`vs v2:`), as loose chips of the
+ * row they sit in: differences of the shown (rounded) values, unchanged rows left out, and DW
+ * after Rwp and GOF. Without any change to show it is the plain Rwp / GOF / DW chips.
+ */
+function DeltaStrip({ rows, lead = 'vs v1:', quality = null }) {
+  const shown = shownDeltaRows(rows);
+  if (!shown.length) return <FitQualitySummary quality={quality} />;
+  const fitMetric = row => row.key === 'rwp' || row.key === 'gof';
+  // Chips stay neutral (a better GOF can still be a poor one); only the arrow says which way it moved.
+  const chip = row => {
+    const weight = row.key.startsWith('wt:');
+    // Rwp is a percentage, written as everywhere else: `Rwp 6.24 % → 10.62 % (+4.38)`.
+    const unit = row.key === 'rwp' ? ' %' : '';
+    const tone = row.unchanged || weight || row.delta === null ? null : row.better ? 'var(--dara-ok)' : row.delta > 0 ? 'var(--dara-review)' : null;
+    return <Tag key={row.key}>
+      {weight ? <><ChemicalFormula formula={row.label.replace(/ wt%$/, '')} /> wt%</> : row.label}{' '}
+      {row.unchanged ? `${row.b.toFixed(row.digits ?? 2)}${unit} (unchanged)` : deltaText(row).replace(/^(\S+) → (\S+)/, `$1${unit} → $2${unit}`)}
+      {tone ? <span role="img" aria-label={row.better ? 'improved' : 'worse'} style={{ color: tone, marginLeft: 4 }}>{row.better ? <ArrowDownOutlined aria-hidden="true" /> : <ArrowUpOutlined aria-hidden="true" />}</span> : null}
+    </Tag>;
+  };
+  return <>
+    <Text type="secondary">{lead}</Text>
+    {shown.filter(fitMetric).map(chip)}
+    <FitQualitySummary quality={quality} dwOnly />
+    {shown.filter(row => !fitMetric(row)).map(chip)}
+  </>;
 }
 
-function ShortcutHelp({ open, onClose }) {
+// `identification`: only the keys that act on an identification page (no fits, phase legend or peak selection).
+function ShortcutHelp({ open, onClose, identification = false, wheelNeedsCtrl = false }) {
+  const rows = list => (identification ? list.filter(row => !row.workspace) : list);
+  // Keys and mouse side by side, so the sheet fits a 720 px screen.
   return <Modal title="Keyboard shortcuts" open={open} onCancel={onClose} footer={null} keyboard={false}
-    wrapClassName={HELP_MODAL_CLASS} width={420}>
-    <Table size="small" pagination={false} rowKey="keys" dataSource={SHORTCUT_HELP}
-      columns={[{ title: 'Keys', dataIndex: 'keys', width: 110, render: keys => <code>{keys}</code> }, { title: 'Action', dataIndex: 'action' }]} />
-    <Table size="small" pagination={false} rowKey="keys" dataSource={MOUSE_HELP} style={{ marginTop: 12 }}
-      columns={[{ title: 'Mouse (plot)', dataIndex: 'keys', width: 110, render: keys => <code>{keys}</code> }, { title: 'Action', dataIndex: 'action' }]} />
+    wrapClassName={HELP_MODAL_CLASS} width="min(780px, calc(100vw - 32px))" centered>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start' }}>
+      <Table size="small" pagination={false} rowKey="keys" dataSource={rows(SHORTCUT_HELP)}
+        columns={[{ title: 'Keys', dataIndex: 'keys', width: 132, render: keys => <code>{keys}</code> }, { title: 'Action', dataIndex: 'action' }]} />
+      <Table size="small" pagination={false} rowKey="keys" dataSource={rows(mouseHelp(wheelNeedsCtrl))}
+        columns={[{ title: 'Mouse (plot)', dataIndex: 'keys', width: 132, render: keys => <code>{keys}</code> }, { title: 'Action', dataIndex: 'action' }]} />
+    </div>
   </Modal>;
 }
 
@@ -1069,7 +1276,7 @@ function useSampleList(taskId) {
       const target = step === 'prev' ? context.prev : step === 'next' ? context.next : null;
       if (target === null || document.querySelector('.ant-modal-wrap:not([style*="display: none"])')) return;
       event.preventDefault();
-      window.location.href = taskHref(target, context);
+      navigate(taskHref(target, context));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1079,25 +1286,37 @@ function useSampleList(taskId) {
 
 /**
  * Title row of every task state: the list it came from (Results, or Series › name for a task
- * opened from a series) › Task n: sample, the sample steps, the actions.
+ * opened from a series) › Task n: sample, the sample steps, the actions. The page's one h1;
+ * `meta` (where the result came from) follows the title on its line, below it when the line is full.
  */
-function TaskTitle({ taskId, name, series = null, context, children = null }) {
+function TaskTitle({ taskId, name, series = null, context, children = null, meta = null }) {
   const position = positionText(context);
   const seriesId = seriesOf(context);
-  const trail = seriesId ? <><a href="/series/" style={{ fontWeight: 400 }}>Series</a>{' › '}
-    <a href={`/series/?id=${encodeURIComponent(seriesId)}`} style={{ fontWeight: 400 }}>{series?.id === seriesId && series.name ? series.name : 'This series'}</a></>
-    : <a href={resultsHref(context)} style={{ fontWeight: 400 }}>Results</a>;
+  const comparison = compareHref(context); // opened from Compare: the way back to that comparison
+  // In-app links leave through GuardedLink: unsaved lab notes are asked about first.
+  const trail = <>{seriesId ? <><GuardedLink to="/series/" style={{ fontWeight: 400 }}>Series</GuardedLink>{' › '}
+    <GuardedLink to={`/series/?id=${encodeURIComponent(seriesId)}`} style={{ fontWeight: 400 }}>{series?.id === seriesId && series.name ? series.name : 'This series'}</GuardedLink></>
+    : <GuardedLink to={resultsHref(context)} style={{ fontWeight: 400 }}>Results</GuardedLink>}
+    {comparison ? <>{' › '}<GuardedLink to={comparison} style={{ fontWeight: 400 }}>Compare patterns</GuardedLink></> : null}</>;
   return <TitleContriner className="dara-task-title">
-    <h2 style={{ margin: 0, fontSize: 'var(--dara-font-20)', overflowWrap: 'anywhere' }}>{trail}{' › '}{`Task ${taskId}${name ? `: ${name}` : ''}`}</h2>
+    <div className="dara-task-title-main">
+      {/* One line as before; the heading itself is the task and its sample, the trail is navigation. */}
+      <div style={{ fontSize: 'var(--dara-font-20)', fontWeight: 600, overflowWrap: 'anywhere' }}>
+        <nav aria-label="Breadcrumb" style={{ display: 'inline' }}>{trail}{' › '}</nav>
+        <h1 style={{ display: 'inline', margin: 0, fontSize: 'inherit', fontWeight: 'inherit' }}>{`Task ${taskId}${name ? `: ${name}` : ''}`}</h1>
+      </div>
+      {meta ? <span className="dara-task-title-meta">{meta}</span> : null}
+    </div>
     <Space wrap align="center" style={{ justifyContent: 'flex-end' }}>
       {position ? <nav aria-label={seriesId ? 'Samples of the series' : 'Samples of the Results list'} className="dara-sample-nav">
-        <Tooltip title="Previous sample ([ or Alt+←)"><Button size="small" type="text" icon={<LeftOutlined />} disabled={context.prev === null}
-          href={context.prev === null ? undefined : taskHref(context.prev, context)}>Previous</Button></Tooltip>
+        <Tooltip title="Previous sample ([ or Alt+←)"><GuardedLink as={Button} size="small" type="text" icon={<LeftOutlined aria-hidden="true" />} disabled={context.prev === null}
+          to={context.prev === null ? undefined : taskHref(context.prev, context)}>Previous</GuardedLink></Tooltip>
         <span className="dara-num">{position}</span>
-        <Tooltip title="Next sample (] or Alt+→)"><Button size="small" type="text" disabled={context.next === null}
-          href={context.next === null ? undefined : taskHref(context.next, context)}>Next <RightOutlined /></Button></Tooltip>
+        <Tooltip title="Next sample (] or Alt+→)"><GuardedLink as={Button} size="small" type="text" disabled={context.next === null}
+          to={context.next === null ? undefined : taskHref(context.next, context)}>Next <RightOutlined aria-hidden="true" /></GuardedLink></Tooltip>
       </nav> : null}
-      {children}
+      {/* The actions wrap as one group, never Download on one line and Rerun on the next. */}
+      {React.Children.toArray(children).length ? <Space align="center">{children}</Space> : null}
     </Space>
   </TitleContriner>;
 }
@@ -1107,8 +1326,11 @@ function selectionCode(sel, versions, allResults) {
   return parseSelection(sel ?? 'best') === 'best' ? 'v1' : selectionLabel(sel, { versions, all_results: allResults }).split(' — ')[0];
 }
 
-/** "2026-11-11" of an ISO time, or null. */
-const dayOf = value => (/^\d{4}-\d{2}-\d{2}/.exec(String(value || '')) || [null])[0];
+/** "2026-11-11" of a stored (UTC) time, as the local day, or null. */
+const dayOf = value => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('sv') : null;
+};
 
 /** Clipboard write with the old execCommand fallback (plain http pages have no clipboard API). */
 async function copyText(text) {
@@ -1155,15 +1377,17 @@ function latticeSelectValue(lattice, latticePercent) {
 }
 
 /**
- * Inline refinement parameter sidebar of the Fit workspace: lattice tolerance, preferred
- * orientation, peak broadening, background, active phases (Le Bail / remove), Apply & refine,
- * Reset, and latest Rwp delta pill. Wired to the same POST /api/task/{id}/quick-refine endpoint.
+ * The Parameters panel of the Fit workspace, its one editor of the fit's settings: lattice
+ * tolerance, preferred orientation, peak broadening, background, active phases (Le Bail / remove),
+ * Apply & refine and Reset. Wired to the same POST /api/task/{id}/quick-refine endpoint.
+ * Hidden (`hidden`) it keeps its staged edits; `onDirtyChange(staged)` reports whether there are any.
  */
 function RefinementParamsSidebar({
   resetKey, controls = null, baseDegree = null, manualBackground = null,
   phases = [], leBail = [], phaseDetails = {}, phaseLabel, symbolOf,
-  busy = false, disabled = false, disabledReason = null, rwpDelta = null,
-  advanced = false, onEditPoints, onSubmit,
+  busy = false, disabled = false, disabledReason = null,
+  onEditPoints, onSubmit, onClose = null, hidden = false, id, onDirtyChange,
+  stagedAdded = [], onRemoveStaged = null, onClearStaged = null, addRefineMode = 'full',
 }) {
   const initial = React.useMemo(
     () => buildSidebarInitial(controls, baseDegree, manualBackground, leBail),
@@ -1178,7 +1402,7 @@ function RefinementParamsSidebar({
 
   const removed = draft.removed.filter(phase => phases.includes(phase));
   const kept = phases.filter(phase => !removed.includes(phase));
-  const activeCount = kept.length;
+  const activeCount = kept.length + stagedAdded.length;
 
   const controlsChanged = draft.lattice !== initial.lattice
     || (draft.lattice === 'refine' && Number(draft.lattice_percent) !== Number(initial.lattice_percent))
@@ -1196,7 +1420,9 @@ function RefinementParamsSidebar({
     if (nextLeBail) leBailPayload[nextLeBail] = true;
   }
 
-  const dirty = controlsChanged || bgChanged || removed.length > 0 || Boolean(leBailPayload);
+  const dirty = controlsChanged || bgChanged || removed.length > 0 || Boolean(leBailPayload) || stagedAdded.length > 0;
+  React.useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  React.useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const handleLatticePreset = value => {
     if (value === 'inherit' || value === 'fixed') update({ lattice: value });
@@ -1219,7 +1445,20 @@ function RefinementParamsSidebar({
     const bgPayload = draft.bgMode === 'terms' ? { degree: degreeInt } : { degree: null };
     const bgLabel = draft.bgMode === 'terms' ? `Background: ${degreeInt} terms` : 'Background: automatic';
 
-    const changeKinds = [controlsChanged, bgChanged, removed.length > 0, Boolean(leBailPayload)].filter(Boolean).length;
+    const changeKinds = [controlsChanged, bgChanged, removed.length > 0, Boolean(leBailPayload), stagedAdded.length > 0].filter(Boolean).length;
+    if (changeKinds === 1 && stagedAdded.length > 0) {
+      const addedNames = stagedAdded.map(item => item.formula || formulaOfPhase(item.ref));
+      onSubmit({
+        phases: stagedAdded.map(({ ref, source }) => ({ ref, source: source || 'task' })),
+        origin: 'add_peak_search',
+        refine_mode: addRefineMode,
+        label: clipSidebarLabel(stagedAdded.length === 1
+          ? addedLabel(addedNames[0], { symbol: stagedAdded[0].spacegroup_symbol ?? symbolOf(stagedAdded[0].ref), number: stagedAdded[0].spacegroup_number, ref: stagedAdded[0].ref }, { displayedPhases: phases })
+          : `Added ${addedNames.join(' + ')}`),
+      });
+      onClearStaged?.();
+      return;
+    }
     if (changeKinds === 1 && removed.length > 0) {
       onSubmit(removeManyRequest(removed, phases, symbolOf));
       return;
@@ -1233,6 +1472,7 @@ function RefinementParamsSidebar({
       return;
     }
     const parts = [];
+    if (stagedAdded.length > 0) parts.push(`Added ${stagedAdded.map(item => item.formula || formulaOfPhase(item.ref)).join(' + ')}`);
     if (controlsChanged) parts.push(controlsLabel(controlsPayload) || 'Refinement controls');
     if (bgChanged) parts.push(bgLabel);
     if (removed.length > 0) parts.push(removeManyRequest(removed, phases, symbolOf).label);
@@ -1240,43 +1480,39 @@ function RefinementParamsSidebar({
       const enabled = Object.entries(leBailPayload).find(([, on]) => on)?.[0];
       parts.push(enabled ? `Le Bail: ${phaseLabel(enabled)}` : 'Rietveld (all phases)');
     }
-    const request = { phases: [], remove: removed, origin: 'manual', label: clipSidebarLabel(parts.join('; ')) };
+    const request = {
+      phases: stagedAdded.map(({ ref, source }) => ({ ref, source: source || 'task' })),
+      remove: removed,
+      origin: 'manual',
+      label: clipSidebarLabel(parts.join('; ')),
+    };
+    if (stagedAdded.length > 0) request.refine_mode = addRefineMode;
     if (controlsChanged) request.controls = controlsPayload;
     if (bgChanged) request.background = bgPayload;
     if (leBailPayload) request.le_bail = leBailPayload;
+    onClearStaged?.();
     onSubmit(request);
   };
 
-  let deltaPill = null;
-  if (rwpDelta && Number.isFinite(rwpDelta.a) && Number.isFinite(rwpDelta.b) && Number.isFinite(rwpDelta.delta)) {
-    const mag = Math.abs(rwpDelta.delta).toFixed(2);
-    const isZero = Number(mag) === 0;
-    const sign = isZero ? '±' : rwpDelta.delta > 0 ? '+' : '−';
-    const color = isZero ? undefined : rwpDelta.delta < 0 ? 'green' : 'orange';
-    deltaPill = <Tag color={color} className="dara-ws-delta-pill">
-      {`Rwp ${rwpDelta.a.toFixed(2)}% → ${rwpDelta.b.toFixed(2)}% (${sign}${mag}%)`}
-    </Tag>;
-  }
-
-  return <aside className="dara-ws-params" aria-label="Refinement parameters">
-    <div className="dara-ws-params-head" style={{ flexWrap: 'wrap' }}>
-      <span className="dara-ws-params-title">Refinement parameters</span>
-      {deltaPill}
+  return <aside className="dara-ws-params" aria-label="Parameters" id={id} hidden={hidden}>
+    <div className="dara-ws-params-head">
+      <span className="dara-ws-params-title">Parameters</span>
+      {onClose ? <Button type="text" size="small" icon={<CloseOutlined aria-hidden="true" />} aria-label="Close Parameters" onClick={onClose} /> : null}
     </div>
     {disabledReason ? <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>{disabledReason}</Text> : null}
     <div className="dara-ws-param-group">
       <span className="dara-ws-param-label">Lattice tolerance</span>
       <div className="dara-ws-param-row">
-        <Select size="small" aria-label="Sidebar lattice tolerance" disabled={locked}
+        <Select size="small" aria-label="Lattice tolerance" disabled={locked}
           value={latticeSelectValue(draft.lattice, draft.lattice_percent)} onChange={handleLatticePreset}
           options={[
             { value: 'inherit', label: 'Default' },
-            { value: 'fixed', label: 'Fixed (0%)' },
-            { value: 'tight', label: 'Tight (±0.5%)' },
-            { value: 'refine', label: 'Custom (±%)' },
-            { value: 'loose', label: 'Loose (±5%)' },
+            { value: 'fixed', label: 'Fixed (0 %)' },
+            { value: 'tight', label: 'Tight (±0.5 %)' },
+            { value: 'refine', label: 'Custom' },
+            { value: 'loose', label: 'Loose (±5 %)' },
           ]} />
-        {draft.lattice === 'refine' ? <InputNumber size="small" aria-label="Sidebar lattice bound percent"
+        {draft.lattice === 'refine' ? <InputNumber size="small" aria-label="Lattice tolerance (±%)"
           disabled={locked} min={0.01} max={10} step={0.5} style={{ width: 82, flex: '0 0 82px' }}
           value={draft.lattice_percent} addonAfter="%"
           onChange={value => update({ lattice_percent: value ?? 2 })} /> : null}
@@ -1284,18 +1520,18 @@ function RefinementParamsSidebar({
     </div>
     <div className="dara-ws-param-group">
       <span className="dara-ws-param-label">Preferred orientation</span>
-      <Select size="small" aria-label="Sidebar preferred orientation" disabled={locked} style={{ width: '100%' }}
+      <Select size="small" aria-label="Preferred orientation" disabled={locked} style={{ width: '100%' }}
         value={draft.orientation} onChange={orientation => update({ orientation })}
         options={[
           { value: 'inherit', label: 'Default' },
           { value: 'isotropic', label: 'Off (isotropic)' },
-          { value: 'SPHAR2', label: 'SPHAR2 (order 2)' },
-          { value: 'SPHAR4', label: 'SPHAR4 (order 4)' },
+          { value: 'SPHAR2', label: 'Spherical harmonics, order 2' },
+          { value: 'SPHAR4', label: 'Spherical harmonics, order 4' },
         ]} />
     </div>
     <div className="dara-ws-param-group">
       <span className="dara-ws-param-label">Peak broadening</span>
-      <Select size="small" aria-label="Sidebar peak broadening" disabled={locked} style={{ width: '100%' }}
+      <Select size="small" aria-label="Peak broadening" disabled={locked} style={{ width: '100%' }}
         value={draft.peak_width} onChange={peak_width => update({ peak_width })}
         options={[
           { value: 'inherit', label: 'Default' },
@@ -1309,11 +1545,11 @@ function RefinementParamsSidebar({
         <Button type="link" size="small" disabled={locked} onClick={onEditPoints}>Edit points…</Button>
       </span>
       <div className="dara-ws-param-row">
-        <Radio.Group size="small" optionType="button" disabled={locked} aria-label="Sidebar background mode"
+        <Radio.Group size="small" optionType="button" disabled={locked} aria-label="Background"
           value={draft.bgMode === 'manual' ? null : draft.bgMode}
           onChange={event => update({ bgMode: event.target.value })}
           options={[{ value: 'auto', label: 'Auto' }, { value: 'terms', label: 'Polynomial' }]} />
-        {draft.bgMode === 'terms' ? <InputNumber size="small" aria-label="Sidebar background polynomial degree"
+        {draft.bgMode === 'terms' ? <InputNumber size="small" aria-label="Background polynomial terms"
           disabled={locked} min={2} max={20} precision={0} style={{ width: 64, flex: '0 0 64px' }}
           value={draft.bgDegree} onChange={value => update({ bgDegree: value ?? 8 })} /> : null}
       </div>
@@ -1339,12 +1575,12 @@ function RefinementParamsSidebar({
             <span className="dara-ws-phase-controls">
               {isRemoved ? <Button size="small" type="link" style={{ padding: 0, height: 'auto', fontSize: 'var(--dara-font-12)' }}
                 disabled={locked} onClick={() => update({ removed: removed.filter(item => item !== phase) })}>Undo</Button> : <>
-                {advanced || isLeBail ? <Tooltip title={otherLeBail ? 'BGMN allows one Le Bail phase at a time' : 'Fit intensities freely (no wt%)'}>
+                <Tooltip title={otherLeBail ? 'One Le Bail phase per fit' : 'Fit intensities freely (no wt%)'}>
                   <Checkbox checked={isLeBail} disabled={locked || otherLeBail}
                     onChange={event => update({ leBail: event.target.checked ? phase : null })}>Le Bail</Checkbox>
-                </Tooltip> : null}
+                </Tooltip>
                 <Tooltip title={activeCount <= 1 ? 'At least one phase is required' : 'Remove phase'}>
-                  <Button size="small" type="text" icon={<CloseOutlined />} style={{ width: 20, height: 20, padding: 0 }}
+                  <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />} style={{ width: 20, height: 20, padding: 0 }}
                     aria-label={`Remove ${label}`} disabled={locked || activeCount <= 1}
                     onClick={() => update({
                       removed: [...removed, phase],
@@ -1355,23 +1591,46 @@ function RefinementParamsSidebar({
             </span>
           </div>;
         })}
+        {stagedAdded.map(entry => {
+          const label = entry.formula || formulaOfPhase(entry.ref);
+          return <div key={`staged:${entry.ref}`} className="dara-ws-phase-item">
+            <Tooltip title={`Staged to add: ${entry.ref}`}>
+              <span className="dara-ws-phase-name"><ChemicalFormula formula={label} /> <Tag style={{ marginInlineEnd: 0 }}>staged</Tag></span>
+            </Tooltip>
+            <span className="dara-ws-phase-controls">
+              <Tooltip title="Remove from staged phases">
+                <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />} style={{ width: 20, height: 20, padding: 0 }}
+                  aria-label={`Unstage ${label}`} disabled={locked} onClick={() => onRemoveStaged?.(entry.ref)} />
+              </Tooltip>
+            </span>
+          </div>;
+        })}
       </div>
     </div>
     <div className="dara-ws-param-actions">
-      <Button type="primary" size="small" loading={busy} disabled={locked || !dirty || activeCount < 1} onClick={handleSubmit}>
+      <Button type={dirty ? 'primary' : 'default'} size="small" loading={busy} disabled={locked || !dirty || activeCount < 1} onClick={handleSubmit}>
         Apply &amp; refine
       </Button>
       <Button type="link" size="small" style={{ padding: '0 4px', height: 'auto' }}
-        disabled={locked || !dirty} onClick={() => setDraft(initial)}>Reset</Button>
+        disabled={locked || !dirty} onClick={() => { setDraft(initial); onClearStaged?.(); }}>Reset</Button>
     </div>
   </aside>;
 }
 
 function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // The open fit is mirrored in the address (`?id=9&fit=version:12`): a reload or a new tab
-  // opens the same fit.
-  const [plot_id, setPlotIdRaw] = React.useState(() => fitFromSearch(typeof window === 'undefined' ? '' : window.location.search));
+  // opens the same fit. An old address's candidate index of the automatic fit (fit=0) opens it as
+  // the best fit (fit=best), so Compare… and Adopt see the fit they show.
+  const fitOfAddress = () => {
+    const fit = fitFromSearch(typeof window === 'undefined' ? '' : window.location.search);
+    return typeof fit === 'number' && canonicalSelection(fit, data.all_results, data.final_result) === 'best' ? null : fit;
+  };
+  const [plot_id, setPlotIdRaw] = React.useState(fitOfAddress);
   const setPlotId = React.useCallback(value => setPlotIdRaw(normalizePlotId(value)), []);
+  const plotIdRef = React.useRef(plot_id);
+  plotIdRef.current = plot_id;
+  // The popstate listener is registered once: it reads the workspace's unsaved state and leaveFit here (set below).
+  const leaveRef = React.useRef({ unsaved: () => false, leaveFit: () => {} });
   // Opening the workspace is a step in the browser history: Back closes it instead of leaving the task.
   React.useEffect(() => {
     const next = searchWithFit(window.location.search, plot_id);
@@ -1383,19 +1642,33 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     else window.history.replaceState(window.history.state, '', url);
   }, [plot_id]);
   React.useEffect(() => {
-    const onPop = () => setPlotIdRaw(fitFromSearch(window.location.search));
+    const onPop = () => {
+      const fit = fitOfAddress();
+      // Back out of a workspace with unsaved edits: its entry is put back and closing asks first
+      // ("Discard" closes through the plot_id effect above, one history step).
+      if (fit === undefined && plotIdRef.current !== undefined && leaveRef.current.unsaved()) {
+        const { pathname, search, hash } = window.location;
+        window.history.pushState({ ...(window.history.state || {}), daraFit: true }, '', `${pathname}${searchWithFit(search, plotIdRef.current)}${hash}`);
+        leaveRef.current.leaveFit(undefined);
+        return;
+      }
+      setPlotIdRaw(fit);
+    };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [previewSel, setPreviewSel] = React.useState(undefined); // fit drawn on the page (undefined: the adopted one)
+  const [settingsOpen, setSettingsOpen] = React.useState(false); // Run details: the analysis settings unfolded
   const [display, setDisplay] = React.useState({ kalpha2: false, smooth: 0 }); // display treatment of the fit plot's observed trace
   const [phaseSignal, setPhaseSignal] = React.useState(0); // opens Select phases… from the Refine menu
   const [figureStyle, setFigureStyle] = useFigureStyle();
   const [figureTarget, setFigureTarget] = React.useState(null); // null | { selection, zoomRange }
   const savedReview = useTaskReview(task_id);
   const summaryShown = React.useRef(false); // later reloads (after an edit) keep the page in place
-  // Quick checks are approximate fits: every adoption path (review select, versions table,
-  // compare window) goes through this one guard.
+  // Quick checks are approximate fits: every adoption path (bar, candidates and versions tables,
+  // compare window, fit workspace) goes through this one guard. `save(sel)` adopts `sel`,
+  // `save(null)` removes the adoption; the lab notes are saved on their own (`saveNotes`).
   const review = {
     ...savedReview,
     save: async (picked = savedReview.selection) => {
@@ -1411,39 +1684,68 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         message.warning(`v${parsedChoice.version}: cannot adopt (undetermined lattice parameter).`);
         return false;
       }
-      // Replacing an adoption (possibly a colleague's) is said in words, naming both fits.
       const saved = savedReview.saved || {};
       const old = saved.selection ?? null;
-      if (old !== null && formatSelection(choice) !== formatSelection(canonicalSelection(old, data.all_results, data.final_result))) {
-        const code = sel => selectionCode(sel, store.versions, data.all_results);
+      // Already the adopted fit (or nothing to remove): nothing to save.
+      if (formatSelection(choice) === formatSelection(old === null ? null : canonicalSelection(old, data.all_results, data.final_result))) return true;
+      const code = sel => selectionCode(sel, store.versions, data.all_results);
+      // Replacing or removing an adoption (possibly a colleague's) is said in words, naming the fits.
+      if (old !== null) {
         // Older reviews have no adoption time: the last save stands in for it, said as such.
         const when = [dayOf(saved.adopted_at) ? `adopted ${dayOf(saved.adopted_at)}` : dayOf(saved.updated_at) && `saved ${dayOf(saved.updated_at)}`,
           saved.adopted_by && `by ${saved.adopted_by}`].filter(Boolean).join(' ');
-        const notesNameOld = (savedReview.notes || '').includes(code(old));
+        const notesNameOld = (saved.notes || '').includes(code(old));
         const confirmed = await new Promise(resolve => Modal.confirm({
-          title: choice === null ? `Clear adopted fit (${code(old)})?` : `Adopt ${code(choice)} instead of ${code(old)}${when ? ` (${when})` : ''}?`,
+          title: choice === null ? `Remove the adoption of ${code(old)}?` : `Adopt ${code(choice)} instead of ${code(old)}${when ? ` (${when})` : ''}?`,
           content: <>
-            <p>Reports and downloads use the adopted fit.</p>
-            {notesNameOld ? <p>{`Notes reference ${code(old)}.`}</p> : null}
+            <p>{choice === null ? 'Reports and downloads then use the automatic fit (v1).' : 'Reports and downloads use the adopted fit.'}</p>
+            {notesNameOld ? <p>{`The lab notes mention ${code(old)}.`}</p> : null}
           </>,
           okText: choice === null ? 'Remove adoption' : `Adopt ${code(choice)}`, cancelText: `Keep ${code(old)}`,
           onOk: () => resolve(true), onCancel: () => resolve(false),
         }));
         if (!confirmed) return false;
       }
-      return savedReview.save(choice);
+      // The saved notes go with it: notes being typed stay unsaved until "Save notes".
+      return savedReview.save(choice, { notes: saved.notes ?? '', done: choice === null ? 'Adoption removed.' : `${code(choice)} adopted.` });
     },
   };
+  // A row of the candidates or versions table shows its fit in the plot section: scrolled into
+  // view when it is off screen, so the click visibly does something (the scroll: below, once the fit is in place).
+  const [fitAsked, setFitAsked] = React.useState(0); // row clicks so far
+  const fitScrolled = React.useRef(0); // the last click that has scrolled
+  const previewFit = sel => {
+    setPreviewSel(sel);
+    setFitAsked(n => n + 1);
+  };
+  // A known-phase refinement of phases picked in the search-match workspace (no identification in
+  // between) links back to that search-match; the task's stored settings tell (reference ids).
+  const [fromSearchMatch, setFromSearchMatch] = React.useState(false);
+  React.useEffect(() => {
+    setFromSearchMatch(false);
+    if (data.analysis_mode !== 'known_mixture' || data.identified_from) return undefined;
+    const controller = new AbortController();
+    fetch(`${URL}/task/${task_id}/rerun-settings`, { signal: controller.signal })
+      .then(response => (response.ok ? response.json() : null))
+      .then(body => setFromSearchMatch(Boolean(body?.settings?.reference_ids?.length)))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [task_id, data.analysis_mode, data.identified_from]);
   const [versionDetails, setVersionDetails] = React.useState({});
-  const [versionError, setVersionError] = React.useState('');
+  const [versionErrors, setVersionErrors] = React.useState({}); // { [n]: text } for versions that failed to load
   const [compare, setCompare] = React.useState(null);
   const [peaks, setPeaks] = React.useState([]);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [plotAnnotating, setPlotAnnotating] = React.useState(false); // the workspace plot is in label editing
   const [structureOpen, setStructureOpen] = React.useState(false);
   const [leBailOpen, setLeBailOpen] = React.useState(null); // {initial: phase | null} while the Le Bail dialog is open
-  // Specialist tools (RIR, Le Bail) only with "Advanced analysis tools"; existing results always display.
-  const [advanced] = useAdvancedTools();
+  const [addRefineMode, setAddRefineMode] = React.useState('full');
+  const [stagedAdded, setStagedAdded] = React.useState([]);
+  const [standardSignal, setStandardSignal] = React.useState(0);
+  const [tabsHeight, setTabsHeight] = React.useState(null);
+  const [tabsExpanded, setTabsExpanded] = React.useState(false);
+  const [draggingSplit, setDraggingSplit] = React.useState(false);
+  const wsMainRef = React.useRef(null);
   const [fitTab, setFitTab] = React.useState('phases');
   // Internal standard of the best fit after an edit (undefined: the task summary's own block).
   const [bestStandard, setBestStandard] = React.useState(undefined);
@@ -1452,8 +1754,6 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const [phaseGroups, setPhaseGroups] = React.useState([]);
   const plotRef = React.useRef(null);
   const inlinePlotRef = React.useRef(null);
-  const plotIdRef = React.useRef(plot_id);
-  plotIdRef.current = plot_id;
   const shownSelRef = React.useRef(null); // the fit the page shows (set below, once it is known)
   const peaksRef = React.useRef(peaks);
   peaksRef.current = peaks;
@@ -1513,9 +1813,19 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const firstResult = data.all_results[0];
   const firstPlotId = firstResult && firstResult.rwp === data.final_result?.rwp ? undefined
     : firstResult?.source_index ?? (data.all_results.length ? 0 : null);
-  const referenceMetadata = Object.assign({}, data.final_result.phase_metadata,
-    ...data.all_results.map(result => result.phase_metadata));
+  // Include metadata from opened versions and space-group symbols from the versions list,
+  // with the task's own metadata spread last so version data never overrides it.
+  const referenceMetadata = Object.assign(
+    {},
+    ...store.versions.map(item => Object.fromEntries(
+      Object.entries(item.phase_symbols || {}).filter(([, sym]) => sym).map(([ref, spacegroup_symbol]) => [ref, { spacegroup_symbol }]),
+    )),
+    ...Object.values(versionDetails).map(body => body?.final_result?.phase_metadata),
+    ...data.all_results.map(result => result.phase_metadata),
+    data.final_result.phase_metadata,
+  );
   const renderReference = reference => <PhaseIdentity reference={reference} metadata={referenceMetadata[reference]} />;
+  const renderReferenceWithId = reference => <PhaseIdentity reference={reference} metadata={referenceMetadata[reference]} showDatabaseId />;
   // Space-group symbols for labels that repeat a formula: task references, opened version fits
   // and the symbols the versions list carries for every version phase.
   const symbolOf = phaseSymbolLookup({
@@ -1529,6 +1839,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // a deleted one is replaced (effect above) without a 404 from /plot or /versions/N first.
   const versionPending = versionNumber !== null && (store.loading || versionGone(store.versions, plot_id));
   const versionData = versionNumber ? versionDetails[versionNumber] : null;
+  const shownVersionError = versionNumber ? (versionErrors[versionNumber] || null) : null;
   // Deltas against 'best' use the baseline version (same code as the new version) when it exists;
   // a base that is gone (replaced quick check, deleted version) falls back to the best fit.
   const effectiveBase = versionData ? availableComparisonBase(versionData.origin?.base ?? 'best', store.versions, versionNumber) : null;
@@ -1571,17 +1882,29 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   React.useEffect(() => {
     if (versionPending) return undefined;
     // A failed load is stored as null, so it is not requested again in a loop.
-    const wanted = [versionNumber, baseVersionNumber, adoptedVersionNumber, previewVersionNumber].filter(n => n && !(n in versionDetails));
+    const wanted = [...new Set([versionNumber, baseVersionNumber, adoptedVersionNumber, previewVersionNumber])].filter(n => n && !(n in versionDetails));
     if (!wanted.length) return undefined;
     let active = true;
-    setVersionError('');
     wanted.forEach(n => {
       requestJson(`/task/${task_id}/versions/${n}`)
-        .then(body => { if (active) setVersionDetails(previous => ({ ...previous, [n]: body })); })
+        .then(body => {
+          if (!active) return;
+          setVersionDetails(previous => ({ ...previous, [n]: body }));
+          setVersionErrors(previous => {
+            if (!(n in previous)) return previous;
+            const next = { ...previous };
+            delete next[n];
+            return next;
+          });
+        })
         .catch(error => {
-          if (active) setVersionDetails(previous => ({ ...previous, [n]: null }));
-          // Only the displayed version is worth an error; a missing base just leaves out the deltas.
-          if (active && n === versionNumber) setVersionError(error.missing ? NOT_AVAILABLE : error.message);
+          if (!active) return;
+          setVersionDetails(previous => ({ ...previous, [n]: null }));
+          // Store per version number so concurrent loads of other versions never clear this error and returning to it still shows it.
+          setVersionErrors(previous => ({
+            ...previous,
+            [n]: error.missing ? NOT_AVAILABLE : `Could not load version ${n}: ${failureText(error, 'Reload the page to try again.')}`,
+          }));
         });
     });
     return () => { active = false; };
@@ -1589,13 +1912,14 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // "Find phases for the unexplained peaks" opens the fit and the drawer together.
   const openDrawerWithFit = React.useRef(false);
   React.useEffect(() => {
-    // A different fit has different peaks: drop the selection, any tick preview and an old error.
+    // A different fit has different peaks: drop the selection and any tick preview.
     setPeaks([]);
     setPreview(null);
-    setVersionError('');
+    setStagedAdded([]);
     setDrawerOpen(openDrawerWithFit.current && plot_id !== undefined);
     setStructureOpen(false);
     setFitTab('phases');
+    setTabsExpanded(false);
     openDrawerWithFit.current = false;
   }, [plot_id]);
 
@@ -1660,7 +1984,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const quickCheck = versionData?.refine_mode === 'fast';
   const notAdoptable = Boolean(versionNumber) && store.versions.find(item => item.version === versionNumber)?.adoptable === false;
   const addHint = (hint, target) => runQuick({
-    phases: [target], origin: 'add_hint',
+    phases: [target], origin: 'add_hint', refine_mode: addRefineMode,
     label: addedLabel(hint.formula || formulaOfPhase(hint.phase), { symbol: hint.spacegroup_symbol ?? symbolOf(hint.phase), number: hint.spacegroup_number, ref: hint.phase },
       { displayedPhases, versions: store.versions }),
   });
@@ -1672,19 +1996,17 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     const items = [
       ...(link ? [{ key: 'view', label: link.text, title: link.title }] : []),
       ...(displayedPhases.length >= 2 ? [{ key: 'refit', label: 'Refit without this phase…', disabled: quick.busy }] : []),
-      // Returning a Le Bail phase to Rietveld stays possible with the advanced tools off.
-      ...(advanced || displayedLeBail.includes(row.phase)
-        ? [{ key: 'lebail', label: displayedLeBail.includes(row.phase) ? 'Switch to Rietveld…' : 'Le Bail fit…', disabled: quick.busy }] : []),
+      { key: 'lebail', label: displayedLeBail.includes(row.phase) ? 'Switch to Rietveld…' : 'Le Bail fit…', disabled: quick.busy },
     ];
     if (!items.length) return null;
     const onClick = ({ key }) => {
-      if (key === 'view') setPlotId(link.sel);
+      if (key === 'view') leaveFit(link.sel);
       if (key === 'lebail') setLeBailOpen({ initial: row.phase });
       if (key === 'refit') Modal.confirm({ title: 'Remove phase and refine?', content: 'Creates a new version; current fit is kept.',
         okText: 'Refine as new version', cancelText: 'Cancel', onOk: () => runQuick(removeManyRequest([row.phase], displayedPhases, symbolOf)) });
     };
     return <Dropdown trigger={['click']} menu={{ items, onClick }}>
-      <Button size="small" icon={<EllipsisOutlined />} aria-label="Phase actions" />
+      <Button size="small" icon={<EllipsisOutlined aria-hidden="true" />} aria-label="Phase actions" />
     </Dropdown>;
   };
 
@@ -1702,17 +2024,42 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     setDrawerOpen(false);
     setPreview(null);
     runQuick({
-      phases: [{ ref: candidate.ref, source: candidate.source }], origin: 'add_peak_search',
+      phases: [{ ref: candidate.ref, source: candidate.source }], origin: 'add_peak_search', refine_mode: addRefineMode,
       label: addedLabel(candidate.formula || formulaOfPhase(candidate.ref),
         { symbol: candidate.spacegroup_symbol ?? symbolOf(candidate.ref), number: candidate.spacegroup_number, ref: candidate.ref },
         { displayedPhases, versions: store.versions }),
     });
   };
-  // A quick check is changed only through "Refine all phases"; the drawer stays closed on it.
-  const drawerShown = drawerOpen && plot_id !== undefined && !quickCheck;
-  const structureShown = structureOpen && plot_id !== undefined && !quickCheck;
+  const toggleStage = candidate => {
+    if (!candidate?.ref) return;
+    setStagedAdded(previous => (previous.some(item => item.ref === candidate.ref)
+      ? previous.filter(item => item.ref !== candidate.ref)
+      : [...previous, {
+        ref: candidate.ref, source: candidate.source || 'task',
+        formula: candidate.formula || formulaOfPhase(candidate.ref),
+        spacegroup_number: candidate.spacegroup_number, spacegroup_symbol: candidate.spacegroup_symbol,
+      }]));
+  };
+  const refineStaged = () => {
+    if (!stagedAdded.length) return;
+    const items = stagedAdded;
+    setDrawerOpen(false);
+    setPreview(null);
+    setStagedAdded([]);
+    const label = items.length === 1
+      ? addedLabel(items[0].formula || formulaOfPhase(items[0].ref),
+        { symbol: items[0].spacegroup_symbol ?? symbolOf(items[0].ref), number: items[0].spacegroup_number, ref: items[0].ref },
+        { displayedPhases, versions: store.versions })
+      : `Added ${items.map(item => item.formula || formulaOfPhase(item.ref)).join(' + ')}`;
+    runQuick({
+      phases: items.map(({ ref, source }) => ({ ref, source })), origin: 'add_peak_search', refine_mode: addRefineMode,
+      label: clipSidebarLabel(label),
+    });
+  };
+  const drawerShown = drawerOpen && plot_id !== undefined;
+  const structureShown = structureOpen && plot_id !== undefined;
   const sideShown = drawerShown || structureShown;
-  const peakClicksOn = quickShown && !quickCheck;
+  const peakClicksOn = quickShown;
 
   const options = [
     'best',
@@ -1720,23 +2067,60 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     ...store.versions.filter(item => item.version > 1).map(item => `version:${item.version}`),
   ];
   const keyContext = React.useRef({});
-  keyContext.current = { options, current: currentSel, phaseGroups, peakSelectionCount: peaks.length, helpOpen, drawerOpen: sideShown };
-  useKeyboardShortcuts(plot_id !== undefined && !compare, keyContext, {
-    select: action => setPlotId(action.value === 'best' ? null : action.value),
-    'toggle-phase': action => plotRef.current?.togglePhase(action.name),
-    reset: () => plotRef.current?.reset(),
-    'fit-y': () => plotRef.current?.toggleFitY(),
+  // Zoom, pan, R, F and ? act on the plot on screen: the workspace's when it is open, else the page's.
+  // The other keys belong to the workspace and wait while it is closed.
+  const keysInWorkspace = plot_id !== undefined;
+  keyContext.current = keysInWorkspace ? { options, current: currentSel, phaseGroups, peakSelectionCount: peaks.length, helpOpen, drawerOpen: sideShown } : { helpOpen };
+  const plotOnScreen = () => (keysInWorkspace ? plotRef : inlinePlotRef).current;
+  useKeyboardShortcuts(!compare, keyContext, {
+    reset: () => plotOnScreen()?.reset(),
+    'fit-y': () => plotOnScreen()?.toggleFitY(),
+    zoom: action => plotOnScreen()?.zoomBy?.(action.factor),
+    pan: action => plotOnScreen()?.panBy?.(action.fraction),
     help: () => setHelpOpen(true),
     'close-help': () => setHelpOpen(false),
-    'close-drawer': () => { setDrawerOpen(false); setStructureOpen(false); },
-    'clear-peaks': clearPeaks,
-    close: () => setPlotId(undefined),
+    ...(keysInWorkspace ? {
+      select: action => leaveFit(action.value === 'best' ? null : action.value),
+      'toggle-phase': action => plotRef.current?.togglePhase(action.name),
+      'close-drawer': () => { setDrawerOpen(false); setStructureOpen(false); },
+      'clear-peaks': clearPeaks,
+      close: () => closeWorkspace(),
+    } : {}),
   });
   const selectOptions = selectOptionGroups(data.all_results, store.versions);
-  const [backgroundOpen, setBackgroundOpen] = React.useState(false);
-  const [controlsOpen, setControlsOpen] = React.useState(false); // Refine > Refinement controls…
-  const [paramsOpen, setParamsOpen] = React.useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1280 : true));
-  // Background curve editor on the plot: {anchors, selected, series, lo, hi, excluded} or null.
+  const [backgroundOpen, setBackgroundOpen] = React.useState(false); // Refine > Exclude 2θ intervals…
+  // The Parameters panel starts closed; once the analyst opens it, it stays open on this computer.
+  const [paramsOpen, setParamsOpen] = React.useState(readParamsOpen);
+  const showParamsPanel = open => { setParamsOpen(open); writeParamsOpen(open); };
+  const [paramsDirty, setParamsDirty] = React.useState(false); // the panel holds edits not applied yet
+  const discardAsked = React.useRef(false);
+  const [discards, setDiscards] = React.useState(0); // part of the panel's reset key: "Discard" drops the staged edits
+  // Leaving the shown fit (X, Esc, Back, another fit in the selector or with ←/→) with staged
+  // Parameters edits or moved background points asks once; "Keep editing" stays and shows the panel again.
+  const curveDirty = () => Boolean(curveEdit) && curveEdit.anchors !== curveEdit.start;
+  const leaveFit = next => {
+    const curveChanged = curveDirty();
+    if (!paramsDirty && !curveChanged) { setPlotId(next); return; }
+    if (discardAsked.current) return;
+    discardAsked.current = true;
+    Modal.confirm({
+      title: !curveChanged ? 'Discard the parameter changes?' : paramsDirty ? 'Discard the parameter and background changes?' : 'Discard the background points?',
+      okText: 'Discard', cancelText: 'Keep editing', autoFocusButton: 'cancel',
+      onOk: () => { setDiscards(n => n + 1); setPlotId(next); }, onCancel: () => { if (paramsDirty) showParamsPanel(true); },
+      afterClose: () => { discardAsked.current = false; },
+    });
+  };
+  const closeWorkspace = () => leaveFit(undefined);
+  leaveRef.current = { unsaved: () => paramsDirty || curveDirty(), leaveFit };
+  // Open: focus on the dialog's Close button (rc-dialog would park it on a hidden sentinel).
+  const workspaceOpen = plot_id !== undefined;
+  React.useEffect(() => {
+    if (!workspaceOpen) return undefined;
+    const handle = window.setTimeout(() => document.querySelector(`.${FIT_MODAL_CLASS} .ant-modal-close`)?.focus(), 0);
+    return () => window.clearTimeout(handle);
+  }, [workspaceOpen]);
+  // Background curve editor on the plot: {anchors, start, selected, series, lo, hi, excluded} or null
+  // (`start`: the anchors it opened with; closing asks once they changed).
   const [curveEdit, setCurveEdit] = React.useState(null);
   React.useEffect(() => setCurveEdit(null), [plot_id]);
   const manualBackground = versionData?.background?.mode === 'manual' ? versionData.background : null;
@@ -1750,8 +2134,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       const hi = Number.isFinite(params.wmax) ? params.wmax : series.x.reduce((a, b) => Math.max(a, b));
       // A manual fit is edited from its own anchors; otherwise the start follows the refined background.
       const anchors = manualBackground?.anchors || seedAnchors({ ...series, lo, hi, excluded });
-      setCurveEdit({ anchors, selected: null, series, lo, hi, excluded });
-    }).catch(error => message.error(error.message));
+      setCurveEdit({ anchors, start: anchors, selected: null, series, lo, hi, excluded });
+    }).catch(error => message.error(failureText(error, PLOT_FAILED)));
   };
   const editAnchors = React.useMemo(() => (curveEdit ? {
     anchors: curveEdit.anchors,
@@ -1834,12 +2218,27 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const summary = findSummary(shownSel ?? 'best') || adoptedSummary || data.final_result;
   const shownParsed = shownSel === null ? null : parseSelection(shownSel);
   const shownVersionNumber = shownParsed && typeof shownParsed === 'object' ? shownParsed.version : null;
+  // The row click's scroll waits for a version's summary (it changes the verdict bar above the plot)
+  // and for the plot itself (the bar folds its reasons in an effect of its own; a plot that grows
+  // during a smooth scroll moves its end): at most 2 s, then it scrolls anyway.
+  React.useEffect(() => {
+    if (fitScrolled.current === fitAsked || (shownVersionNumber && !(shownVersionNumber in versionDetails))) return;
+    fitScrolled.current = fitAsked;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let frames = 0;
+    const scroll = () => {
+      const section = document.querySelector('.dara-inline-fit');
+      if (section && !section.querySelector('.js-plotly-plot') && frames++ < 120) { window.requestAnimationFrame(scroll); return; }
+      section?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    };
+    window.requestAnimationFrame(scroll);
+  }, [fitAsked, shownVersionNumber, versionDetails]);
   const shownStandard = shownVersionNumber
     ? versionDetails[shownVersionNumber]?.internal_standard
     : (shownSel === null ? (bestStandard !== undefined ? bestStandard : data.internal_standard) : (summary?.internal_standard ?? null));
   const shownLabel = selectionLabel(shownSel ?? 'best', { versions: store.versions, all_results: data.all_results }).split(' — ')[0];
   const shownIsAdopted = adoptedSel !== null && (shownSel === adoptedSel || (shownSel === null && adoptedSel === 'best'));
-  const summaryHeading = `Phases (${shownLabel}${shownIsAdopted ? ', adopted' : ''})`;
+  const summaryHeading = `Phases · ${[shownLabel.replace(/ \(automatic fit\)$/, ', automatic fit'), shownIsAdopted ? 'adopted' : null].filter(Boolean).join(', ')}`;
   const shownRwp = shownSel === null ? data.final_result?.rwp
     : typeof shownSel === 'number' ? candidateRows.find(row => row.sel === shownSel)?.rwp
       : store.versions.find(item => `version:${item.version}` === shownSel)?.rwp;
@@ -1856,15 +2255,17 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     : versionNumber ? { a: effectiveBase ?? comparisonBase('best', store.versions, versionNumber), b: currentSel }
       : plot_id === null ? (firstOtherCandidate === null ? null : { a: 'best', b: firstOtherCandidate })
         : { a: 'best', b: currentSel };
-  const reportBlocked = review.loading || review.error ? 'unavailable' : review.dirty ? 'save the review first' : null;
+  const reportBlocked = review.loading || review.error ? 'unavailable' : null;
+  const ensureNotesSaved = async () => (!review.dirty ? true : await review.saveNotes());
   const downloadZip = () => downloadResultArchive(task_id)
     .then(() => message.success('Result ZIP downloaded.'))
-    .catch(error => message.error(error.message || 'Could not download the result.'));
+    .catch(error => message.error(`Could not download the result. ${failureText(error, 'Try again.')}`));
   const searchSummary = data.search_summary || {};
   const excludedRanges = data.additional_search_options?.refinement_params?.excluded_ranges || [];
   const hasBanner = Boolean(summary?.confidence?.overall?.level);
-  const addPhaseTip = quickCheck ? REFINE_ALL_FIRST
-    : suggestionCount ? `${suggestionCount} candidate match${suggestionCount === 1 ? '' : 'es'} for unexplained peaks` : null;
+  const addPhaseTip = suggestionCount
+    ? `${suggestionCount} candidate match${suggestionCount === 1 ? '' : 'es'} for unexplained peaks`
+    : null;
   // The fit the page describes, by its short code ("v3", "C2"), as named in the banner and the headings.
   const shownCode = selectionCode(shownSel, store.versions, data.all_results);
   const shownPhases = summary.highlighted_phases || summary.phases || [];
@@ -1878,26 +2279,29 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const summaryFormat = formatFor(summary);
   const workspaceFormat = formatFor(displayedResult);
   const workspaceAdopted = adoptedSel !== null && formatSelection(currentSel) === formatSelection(adoptedSel);
-  const rwpRow = deltaRows.find(row => row.key === 'rwp');
-  const sidebarRwpDelta = React.useMemo(() => {
-    if (!versionNumber) return null;
-    if (rwpRow && rwpRow.a !== null && rwpRow.b !== null && rwpRow.delta !== null) {
-      return { a: rwpRow.a, b: rwpRow.b, delta: rwpRow.delta };
-    }
-    const verItem = store.versions.find(item => item.version === versionNumber);
-    const nextRwp = Number(verItem?.rwp);
-    const baseSel = availableComparisonBase(verItem?.origin?.base ?? 'best', store.versions, versionNumber);
-    const baseParsedLocal = parseSelection(baseSel);
-    const prevRwp = baseParsedLocal === 'best'
-      ? Number(data.final_result?.rwp)
-      : typeof baseParsedLocal === 'number'
-        ? Number(candidateSummary(baseParsedLocal)?.rwp)
-        : Number(store.versions.find(item => item.version === baseParsedLocal?.version)?.rwp);
-    if (!Number.isFinite(prevRwp) || !Number.isFinite(nextRwp)) return null;
-    return { a: prevRwp, b: nextRwp, delta: nextRwp - prevRwp };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [versionNumber, rwpRow, store.versions, data.final_result, data.all_results]);
-  const showParams = paramsOpen && quickShown && Boolean(displayedResult) && !sideShown && !curveEdit;
+  const paramsShown = quickShown && Boolean(displayedResult); // the panel exists (kept while hidden, with its edits)
+  const showParams = paramsOpen && paramsShown && !sideShown && !curveEdit;
+  // One primary action at a time: staged edits are applied (in the panel), else selected peaks are
+  // searched, else the shown fit is adopted.
+  const primaryAction = paramsDirty ? 'apply' : peaks.length && !drawerShown ? 'peaks' : 'adopt';
+  // A version made in the workspace can be deleted there, as in the page's Versions list; the view
+  // then goes back to the fit the version was made from.
+  const deletableVersion = versionNumber > 1 && store.versions.find(item => item.version === versionNumber)?.deletable !== false;
+  const deleteVersion = n => Modal.confirm({
+    title: `Delete version ${n}?`,
+    content: "Removes this version's refinement.",
+    okText: 'Delete', okButtonProps: { danger: true }, cancelText: 'Cancel', autoFocusButton: 'cancel',
+    async onOk() {
+      const back = effectiveBase ?? 'best';
+      try {
+        await store.remove(n);
+        message.success(`Version ${n} deleted.`);
+        setPlotId(back === 'best' ? null : back);
+      } catch (e) {
+        message.error(e.missing ? NOT_AVAILABLE : `Could not delete version ${n}: ${failureText(e)}`);
+      }
+    },
+  });
   const sidebarResetKey = `${currentSel}|${versionData ? 'v' : 'n'}|${displayedPhases.join(',')}|${displayedLeBail.join(',')}|${baseDegree ?? ''}|${manualBackground ? 'm' : ''}|${JSON.stringify(versionData?.controls || null)}`;
   // Cautions that name a removable phase: one click per phase, or one "Clean up model" run (semi-automatic).
   const remediesOf = fit => cautionRemedies(fit?.cautions, { weights: fit?.weight_percent || {}, confidence: fit?.confidence?.phases || {},
@@ -1922,103 +2326,94 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     : `${weightText(row.weight_percent, row.weight_esd_percent)} wt%${summary.weights_relative ? ' (relative)' : ''}`);
 
   const quality = summary?.fit_quality;
-  const sigUnexplained = significantPeaks(summary?.peak_diagnostics).length;
-  const summaryQualityDetails = quality ? [
-    `Rp ${formatMetric(quality.rp)}%`, `Rexp ${formatMetric(quality.rexp)}%`, `χ² ${formatMetric(quality.chi_squared)}`,
-    `2θ ${formatMetric(quality.two_theta_min)}–${formatMetric(quality.two_theta_max)}°`,
-    `${quality.data_points ?? '—'} points, ${quality.iterations ?? '—'} iterations`,
-  ].join('\n') : '';
+  // All significant unexplained peaks (the automatic peak search takes the ten largest).
+  const sigUnexplained = unexplainedSummary(summary?.peak_diagnostics)?.significant ?? significantPeaks(summary?.peak_diagnostics).length;
+  const summaryQualityDetails = quality
+    ? `Weighted-profile R-factor over 2θ ${formatMetric(quality.two_theta_min)}–${formatMetric(quality.two_theta_max)}°; Rexp ${formatMetric(quality.rexp)} %, Rp ${formatMetric(quality.rp)} %.` : '';
   const dwVal = Number(quality?.durbin_watson);
   const dwWarn = Number.isFinite(dwVal) && dwVal < 1;
   const summaryMetrics = (quality || summary?.confidence?.sample_displacement || sigUnexplained > 0) ? (
     <span className="dara-kpi-group">
       {quality ? <>
-        <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{summaryQualityDetails}</div>}>
-          <span className="dara-kpi-chip">
-            <span className="dara-kpi-chip-label">Rwp</span>
-            <span className="dara-kpi-chip-value">{formatMetric(quality.rwp)}%</span>
-          </span>
-        </Tooltip>
-        <Tooltip title="Goodness of fit (Rwp / Rexp)">
-          <span className="dara-kpi-chip">
-            <span className="dara-kpi-chip-label">GOF</span>
-            <span className="dara-kpi-chip-value">{formatMetric(quality.gof)}</span>
-          </span>
-        </Tooltip>
-        <Tooltip title="Durbin–Watson statistic (ideal ≈ 2; < 1 indicates correlated residuals)">
-          <span className="dara-kpi-chip" style={dwWarn ? { background: 'var(--dara-review-bg)', borderColor: 'var(--dara-review-border)' } : undefined}>
-            <span className="dara-kpi-chip-label" style={dwWarn ? { color: 'var(--dara-review)' } : undefined}>DW</span>
-            <span className="dara-kpi-chip-value" style={dwWarn ? { color: 'var(--dara-review)' } : undefined}>{formatMetric(quality.durbin_watson)}</span>
-          </span>
-        </Tooltip>
+        <KpiChip label="Rwp" value={`${formatMetric(quality.rwp)} %`} review={rwpTone(quality.rwp, summary?.cautions) === 'review'} tip={summaryQualityDetails} />
+        <KpiChip label="GOF" value={formatMetric(quality.gof)} review={gofTone(quality.gof) === 'review'} tip="Goodness of fit, Rwp / Rexp; flagged above 3." />
+        <KpiChip label="DW" value={formatMetric(quality.durbin_watson)} review={dwWarn}
+          tip="Durbin–Watson: 2 means independent residuals; below 1 the e.s.d. values are underestimated." />
       </> : null}
-      <DisplacementTag confidence={summary?.confidence} />
-      {sigUnexplained > 0 ? (
-        <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{unexplainedTooltipLines(summary?.peak_diagnostics).join('\n') || 'Unexplained peaks'}</div>}>
-          <span className="dara-kpi-chip" style={{ background: 'var(--dara-review-bg)', borderColor: 'var(--dara-review-border)' }}>
-            <span className="dara-kpi-chip-label" style={{ color: 'var(--dara-review)' }}>Unexplained</span>
-            <span className="dara-kpi-chip-value" style={{ color: 'var(--dara-review)' }}>{sigUnexplained}</span>
-          </span>
-        </Tooltip>
-      ) : null}
+      <DisplacementTag confidence={summary?.confidence} cautions={summary?.cautions} chip />
+      {sigUnexplained > 0 ? <KpiChip label="Unexplained" value={sigUnexplained} review
+        tip={<div style={{ whiteSpace: 'pre-line' }}>{unexplainedTooltipLines(summary?.peak_diagnostics).join('\n') || 'Unexplained peaks'}</div>} /> : null}
     </span>
   ) : null;
   const summaryPhases = shownPhases.length ? shownPhases.map(name => (
     <span key={name} className="dara-result-phase">
-      <i aria-hidden="true" style={{ background: trayFills.get(trayKey(name)) }} />
+      {/* The phase's line colour, as its Bragg ticks in the plot below. */}
+      <i aria-hidden="true" style={{ background: phaseColor(name) || trayFills.get(trayKey(name)) }} />
       <span><ChemicalFormula formula={labelIn(shownPhases)(name)} /></span>
       <span className="dara-num">{amountText(summary.phase_details?.[name])}</span>
     </span>
   )) : null;
   const shownQuickCheck = isQuickCheck(store.versions, shownSel ?? 'best');
+  const topSel = shownSel ?? 'best';
   const shownNotAdoptable = Boolean(shownVersionNumber) && store.versions.find(item => item.version === shownVersionNumber)?.adoptable === false;
+  const reviewBusy = review.loading || !!review.error || review.saving;
+  // Routine end of a High-confidence task with nothing adopted yet: Adopt is the one primary action on the page.
+  const routineAdopt = hasBanner && summary?.confidence?.overall?.level === 'high' && adoptedSel === null && !shownQuickCheck && !shownNotAdoptable && !review.error && !review.loading;
+  // The adoption is stated once, here; its one button acts on the fit shown: adopt it, or remove the adoption.
   const summaryAdoption = <>
     <span>{adoptedText ? <>Adopted: {adoptedText}</> : 'Not adopted yet'}</span>
-    {candidateRows.length <= 1 && !shownQuickCheck ? (
-      <Tooltip title={shownNotAdoptable && !shownIsAdopted ? 'Cannot adopt: undetermined lattice parameter' : 'Set as adopted fit (saves notes)'}>
+    {shownQuickCheck ? null : shownIsAdopted
+      ? <Button size="small" disabled={reviewBusy} loading={review.saving} onClick={() => review.save(null)}>Remove adoption</Button>
+      : <Tooltip title={shownNotAdoptable ? 'Cannot adopt: undetermined lattice parameter' : null}>
         <span>
-          <Button size="small" disabled={review.loading || !!review.error || review.saving || (shownNotAdoptable && !shownIsAdopted)}
-            loading={review.saving} onClick={() => review.save(shownSel === null ? 'best' : shownSel)}>
-            {shownIsAdopted ? 'Adopted' : 'Adopt'}
-          </Button>
+          <Button size="small" type={routineAdopt ? 'primary' : 'default'} disabled={reviewBusy || shownNotAdoptable} loading={review.saving}
+            onClick={() => review.save(shownSel === null ? 'best' : shownSel)}>{`Adopt ${shownCode}`}</Button>
         </span>
-      </Tooltip>
-    ) : null}
+      </Tooltip>}
     <a href="#phase-table">Phases</a>
   </>;
   const activeFitTab = displayedResult && fitTab === 'structure' && !structurePhases(displayedResult.phase_details).length ? 'phases' : fitTab;
   const searchOptionsSummary = searchOptionsText(data.additional_search_options);
+  const diagnosticTags = PeakDiagnosticTags({ diagnostics: summary?.peak_diagnostics }); // null when every count is zero
+  const handoff = data.series?.handoff; // sequential series member: 'seeded' | 'fallback' | 'skipped'
 
   if (!summaryPending) summaryShown.current = true;
   else return <SpinContainer><Spin size='large' tip='Loading results…' /></SpinContainer>;
 
   return (
     <>
-      <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}>
-        <Tooltip title="Uses adopted fit (or best fit)" placement="left">
-          <span><DownloadMenu taskId={task_id} reportBlocked={reportBlocked}
-            onFigure={() => setFigureTarget({ selection: undefined, zoomRange: inlinePlotRef.current?.getZoomRange?.() ?? null })}
+      <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}
+        meta={data.identified_from ? <>
+          <span>{'Refined from the identification '}<GuardedLink to={`/task/?id=${data.identified_from}`}>{`Task ${data.identified_from}`}</GuardedLink></span>
+          <span aria-hidden="true">·</span>
+          <PhaseAgreement taskId={task_id} otherKind="Identification" deps={data.identified_from} bare /></>
+          // Phases picked in the search-match workspace: one click back to it, with this pattern.
+          : fromSearchMatch ? <>
+            <span>Refined from a search-match</span>
+            <span aria-hidden="true">·</span>
+            <GuardedLink to={`/?clone_task=${task_id}&search=1`}>Review matches</GuardedLink></> : null}>
+        <Tooltip title={shownQuickCheck ? REFINE_ALL_FIRST : 'Download files for the displayed fit'} placement="left">
+          <span><DownloadMenu taskId={task_id} selection={topSel}
+            label={shownSel !== defaultSel ? `Download (${shownCode})` : 'Download'}
+            blocked={shownQuickCheck ? REFINE_ALL_FIRST : null}
+            reportBlocked={reportBlocked} onBeforeReport={ensureNotesSaved} treatment={display}
+            onFigure={() => setFigureTarget({ selection: topSel, zoomRange: inlinePlotRef.current?.getZoomRange?.() ?? null })}
             extraItems={[
-            { key: 'csv', label: <a href={`${URL}/task/${task_id}/table.csv`}>Table (CSV)</a> },
-            { key: 'zip', label: 'All results (ZIP)', onClick: downloadZip },
-          ]} /></span>
+              { key: 'csv', label: fileLink(`${URL}/task/${task_id}/table.csv`, 'All fits table (CSV)') },
+              { key: 'zip', label: 'All results (ZIP)', onClick: downloadZip },
+            ]} /></span>
         </Tooltip>
-        <Button href={`/?clone_task=${task_id}`}>Rerun</Button>
+        <GuardedLink as={Button} to={`/?clone_task=${task_id}`}>Rerun…</GuardedLink>
         <TaskMoreMenu onDelete={onDelete} taskId={task_id} />
       </TaskTitle>
-      <Divider style={{ margin: '10px 0' }} />
-      {data.identified_from ? <p className="dara-ident-summary" style={{ margin: '-4px 0 8px' }}>
-        <span>{'Refined from the identification '}<a href={`/task/?id=${data.identified_from}`}>{`Task ${data.identified_from}`}</a></span>
-        <span aria-hidden="true">·</span>
-        <PhaseAgreement taskId={task_id} otherKind="Identification" deps={data.identified_from} bare /></p> : null}
       {hasBanner ? (
         <ConfidenceBanner confidence={summary?.confidence} format={summaryFormat}
-          subject={`${shownCode}${shownIsAdopted ? ' (adopted)' : ''}`}
+          subject={shownCode}
           metrics={summaryMetrics}
           phases={summaryPhases}
           adoption={summaryAdoption}
           action={sigUnexplained > 0
-            ? <Button size="small" icon={<SearchOutlined />} onClick={() => { openDrawerWithFit.current = true; setPlotId(shownSel); }}>
+            ? <Button size="small" icon={<SearchOutlined aria-hidden="true" />} onClick={() => { openDrawerWithFit.current = true; setPlotId(shownSel); }}>
               Search unexplained peaks
             </Button> : null} />
       ) : (
@@ -2029,25 +2424,25 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           <span className="dara-result-meta">{summaryAdoption}</span>
         </section>
       )}
-      {candidateRows.length > 1 ? <>
-        {/* The candidate phase sets are listed when multiple candidates exist; a row click shows its fit below. */}
+      {candidateRows.length > 1 || candidateRows.some(row => row.sel !== null) ? <>
+        {/* The candidate phase sets are listed when multiple candidates exist (or the one is not v1); a row click shows its fit below. */}
         <ResultTitleContainer>
-          <h3 style={{ marginTop: 8, marginBottom: 0 }}>{`Candidates (${candidateRows.length})`}</h3>
+          <h2 style={{ margin: '8px 0 0', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>{`Fits (${candidateRows.length})`}</h2>
           <Button disabled={firstOtherCandidate === null}
             // A is the adopted fit (or v1); B is the fit shown in the plot, else the next candidate.
             onClick={() => { const base = adoptedSel ?? 'best'; const shown = shownSel ?? 'best';
               setCompare({ a: base, b: shown !== base ? shown : firstOtherCandidate }); }}>Compare fits</Button>
         </ResultTitleContainer>
-        <Table size="small" pagination={false} scroll={{ x: 'max-content' }} tableLayout="auto" style={{ marginTop: 4, marginBottom: 12 }}
+        <Table className="dara-standalone-table" size="small" pagination={false} scroll={{ x: 'max-content' }} tableLayout="auto" style={{ marginTop: 4, marginBottom: 12 }}
           rowKey="source_index"
           dataSource={candidateRows}
           // A row click shows that candidate's fit in the plot below (buttons keep their own action).
-          onRow={row => ({ onClick: event => { if (!event.target.closest('button, a')) setPreviewSel(row.sel); },
-            onKeyDown: event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) { event.preventDefault(); setPreviewSel(row.sel); } },
+          onRow={row => ({ onClick: event => { if (!event.target.closest('button, a')) previewFit(row.sel); },
+            onKeyDown: event => { if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) { event.preventDefault(); previewFit(row.sel); } },
             tabIndex: 0, 'aria-current': row.sel === shownSel ? 'true' : undefined, style: { cursor: 'pointer' }, title: 'Show this fit in the plot' })}
           rowClassName={row => (row.sel === shownSel ? 'dara-row-shown' : '')}
           columns={[
-            { title: 'Tray', dataIndex: 'candidate_number', className: 'dara-tray-code', render: (n, row) => <Space size={4} direction="vertical">
+            { title: 'Fit', dataIndex: 'candidate_number', className: 'dara-tray-code', render: (n, row) => <Space size={4} direction="vertical">
               <span className="dara-code">{`C${n}`}{row.sel === null ? <span className="dara-code-sub">v1</span> : null}</span>
               {isAdoptedRow(row) ? <span className="dara-adopted-mark">Adopted</span> : null}
             </Space> },
@@ -2061,7 +2456,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                 return [...(mineralOf(phase) ? [mineralOf(phase)] : []), phaseRecordLine(phase, symbolOf(phase)),
                   ...(others.length ? [`${others.length} other matching record${others.length === 1 ? '' : 's'}:`, ...others.slice(0, 8).map(other => phaseRecordLine(other, symbolOf(other)))] : [])];
               };
-              const wtText = seg => (seg.wt === null ? 'wt% n/a' : Number(seg.wt).toFixed(1));
+              const wtText = seg => (seg.wt === null ? 'wt% n/a' : weightText(seg.wt, row.phase_details?.[seg.phase]?.weight_esd_percent, { bare: true }));
               // Two records of one compound in this tray: each named by its record.
               const repeatedInRow = phase => segments.filter(other => identityKey(other.phase) === identityKey(phase)).length > 1;
               return <div className="dara-tray">
@@ -2103,22 +2498,21 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             ...(new Set(candidateRows.map(row => row.confidence?.overall?.level)).size > 1 ? [{ title: 'Confidence',
               sorter: (a,b) => levelRank(a.confidence?.overall?.level)-levelRank(b.confidence?.overall?.level),
               render: (_,row) => <OverallTag confidence={row.confidence} short /> }] : []),
-            { title: 'Actions', render: (_,row) => <Space size="small">
-              <Button size="small" icon={<LineChartOutlined />} onMouseEnter={() => preloadPlot(task_id, row.sel)} onFocus={() => preloadPlot(task_id, row.sel)} onClick={() => setPlotId(row.sel)}>Open</Button>
-              <Tooltip title="Set as adopted fit (saves notes)">
-                <span><Button size="small" disabled={review.loading || !!review.error || review.saving}
-                  onClick={() => review.save(row.sel === null ? 'best' : row.sel)}>{isAdoptedRow(row) ? 'Adopted' : 'Adopt'}</Button></span>
-              </Tooltip>
-              <Tooltip title="Download (ZIP)"><DownloadButton taskId={task_id} resultIndex={row.source_index} size="small" icon={<DownloadOutlined />} aria-label={`Download candidate ${row.candidate_number}`} /></Tooltip>
+            { title: 'Actions', fixed: 'right', render: (_,row) => <Space size="small">
+              <Button size="small" icon={<LineChartOutlined aria-hidden="true" />} onMouseEnter={() => preloadPlot(task_id, row.sel)} onFocus={() => preloadPlot(task_id, row.sel)} onClick={() => setPlotId(row.sel)}>Open</Button>
+              {/* The adopted fit offers the way back; any other one is adopted in one click. */}
+              {isAdoptedRow(row) ? <Button size="small" disabled={reviewBusy} onClick={() => review.save(null)}>Remove adoption</Button>
+                : <Button size="small" disabled={reviewBusy} onClick={() => review.save(row.sel === null ? 'best' : row.sel)}>Adopt</Button>}
+              <Tooltip title="Download (ZIP)"><DownloadButton taskId={task_id} resultIndex={row.source_index} size="small" icon={<DownloadOutlined aria-hidden="true" />} aria-label={`Download fit ${row.candidate_number}`} /></Tooltip>
             </Space> },
           ]} />
       </> : null}
-      {/* The fit of the tray picked above, drawn on the page; the workspace adds the editing tools. */}
+      {plot_id === undefined && quickShown && quick.job ? <QuickRefineProgress job={quick.job} onCancel={quick.cancel} onDismiss={quick.dismiss} /> : null}
+      {/* The fit of the card picked above, drawn on the page; the workspace adds the editing tools. */}
       {plot_id === undefined ? <section aria-label="Fit plot" className="dara-inline-fit">
         <div className="dara-inline-fit-head">
           <Space size="small" wrap>
             <Text strong>{selectionLabel(shownSel ?? 'best', { versions: store.versions, all_results: data.all_results }).split(' — Rwp')[0]}</Text>
-            {Number.isFinite(Number(shownRwp)) ? <Text type="secondary" className="dara-num">{`Rwp ${formatMetric(shownRwp)} %`}</Text> : null}
             {shownIsAdopted ? <span className="dara-adopted-mark">Adopted</span> : null}
             {/* Viewing another fit: the whole page follows it; one click returns to the default. */}
             {shownSel !== defaultSel ? <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPreviewSel(undefined)}>
@@ -2129,59 +2523,69 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             {`v${betterVersion.version}: Rwp ${formatMetric(betterVersion.rwp)} % vs ${formatMetric(store.versions[0]?.rwp)} %, GOF ${formatMetric(betterVersion.gof)} vs ${formatMetric(store.versions[0]?.gof)}${betterVersion.cautions_count ? `, ${betterVersion.cautions_count} caution${betterVersion.cautions_count === 1 ? '' : 's'}` : ''}. `}
             <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setPreviewSel(`version:${betterVersion.version}`)}>Show</Button>
           </Text> : null}
-          <Button type="primary" icon={<LineChartOutlined />} onClick={() => setPlotId(shownSel)}>Open fit workspace</Button>
+          <Button id="open-fit-workspace" type={routineAdopt ? 'default' : 'primary'} icon={<LineChartOutlined aria-hidden="true" />} onClick={() => setPlotId(shownSel)}>Open fit workspace</Button>
         </div>
-        <RefinementPlot ref={inlinePlotRef} task_id={task_id} plot_id={shownSel} excludedRanges={excludedRanges} height={420} compact phaseColor={phaseColor} phaseLegend={phaseLegend}
-          unexplained={countedUnexplained(summary?.peak_diagnostics)} />
+        <RefinementPlot ref={inlinePlotRef} task_id={task_id} plot_id={shownSel} excludedRanges={excludedRanges} height="clamp(320px, calc(100vh - 330px), 560px)" compact phaseColor={phaseColor} phaseLegend={phaseLegend}
+          fitName={shownCode} unexplained={countedUnexplained(summary?.peak_diagnostics)} />
       </section> : null}
-      <FitCautions cautions={summary.cautions} besideBanner={hasBanner} bannerReasons={reasonsText(summary?.confidence?.overall)} showHidden
+      <FitCautions cautions={summary.cautions} besideBanner={hasBanner} bannerReasons={reasonsText(summary?.confidence?.overall)} hasDwChip={Boolean(quality && dwWarn)} showHidden
         fit={fitContext(summary)} remedies={remediesOf(summary)} onRemove={removeFrom(shownSel, shownPhases)} removeBlocked={removeBlocked}
         labelOf={labelIn(shownPhases)} />
       <div className="dara-section-head" id="phase-table">
-        <h3>{summaryHeading}</h3>
-        <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
-          <Button size="small" icon={<CopyOutlined />} onClick={copyPhaseTable(summary)}>Copy phase table</Button>
-        </Tooltip>
+        <h2>{summaryHeading}</h2>
+        <Space size="small">
+          {shownStandard === null ? <Button size="small" onClick={() => setStandardSignal(n => n + 1)}>Add internal standard…</Button> : null}
+          <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
+            <Button size="small" icon={<CopyOutlined aria-hidden="true" />} onClick={copyPhaseTable(summary)}>Copy phase table</Button>
+          </Tooltip>
+        </Space>
       </div>
       <PhaseRefinementTable phases={shownPhases} metadata={summary.phase_metadata} details={summary.phase_details} confidence={summary.confidence}
         spread={spreadShown ? weightSpread(data.all_results) : null} weightsRelative={Boolean(summary.weights_relative)} format={summaryFormat} />
       {/* The known-phase outcomes describe the automatic fit (v1), not a previewed/adopted candidate or version. */}
       <KnownPhaseNotes data={data} style={shownSel !== null ? { display: 'none' } : undefined} />
-      <InternalStandardCard taskId={task_id} renderPhase={renderReference}
-        block={shownStandard}
+      <InternalStandardCard taskId={task_id} renderPhase={renderReferenceWithId} symbolOf={databaseSymbolOf}
+        block={shownStandard} fittedPhases={shownPhases} editSignal={standardSignal} hideAddButton
         onSaved={next => { setBestStandard(next); setVersionDetails({}); }} />
       <VersionsPanel taskId={task_id} store={store} review={review} adoptedSel={adoptedSel} analysisMode={data.analysis_mode}
-        onView={setPlotId} onPreview={setPreviewSel} shownSel={shownSel} onCompare={(a, b) => setCompare({ a, b })} symbolOf={symbolOf} onRefineAll={quickShown ? refineAll : null} refineBusy={quick.busy}
-        extra={quickShown && quick.job ? <QuickRefineProgress job={quick.job} onCancel={quick.cancel} onDismiss={quick.dismiss} /> : null} />
+        onView={setPlotId} onPreview={previewFit} shownSel={shownSel} onCompare={(a, b) => setCompare({ a, b })} symbolOf={symbolOf} onRefineAll={quickShown ? refineAll : null} refineBusy={quick.busy} />
       <div className="dara-task-footer-grid">
-        <ReviewPanel data={data} review={review} versions={store.versions} />
+        <ReviewPanel review={review} />
         <section aria-label="Run details" className="dara-panel">
-          <h3 style={{ margin: '0 0 10px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Run details</h3>
+          <h2 style={{ margin: '0 0 10px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Run details</h2>
           <Descriptions className="dara-details-list" column={1} size="small">
             <Descriptions.Item label="Pattern file">{data.task_label}</Descriptions.Item>
             <Descriptions.Item label="Analysis mode">{ANALYSIS_MODE[data.analysis_mode] || data.analysis_mode || (data.use_rxn_predictor ? "Reaction check" : ANALYSIS_MODE.elemental)}</Descriptions.Item>
-            <Descriptions.Item label="Run">
-              {runText(data.start_time, null)}
+            <Descriptions.Item label="Radiation">{data.additional_search_options?.wavelength || data.instrument_profile_details?.radiation || '—'}</Descriptions.Item>
+            <Descriptions.Item label="Instrument">
+              {data.instrument_profile_details ? <InstrumentText details={data.instrument_profile_details} /> : (data.additional_search_options?.instrument_profile || '—')}
+            </Descriptions.Item>
+            <Descriptions.Item label="Submitted">
+              {runText(data.submitted_on || data.start_time, null)}
               {searchSummary.stopped_early ? <Tag color="gold" style={{ marginLeft: 8 }}>{`Stopped at time limit (${STOP_STAGE_LABEL[searchSummary.stopped_at_stage] || 'search'})`}</Tag> : null}
             </Descriptions.Item>
-            <Descriptions.Item label="Peak diagnostics">
-              <PeakDiagnosticTags diagnostics={summary.peak_diagnostics} />
-            </Descriptions.Item>
+            {/* Only peaks that need a look; no row when every count is zero. */}
+            {diagnosticTags ? <Descriptions.Item label="Peak diagnostics">{diagnosticTags}</Descriptions.Item> : null}
             {/* A passed mass balance is one quiet line (the report states it); a failed one is in the summary above. */}
-            {summary.mass_balance?.status === 'evaluated' && summary.mass_balance.expected_ratio ? <Descriptions.Item label="Mass balance">
-              {`${summary.mass_balance.level === 'ok' ? 'Agrees' : 'Differs'}: expected ${summary.mass_balance.expected_ratio}, refined ${summary.mass_balance.observed_ratio}`}
-            </Descriptions.Item> : null}
+            {massBalanceText(summary.mass_balance) ? <Descriptions.Item label="Mass balance">{massBalanceText(summary.mass_balance)}</Descriptions.Item> : null}
           </Descriptions>
-          <details style={{ marginTop: 10 }}>
-            <summary>Analysis settings</summary>
+          <button type="button" className="dara-disclosure" aria-expanded={settingsOpen} aria-controls="dara-run-settings"
+            onClick={() => setSettingsOpen(open => !open)}><RightOutlined aria-hidden="true" />Analysis settings</button>
+          <div id="dara-run-settings" hidden={!settingsOpen}>
             <Descriptions className="dara-details-list" column={1} size="small" style={{ marginTop: 8 }}>
               {data.temperature ? <Descriptions.Item label="Temperature">{data.temperature}</Descriptions.Item> : null}
               {data.use_rxn_predictor ? <Descriptions.Item label="Reaction network">Yes</Descriptions.Item> : null}
               {(data.elements || []).length ? <Descriptions.Item label="Elements">{data.elements.join(', ')}</Descriptions.Item> : null}
-              <Descriptions.Item label="Reference databases">{(data.candidate_sources || []).map(source => source.toUpperCase()).join(' + ') || "Uploaded CIFs"}</Descriptions.Item>
-              <Descriptions.Item label="Candidate CIFs">{data.candidate_summary?.after ?? "Unknown"}
+              {/* A member of a sequential series says what it started from (it uploaded nothing). */}
+              {handoff === 'seeded' || handoff === 'fallback' ? <Descriptions.Item label="Starting model">
+                {handoff === 'fallback' ? 'Seed fit failed: searched again'
+                  : data.series.seed_task != null ? <span>Started from the refined phases of <GuardedLink to={`/task/?id=${data.series.seed_task}`}>{`#${data.series.seed_task}`}</GuardedLink></span>
+                  : 'Started from the refined phases of the previous pattern'}
+              </Descriptions.Item> : null}
+              {handoff === 'seeded' ? null : <Descriptions.Item label="Reference databases">{(data.candidate_sources || []).map(source => source.toUpperCase()).join(' + ') || "Uploaded CIFs"}</Descriptions.Item>}
+              {handoff === 'seeded' ? null : <Descriptions.Item label="Candidate CIFs">{data.candidate_summary?.after ?? "Unknown"}
                 <ScreeningTags candidateSummary={data.candidate_summary} />
-              </Descriptions.Item>
+              </Descriptions.Item>}
               {(data.precursors || []).length ? <Descriptions.Item label={FORMULA_LABEL[data.analysis_mode] || 'Expected formulas'}>{data.precursors.join(', ')}</Descriptions.Item> : null}
               {searchOptionsSummary ? <Descriptions.Item label="Search options">{searchOptionsSummary}</Descriptions.Item> : null}
               {backgroundText(data.final_result?.background) ? <Descriptions.Item label="Background polynomial terms">
@@ -2191,118 +2595,120 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                   <span>{excludedRanges.map(([lo, hi]) => `${lo}–${hi}°`).join(', ')}</span>
                 </Tooltip>
               </Descriptions.Item> : null}
-              {data.instrument_profile_details ? <Descriptions.Item label="Instrument">
-                <InstrumentText details={data.instrument_profile_details} />
-              </Descriptions.Item> : null}
               {searchSummary.parent_task_id ? <Descriptions.Item label="Derived from">
-                <a href={`/task/?id=${searchSummary.parent_task_id}`}>Task {searchSummary.parent_task_id}</a>
+                <GuardedLink to={`/task/?id=${searchSummary.parent_task_id}`}>Task {searchSummary.parent_task_id}</GuardedLink>
               </Descriptions.Item> : null}
               {searchSummaryShown(searchSummary) ? <Descriptions.Item label="Hypothesis search"><SearchSummary summary={searchSummary} /></Descriptions.Item> : null}
             </Descriptions>
-          </details>
+          </div>
         </section>
       </div>
-      {/* The Add phase drawer sits beside the fit instead of covering the plot. */}
-      {/* The fit selector names the fit; the title only names the workspace. */}
-      <Modal title="Fit workspace" open={plot_id !== undefined} onCancel={() => setPlotId(undefined)} footer={null}
-        width={sideShown ? `calc(100vw - ${DRAWER_WIDTH} - 32px)` : 'calc(100vw - 32px)'}
-        style={{ top: 16, ...(sideShown ? { marginRight: `calc(${DRAWER_WIDTH} + 8px)`, marginLeft: 'auto' } : {}) }}
-        bodyStyle={{ padding: '12px 16px' }}
+      {/* Fit workspace: Add phase / Refine structure dock inline inside .dara-ws-body. */}
+      <Modal title="Fit workspace" open={plot_id !== undefined} onCancel={closeWorkspace} footer={null} maskClosable={false}
+        width="calc(100vw - 32px)"
+        style={{ top: 16 }}
+        afterClose={() => document.getElementById('open-fit-workspace')?.focus()}
         keyboard={false} wrapClassName={FIT_MODAL_CLASS}>
-        <Space wrap style={{ marginBottom: 12 }}>
-          <Select aria-label="Displayed fit" style={{ minWidth: 360, maxWidth: '40vw' }} value={currentSel}
-            onChange={value => setPlotId(value === 'best' ? null : value)} options={selectOptions} />
+        {/* A refinement in progress is one line in the title row: it never moves the plot. */}
+        {quickShown ? <QuickRefineProgress line job={quick.job} onCancel={quick.cancel} onDismiss={quick.dismiss} /> : null}
+        {/* The sheet of "?" without knowing the key: quiet, in the title row beside Close. */}
+        <Button type="link" size="small" className="dara-ws-keys" onClick={() => setHelpOpen(true)}>Keyboard shortcuts</Button>
+        <div className="dara-ws-bar">
+          {/* An old address's candidate index of the automatic fit (fit=0) reads as v1, the option listed. */}
+          <Select size="small" aria-label="Displayed fit" style={{ minWidth: 340, maxWidth: '38vw' }} value={canonicalSelection(currentSel, data.all_results, data.final_result)}
+            onChange={value => leaveFit(value === 'best' ? null : value)} options={selectOptions} />
           {/* Adopting is decided here, with the fit in view (HighScore: accept the refined model). */}
           {displayedResult ? (workspaceAdopted
-            ? <Tooltip title={adoptedText ? `Adopted: ${adoptedText}` : null}><span className="dara-adopted-mark">Adopted</span></Tooltip>
-            : <Tooltip title={quickCheck ? `${REFINE_ALL_FIRST} before adopting` : notAdoptable ? 'Cannot adopt: undetermined lattice parameter' : review.error ? 'Review failed to load' : 'Set as adopted fit (saves notes)'}>
-              <span><Button disabled={quickCheck || notAdoptable || review.loading || !!review.error || review.saving} loading={review.saving}
+            ? <Space size={6} align="center">
+              <Tooltip title={adoptedText ? `Adopted: ${adoptedText}` : null}><span className="dara-adopted-mark">Adopted</span></Tooltip>
+              <Button size="small" disabled={reviewBusy} loading={review.saving} onClick={() => review.save(null)}>Remove adoption</Button>
+            </Space>
+            : <Tooltip title={quickCheck ? `${REFINE_ALL_FIRST} before adopting` : notAdoptable ? 'Cannot adopt: undetermined lattice parameter' : review.error ? 'Review failed to load' : 'Set as adopted fit'}>
+              <span><Button size="small" type={primaryAction === 'adopt' ? 'primary' : 'default'} disabled={quickCheck || notAdoptable || review.loading || !!review.error || review.saving} loading={review.saving}
                 onClick={() => review.save(currentSel)}>Adopt this fit</Button></span>
             </Tooltip>) : null}
           {quickShown && displayedResult ? <>
             <Tooltip title={addPhaseTip}>
-              <Badge count={quickCheck ? 0 : suggestionCount} size="small" offset={[-4, 2]} color="var(--dara-info)" title={`${suggestionCount} suggested phases`}>
-                <span><Button type={!quickCheck && (suggestionCount || collectHints(displayedResult?.peak_diagnostics).length) ? 'primary' : 'default'}
-                  disabled={quickCheck} onClick={() => { setStructureOpen(false); setDrawerOpen(true); }}>Add phase…</Button></span>
+              <Badge count={suggestionCount} size="small" offset={[-4, 2]} color="var(--dara-info)" title={`${suggestionCount} suggested phases`}>
+                <Button size="small" onClick={() => { setStructureOpen(false); setDrawerOpen(true); }}>Add phase…</Button>
               </Badge>
             </Tooltip>
-            {/* The other edits that make a new version share one menu. */}
-            <Dropdown trigger={['click']} disabled={quick.busy || quickCheck}
+            {/* What the Parameters panel cannot do; each item makes a new version. */}
+            <Dropdown trigger={['click']} disabled={quick.busy}
               menu={{ items: [
-                { key: 'phases', label: 'Select phases…', title: 'Select phases to refine as a new version' },
-                { key: 'controls', label: 'Refinement controls…', title: 'Preferred orientation, lattice window, and peak broadening' },
-                { key: 'background', label: 'Background…', title: 'Automatic, polynomial terms, manual points, or excluded 2θ ranges' },
-                // Specialist and indicative: with "Advanced analysis tools" (Help menu) only.
-                ...(advanced ? [{ type: 'divider' },
-                  { key: 'structure', label: 'Structure…', title: 'Refine atomic positions, B, or occupancies (indicative)' },
-                  { key: 'lebail', label: 'Le Bail fit of a phase…', title: 'Fit one phase with free reflection intensities (no wt%)' }] : []),
+                { key: 'phases', label: 'Choose reference phases…', title: 'Swap or add phases from the reference list of this task' },
+                { key: 'background', label: 'Exclude 2θ intervals…', title: 'Leave 2θ intervals out of the fit' },
+                { type: 'divider' },
+                { key: 'structure', label: 'Structure (indicative)…', title: 'Refine atomic positions, B, or occupancies (indicative)' },
+                // Deleting sits last, apart; the adopted version stays until the adoption is removed.
+                ...(deletableVersion ? [{ type: 'divider' }, { key: 'delete', danger: true, disabled: workspaceAdopted,
+                  label: workspaceAdopted ? <>Delete this version…<Text type="secondary" style={{ display: 'block', fontSize: 'var(--dara-font-12)' }}>Remove the adoption first</Text></> : 'Delete this version…' }] : []),
               ], onClick: ({ key }) => {
                 if (key === 'phases') setPhaseSignal(n => n + 1);
-                if (key === 'controls') setControlsOpen(true);
                 if (key === 'background') setBackgroundOpen(true);
                 if (key === 'structure') { setDrawerOpen(false); setStructureOpen(true); }
-                if (key === 'lebail') setLeBailOpen({ initial: null });
+                if (key === 'delete') deleteVersion(versionNumber);
               } }}>
-              <Tooltip title={quickCheck ? REFINE_ALL_FIRST : quick.busy ? 'Refinement running' : null}>
-                <Button disabled={quick.busy || quickCheck}>Refine <DownOutlined /></Button>
+              <Tooltip title={quick.busy ? 'Refinement running' : null}>
+                <Button size="small" disabled={quick.busy}>Refine <DownOutlined aria-hidden="true" /></Button>
               </Tooltip>
             </Dropdown>
-            <Tooltip title={showParams ? 'Hide refinement parameters panel' : 'Show inline refinement parameters panel'}>
-              <Button icon={<SlidersOutlined />} type={showParams ? 'primary' : 'default'} aria-pressed={showParams}
-                onClick={() => {
-                  if (sideShown || curveEdit) {
-                    setDrawerOpen(false);
-                    setStructureOpen(false);
-                    setCurveEdit(null);
-                    setParamsOpen(true);
-                  } else {
-                    setParamsOpen(open => !open);
-                  }
-                }}>Parameters</Button>
-            </Tooltip>
+            <Button size="small" className="dara-ws-toggle" icon={<SlidersOutlined aria-hidden="true" />} aria-pressed={showParams} aria-controls="dara-ws-params"
+              onClick={() => {
+                if (sideShown || curveEdit) {
+                  setDrawerOpen(false);
+                  setStructureOpen(false);
+                  setCurveEdit(null);
+                  showParamsPanel(true);
+                } else {
+                  showParamsPanel(!paramsOpen);
+                }
+              }}>
+              Parameters
+              {paramsDirty && !showParams ? <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: 'var(--dara-accent)', marginLeft: 5, verticalAlign: 'middle' }} aria-label="Unapplied parameter changes" /> : null}
+            </Button>
           </> : null}
-          {displayedResult ? <DownloadMenu taskId={task_id} selection={currentSel} label="Download this fit" treatment={display}
+          {displayedResult ? <DownloadMenu size="small" taskId={task_id} selection={currentSel} label="Download this fit" treatment={display}
+            onBeforeReport={ensureNotesSaved}
             onFigure={() => setFigureTarget({ selection: currentSel, zoomRange: plotRef.current?.getZoomRange?.() ?? null })}
             blocked={quickCheck ? REFINE_ALL_FIRST : null} reportBlocked={reportBlocked} /> : null}
           {compareFromFit ? <Tooltip title="Compare this fit with its base">
-            <Button onClick={() => setCompare(compareFromFit)}>Compare…</Button>
+            <Button size="small" onClick={() => setCompare(compareFromFit)}>Compare…</Button>
           </Tooltip> : null}
-        </Space>
-        {quickShown ? <QuickRefineProgress job={quick.job} onCancel={quick.cancel} onDismiss={quick.dismiss} /> : null}
-        {versionError ? <Alert type="error" showIcon message={versionError} style={{ marginBottom: 12 }} /> : null}
-        {versionNumber && !versionData && !versionError ? <Spin /> : null}
-        {displayedResult ? <>
-          {quickCheck ? <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={QUICK_CHECK_HINT}
-            action={quickShown ? <Button size="small" type="primary" disabled={quick.busy} onClick={() => refineAll(versionNumber)}>Refine all phases</Button> : null} /> : null}
-          {/* A version shows its metrics once, as changes against its base, in one row. */}
-          {versionNumber && deltaRows.length ? <DeltaStrip rows={deltaRows} lead={deltaBaseText(effectiveBase, data.all_results)} extra={<>
-            <FitQualitySummary quality={displayedResult.fit_quality} dwOnly />
+        </div>
+        {shownVersionError ? <Alert type="error" showIcon message={shownVersionError} /> : null}
+        {displayedResult && quickCheck ? <Alert type="warning" showIcon message={QUICK_CHECK_HINT}
+          action={quickShown ? <Button size="small" type="primary" disabled={quick.busy} onClick={() => refineAll(versionNumber)}>Refine all phases</Button> : null} /> : null}
+        {/* Verdict first, then Rwp, GOF and DW as KPI chips; peaks/annotate hint renders only when needed. */}
+        <div className="dara-ws-chips">
+          {displayedResult ? <>
             <OverallTag confidence={displayedResult.confidence} format={workspaceFormat} />
-            <DisplacementTag confidence={displayedResult.confidence} />
-          </>} /> : <Space size="small" wrap style={{ marginBottom: 12 }}>
-            <FitQualitySummary quality={displayedResult.fit_quality} />
-            <OverallTag confidence={displayedResult.confidence} format={workspaceFormat} />
-            <DisplacementTag confidence={displayedResult.confidence} />
-          </Space>}
-        </> : null}
-        <div className={showParams ? 'dara-ws-body' : undefined}>
-          <div className="dara-ws-main">
-            {/* One fixed-height row, so selecting a peak never moves the plot. */}
-            {peakClicksOn ? <div style={{ height: 32, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', whiteSpace: 'nowrap' }}>
-              {peaks.length ? <>
-                <Text type="secondary">Selected peaks:</Text>
-                {peaks.map(peak => <Tag key={peak} closable color="volcano" style={{ marginInlineEnd: 0 }}
-                  onClose={event => { event.preventDefault(); onPeakClick(peak, true); }}>{`${peak.toFixed(2)}°`}</Tag>)}
-                <Button size="small" type={drawerShown ? 'default' : 'primary'} onClick={() => setDrawerOpen(true)}>Add phase for these peaks</Button>
-                <Button size="small" onClick={clearPeaks}>Clear</Button>
-              </> : <Text type="secondary">{plotAnnotating ? ANNOTATING_HINT : 'Click peak to search references (Shift+click: multi-select)'}</Text>}
-            </div> : null}
+            {versionNumber && deltaRows.length
+              ? <DeltaStrip rows={deltaRows} lead={deltaBaseText(effectiveBase, data.all_results)} quality={displayedResult.fit_quality} />
+              : <FitQualitySummary quality={displayedResult.fit_quality} cautions={displayedResult.cautions} />}
+            <DisplacementTag confidence={displayedResult.confidence} cautions={displayedResult.cautions} chip />
+          </> : versionNumber && !shownVersionError ? <Spin size="small" /> : null}
+          {(peaks.length > 0 || plotAnnotating) ? <div className="dara-ws-peaks"><span className="dara-ws-peaks-inner">
+            {plotAnnotating ? <Text type="secondary">{ANNOTATING_HINT}</Text> : null}
+            {peaks.length ? <>
+              <Text type="secondary">Selected peaks:</Text>
+              {peaks.map(peak => <Tag key={peak} closable className="dara-peak-tag" style={{ marginInlineEnd: 0 }}
+                onClose={event => { event.preventDefault(); onPeakClick(peak, true); }}>{`${peak.toFixed(2)}°`}</Tag>)}
+              <Button size="small" type={primaryAction === 'peaks' ? 'primary' : 'default'} onClick={() => setDrawerOpen(true)}>Add phase for these peaks</Button>
+              <Button size="small" onClick={clearPeaks}>Clear</Button>
+            </> : null}
+          </span></div> : null}
+        </div>
+        <div className="dara-ws-body">
+          <WorkspaceMain ref={wsMainRef} className="dara-ws-main">
             {/* While the background curve is edited its anchor table sits beside the plot, so a drag never moves the plot. */}
-            <div className={curveEdit ? 'dara-plot-with-side' : undefined}>
+            {/* The plot follows height-only changes of this box itself (RefinementPlotly's observer). */}
+            <div className={[curveEdit ? 'dara-ws-plot dara-plot-with-side' : 'dara-ws-plot', tabsExpanded ? 'is-hidden' : ''].filter(Boolean).join(' ')}>
               <div className="dara-plot-main">
-                <RefinementPlot ref={plotRef} task_id={task_id} plot_id={versionPending ? undefined : plot_id} title={data.task_label}
+                <RefinementPlot ref={plotRef} height="fill" task_id={task_id} plot_id={versionPending ? undefined : plot_id} title={data.task_label}
+                  fitName={selectionCode(currentSel, store.versions, data.all_results)}
                   unexplained={countedUnexplained(displayedResult?.peak_diagnostics)}
-                  excludedRanges={[...excludedRanges, ...(versionData?.background?.excluded_ranges || [])]}
+                  excludedRanges={dedupeRanges([...excludedRanges, ...(versionData?.background?.excluded_ranges || [])])}
                   peaks={peaks} previewSticks={preview?.sticks || null} onGroups={setPhaseGroups} phaseColor={phaseColor} phaseLegend={phaseLegend}
                   onPeakClick={peakClicksOn && !curveEdit ? onPeakClick : undefined} anchorEdit={editAnchors} display={display} onDisplayChange={setDisplay}
                   onAnnotatingChange={peakClicksOn ? setPlotAnnotating : null} />
@@ -2313,34 +2719,80 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                 canReset={Boolean(manualBackground) || baseDegree !== null} onSubmit={submitCurve} onReset={resetCurve}
                 onCancel={() => setCurveEdit(null)} /> : null}
             </div>
+            {/* Resizable splitter and tabs keep their height (layout.css) and scroll inside. */}
             {displayedResult ? <>
-              <Tabs activeKey={activeFitTab} onChange={setFitTab}
-                tabBarExtraContent={activeFitTab === 'phases' ? (
-                  <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
-                    <Button size="small" icon={<CopyOutlined />} onClick={copyPhaseTable(displayedResult)}>Copy phase table</Button>
-                  </Tooltip>
-                ) : null}
+              {!tabsExpanded ? <div role="separator" aria-orientation="horizontal" aria-label="Resize plot and table" tabIndex={0}
+                className={`dara-ws-splitter${draggingSplit ? ' is-dragging' : ''}`}
+                onPointerDown={event => {
+                  event.preventDefault();
+                  const startY = event.clientY;
+                  const tabsEl = wsMainRef.current?.querySelector?.('.dara-ws-tabs');
+                  const mainRect = wsMainRef.current?.getBoundingClientRect?.();
+                  const startH = tabsEl?.getBoundingClientRect?.().height || 200;
+                  const maxH = Math.max(112, Math.floor((mainRect?.height || 620) - 240));
+                  setDraggingSplit(true);
+                  const onMove = moveEvent => {
+                    const next = Math.min(maxH, Math.max(112, Math.round(startH + (startY - moveEvent.clientY))));
+                    setTabsHeight(next);
+                  };
+                  const onUp = () => {
+                    setDraggingSplit(false);
+                    window.removeEventListener('pointermove', onMove, true);
+                    window.removeEventListener('pointerup', onUp, true);
+                  };
+                  window.addEventListener('pointermove', onMove, true);
+                  window.addEventListener('pointerup', onUp, true);
+                }}
+                onKeyDown={event => {
+                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                  event.preventDefault();
+                  const tabsEl = wsMainRef.current?.querySelector?.('.dara-ws-tabs');
+                  const mainRect = wsMainRef.current?.getBoundingClientRect?.();
+                  const curH = tabsHeight || tabsEl?.getBoundingClientRect?.().height || 200;
+                  const maxH = Math.max(112, Math.floor((mainRect?.height || 620) - 240));
+                  setTabsHeight(Math.min(maxH, Math.max(112, Math.round(curH + (event.key === 'ArrowUp' ? 24 : -24)))));
+                }} /> : null}
+              <Tabs className={`dara-ws-tabs${tabsExpanded ? ' is-expanded' : ''}`}
+                style={!tabsExpanded && tabsHeight ? { '--dara-ws-tabs-h': `${tabsHeight}px` } : undefined}
+                activeKey={activeFitTab} onChange={setFitTab}
+                tabBarExtraContent={<Space size="small">
+                  {activeFitTab === 'phases' ? (
+                    <Tooltip title="Copy as TSV (phase, space group, wt%, ± e.s.d.)">
+                      <Button size="small" icon={<CopyOutlined aria-hidden="true" />} onClick={copyPhaseTable(displayedResult)}>Copy phase table</Button>
+                    </Tooltip>
+                  ) : null}
+                  <Button size="small" icon={tabsExpanded ? <CompressOutlined aria-hidden="true" /> : <ExpandOutlined aria-hidden="true" />}
+                    onClick={() => setTabsExpanded(value => !value)}>
+                    {tabsExpanded ? 'Show plot' : 'Expand table'}
+                  </Button>
+                </Space>}
                 items={[
                   { key: 'phases', label: 'Phases', children: <>
-                    <PhaseRefinementTable phases={displayedPhases}
+                    <PhaseRefinementTable phases={displayedPhases} inWorkspace
                       metadata={displayedResult.phase_metadata} details={displayedResult.phase_details} confidence={displayedResult.confidence}
-                      rowActions={quickShown && !quickCheck ? rowActions : null} weightsRelative={Boolean(displayedResult.weights_relative)} format={workspaceFormat} />
+                      rowActions={quickShown ? rowActions : null} weightsRelative={Boolean(displayedResult.weights_relative)} format={workspaceFormat} />
                     {currentSel === 'best' ? <KnownPhaseNotes data={data} /> : null}
                     <FitCautions cautions={displayedResult.cautions} style={{ margin: '12px 0' }}
+                      besideBanner={Boolean(displayedResult?.confidence?.overall?.level)}
+                      bannerReasons={reasonsText(displayedResult?.confidence?.overall)}
+                      hasDwChip={Boolean(displayedResult?.fit_quality && Number(displayedResult.fit_quality.durbin_watson) < 1)}
                       fit={fitContext(displayedResult)} remedies={remediesOf(displayedResult)} onRemove={removeFrom(currentSel, displayedPhases)}
                       removeBlocked={removeBlocked} labelOf={labelIn(displayedPhases)} />
-                    {advanced ? <RirSemiQuant taskId={task_id} sel={currentSel} phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)} /> : null}
+                    <RirSemiQuant taskId={task_id} sel={currentSel} phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)} />
                   </> },
                   { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel={currentSel} active={fitTab === 'peaks' && !versionPending}
+                    inWorkspace
                     phaseLabel={name => (displayedPhases.includes(name) ? labelIn(displayedPhases)(name) : null)}
-                    onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)} /> },
+                    onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)}
+                    onPeakClick={peakClicksOn && !curveEdit ? onPeakClick : null} selectedPeaks={peaks} /> },
                   ...(structurePhases(displayedResult.phase_details).length ? [{ key: 'structure', label: 'Structure',
                     children: <StructureResults details={displayedResult.phase_details} renderPhase={renderReference} /> }] : []),
                 ]} />
-            </> : null}
-          </div>
-          {showParams ? <RefinementParamsSidebar
-            resetKey={sidebarResetKey}
+            </> : <div className="dara-ws-tabs" />}
+          </WorkspaceMain>
+          {paramsShown ? <RefinementParamsSidebar
+            id="dara-ws-params" hidden={!showParams} onDirtyChange={setParamsDirty}
+            resetKey={`${sidebarResetKey}|${discards}`}
             controls={versionData?.controls || null}
             baseDegree={baseDegree}
             manualBackground={manualBackground}
@@ -2350,48 +2802,78 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             phaseLabel={labelIn(displayedPhases)}
             symbolOf={databaseSymbolOf}
             busy={quick.busy}
-            disabled={quickCheck}
-            disabledReason={quickCheck ? REFINE_ALL_FIRST : null}
-            rwpDelta={sidebarRwpDelta}
-            advanced={advanced}
+            stagedAdded={stagedAdded}
+            onRemoveStaged={ref => setStagedAdded(previous => previous.filter(item => item.ref !== ref))}
+            onClearStaged={() => setStagedAdded([])}
+            addRefineMode={addRefineMode}
+            onClose={() => showParamsPanel(false)}
             onEditPoints={startCurveEdit}
+            onSubmit={request => runQuick(request)} /> : null}
+          {quickShown ? <PeakCandidatesDrawer inline taskId={task_id} sel={currentSel} peaks={peaks} open={drawerShown}
+            diagnostics={displayedResult?.peak_diagnostics} onAddHint={(hint, target) => { setDrawerOpen(false); addHint(hint, target); }}
+            active={plot_id !== undefined && !versionPending} onSuggestions={setSuggestionCount}
+            displayedPhases={displayedPhases} versions={store.versions} onOpenVersion={n => leaveFit(n === 1 ? null : `version:${n}`)}
+            refineMode={addRefineMode} onRefineModeChange={setAddRefineMode}
+            stagedRefs={stagedAdded} onStage={toggleStage} onClearStaged={() => setStagedAdded([])} onRefineStaged={refineStaged}
+            taskElements={data.elements || []}
+            onClose={() => setDrawerOpen(false)} onPreview={setPreview} previewRef={preview?.key} onAdd={addCandidate} busy={quick.busy} /> : null}
+          {quickShown ? <StructureRefineDrawer inline taskId={task_id} sel={currentSel} phases={displayedPhases} renderPhase={renderReference}
+            open={structureShown} leBail={displayedLeBail} busy={quick.busy} onClose={() => setStructureOpen(false)}
             onSubmit={request => runQuick(request)} /> : null}
         </div>
       </Modal>
       {quickShown && displayedResult ? <>
-        <PhaseSelectionButton taskId={task_id} phases={displayedPhases} renderPhase={renderReference} busy={quick.busy}
+        <PhaseSelectionButton taskId={task_id} phases={displayedPhases} renderPhase={renderReference} searchText={mineralOf} busy={quick.busy}
           extraPhases={versionPhaseOptions(displayedPhases, store.versions)} symbolOf={symbolOf} hideButton openSignal={phaseSignal}
           onSubmit={request => runQuick(request)} />
-        <BackgroundEditor open={backgroundOpen} onOpenChange={setBackgroundOpen} busy={quick.busy} disabled={quick.busy} baseDegree={baseDegree}
-          manual={Boolean(manualBackground)} onEditCurve={startCurveEdit}
+        {/* Only the excluded intervals: the background method is set in the Parameters panel. */}
+        <BackgroundEditor intervalsOnly open={backgroundOpen} onOpenChange={setBackgroundOpen} busy={quick.busy} disabled={quick.busy} baseDegree={baseDegree}
+          initialRanges={dedupeRanges([...excludedRanges, ...(versionData?.background?.excluded_ranges || [])])}
+          manual={Boolean(manualBackground)}
           twoThetaRange={[displayedResult?.fit_quality?.two_theta_min, displayedResult?.fit_quality?.two_theta_max]}
           getView={() => plotRef.current?.getViewRange?.() || null}
           onSubmit={(background, label) => runQuick({ phases: [], background, origin: 'background', label })} />
-        <RefinementControlsDialog open={controlsOpen} busy={quick.busy} onCancel={() => setControlsOpen(false)}
-          onSubmit={request => { setControlsOpen(false); runQuick(request); }} />
       </> : null}
-      <LeBailDialog open={Boolean(leBailOpen) && !quickCheck} initial={leBailOpen?.initial} phases={advanced ? displayedPhases : displayedLeBail} leBail={displayedLeBail}
+      <LeBailDialog open={Boolean(leBailOpen)} initial={leBailOpen?.initial} phases={displayedPhases} leBail={displayedLeBail}
         renderPhase={renderReference} busy={quick.busy} onCancel={() => setLeBailOpen(null)}
         onSubmit={request => { setLeBailOpen(null); runQuick(request); }} />
-      <StructureRefineDrawer taskId={task_id} sel={currentSel} phases={displayedPhases} renderPhase={renderReference} open={structureShown} leBail={displayedLeBail}
-        busy={quick.busy} onClose={() => setStructureOpen(false)} onSubmit={request => runQuick(request)} />
-      <PeakCandidatesDrawer taskId={task_id} sel={currentSel} peaks={peaks} open={drawerShown}
-        diagnostics={displayedResult?.peak_diagnostics} onAddHint={(hint, target) => { setDrawerOpen(false); addHint(hint, target); }}
-        active={plot_id !== undefined && !versionPending && !quickCheck} onSuggestions={setSuggestionCount}
-        displayedPhases={displayedPhases} versions={store.versions} onOpenVersion={n => setPlotId(n === 1 ? null : `version:${n}`)}
-        onClose={() => setDrawerOpen(false)} onPreview={setPreview} previewRef={preview?.key} onAdd={addCandidate} busy={quick.busy} />
       <FitCompare taskId={task_id} a={compare?.a} b={compare?.b} open={Boolean(compare)} onClose={() => setCompare(null)}
-        adopting={review.saving} allResults={data.all_results} versions={store.versions} onSelect={(a, b) => setCompare({ a, b })}
+        adopting={review.saving} allResults={data.all_results} versions={store.versions} finalResult={data.final_result} onSelect={(a, b) => setCompare({ a, b })}
         onAdoptB={async sel => { if (await review.save(sel)) setCompare(null); }}
-        onViewB={sel => { setCompare(null); setPlotId(sel); }} />
+        onViewB={sel => { setCompare(null); leaveFit(sel); }} />
       <FigureExportDialog open={Boolean(figureTarget)} onClose={() => setFigureTarget(null)} mode="rietveld"
-        zoomRange={figureTarget?.zoomRange ?? null} style={figureStyle} onStyle={setFigureStyle}
+        zoomRange={figureTarget?.zoomRange ?? null}
+        fullRange={[displayedResult?.fit_quality?.two_theta_min ?? summary?.fit_quality?.two_theta_min, displayedResult?.fit_quality?.two_theta_max ?? summary?.fit_quality?.two_theta_max]}
+        style={figureStyle} onStyle={setFigureStyle}
+        interactive={{
+          endpoint: `${URL}/task/${task_id}/figure-interactive`,
+          bodyOf: (s, format, custom) => {
+            const chosenRange = s.range === 'zoom' ? figureTarget?.zoomRange
+              : s.range === 'custom' ? s.customRange : null;
+            const bounds = Array.isArray(chosenRange) && chosenRange.length === 2
+              && chosenRange[0] != null && chosenRange[1] != null
+              && Number(chosenRange[1]) > Number(chosenRange[0])
+              ? { two_theta_min: Number(chosenRange[0]), two_theta_max: Number(chosenRange[1]) }
+              : {};
+            return {
+              ...selectionParams(figureTarget?.selection),
+              format,
+              width_mm: s.widthMm,
+              dpi: s.dpi,
+              hkl: s.peaks !== 'none',
+              ...bounds,
+              ...(custom ? { custom } : {}),
+            };
+          },
+        }}
         hrefOf={style => withFigureParams(
           figureHref(URL, task_id, style.format, figureTarget?.selection, style.peaks !== 'none', style.widthMm),
           style,
           figureTarget?.zoomRange ?? null,
+          style.customRange ?? null,
         )} />
-      <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {/* With the workspace closed only the page keys act, as on an identification page. */}
+      <ShortcutHelp identification={plot_id === undefined} wheelNeedsCtrl={plot_id === undefined} open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
   )
 }
@@ -2413,7 +2895,7 @@ function TaskDetailedUnfinished({ data, taskId }) {
     {error_tb && status !== 'FIZZLED' ? <Descriptions.Item label="Error details" span={1}>
       <details>
         <summary>Technical details (traceback)</summary>
-        <div className="error-code"><pre style={{ whiteSpace: "break-spaces", fontSize: "0.9em" }}>{error_tb}</pre></div>
+        <div className="error-code"><pre style={{ whiteSpace: "break-spaces", fontSize: 'var(--dara-font-12)' }}>{error_tb}</pre></div>
       </details>
     </Descriptions.Item> : <></>}
   </Descriptions>
@@ -2428,12 +2910,13 @@ function TaskMoreMenu({ onDelete, taskId = null }) {
     { key: 'reuse', label: 'Apply phase set to files…', title: 'Refine adopted phases on other patterns' },
     { key: 'reuse-series', label: 'Apply phase set to series…', title: 'Refine adopted phases on a pattern series' },
   ];
-  const onClick = ({ key }) => {
+  const trigger = React.useRef(null); // focus returns here (the delete dialog too)
+  const onClick = menuChoice(() => trigger.current, ({ key }) => {
     if (key === 'delete') onDelete();
-    else window.location.href = phaseSetUrl(taskId, key === 'reuse-series');
-  };
-  return <Dropdown trigger={['click']} menu={{ items: [...reuse, { key: 'delete', danger: true, icon: <DeleteOutlined />, label: 'Delete…' }], onClick }}>
-    <Button icon={<EllipsisOutlined />} aria-label="More actions" />
+    else navigate(phaseSetUrl(taskId, key === 'reuse-series'));
+  });
+  return <Dropdown trigger={['click']} menu={{ items: [...reuse, { key: 'delete', danger: true, icon: <DeleteOutlined aria-hidden="true" />, label: 'Delete…' }], onClick }}>
+    <Button ref={trigger} icon={<EllipsisOutlined aria-hidden="true" />} aria-label="More actions" />
   </Dropdown>;
 }
 
@@ -2490,20 +2973,31 @@ function SearchSettingsSummary({ data, taskId }) {
   </div>;
 }
 
-function TaskUnavailable({ taskId, reason, data = null, context = null }) {
+function TaskUnavailable({ taskId, reason, data = null, context = null, failure = '', onRetry = null }) {
   const missing = /not found/i.test(reason || '');
+  const invalid = Boolean(taskId) && !/^\d+$/.test(String(taskId));
+  // Without a task there is no title row: this heading is the page's h1; under a title row, h2.
   if (!taskId) return <div className="dara-empty">
-    <h3>No task selected</h3>
+    <h1>No task selected</h1>
     <p>Select a task from Results.</p>
     <Button type="primary" href={resultsHref(context)}>Back to Results</Button>
   </div>;
+  // The task could not be loaded (no answer, or a server error): nothing is known about its result.
+  if (failure) return <div className="dara-empty">
+    <h2>{`Could not load task ${taskId}`}</h2>
+    <p>{failure}</p>
+    <Space>
+      <Button type="primary" onClick={onRetry}>Try again</Button>
+      <Button href={resultsHref(context)}>Back to Results</Button>
+    </Space>
+  </div>;
   if (data?.no_result) return <>
     <div className="dara-empty">
-      <h3>No valid fit found</h3>
+      <h2>No valid fit found</h2>
       <p>{reason || 'No phase combination converged. Review settings below and rerun.'}</p>
       <KnownPhaseNotes data={data} style={{ textAlign: 'center' }} />
       <Space>
-        <Button type="primary" href={`/?clone_task=${taskId}`}>Rerun with edited settings…</Button>
+        <Button type="primary" href={`/?clone_task=${taskId}`}>Rerun…</Button>
         <Button href={resultsHref(context)}>Back to Results</Button>
       </Space>
       <SearchSettingsSummary data={data} taskId={taskId} />
@@ -2511,12 +3005,12 @@ function TaskUnavailable({ taskId, reason, data = null, context = null }) {
     <MeasuredPattern taskId={taskId} />
   </>;
   return <div className="dara-empty">
-    <h3>{missing ? `Task ${taskId} not found` : 'No result available'}</h3>
+    <h2>{invalid ? 'Invalid task number' : missing ? `Task ${taskId} not found` : 'No result available'}</h2>
     <p>{missing ? 'Task may have been deleted.'
       : (reason && !/^No search result/i.test(reason) ? reason : 'Analysis completed without a stored result.')}</p>
     <Space>
-      <Button type={missing ? 'primary' : 'default'} href={resultsHref(context)}>Back to Results</Button>
-      {missing ? null : <Button type="primary" href={`/?clone_task=${taskId}`}>Rerun</Button>}
+      <Button type={missing || invalid ? 'primary' : 'default'} href={resultsHref(context)}>Back to Results</Button>
+      {missing || invalid ? null : <Button type="primary" href={`/?clone_task=${taskId}`}>Rerun…</Button>}
     </Space>
   </div>;
 }
@@ -2525,32 +3019,49 @@ function TaskUnavailable({ taskId, reason, data = null, context = null }) {
  * Whether an identification and its Rietveld refinement found the same phases (GET
  * /task/{id}/phase-agreement), one line per linked task; `otherKind` names the other task.
  */
-function PhaseAgreement({ taskId, otherKind, deps, bare = false }) {
+function PhaseAgreement({ taskId, otherKind, deps, bare = false, fallbackIds = [] }) {
   const [items, setItems] = React.useState([]);
   React.useEffect(() => {
     let current = true;
     requestJson(`/task/${taskId}/phase-agreement`).then(body => { if (current) setItems(body.items || []); }).catch(() => {});
     return () => { current = false; };
   }, [taskId, deps]);
+  if (!items.length && fallbackIds.length && !bare) {
+    return <span>{'Refined with Rietveld: '}{fallbackIds.map((id, index) => <React.Fragment key={id}>{index ? ', ' : ''}<GuardedLink to={`/task/?id=${id}`}>{`Task ${id}`}</GuardedLink></React.Fragment>)}</span>;
+  }
   // `bare`: the verdict alone, where the line already names the other task.
   return items.map(item => <span key={item.task_id} className={item.agree === false ? 'dara-ident-open' : undefined}>
-    {bare ? null : <a href={`/task/?id=${item.task_id}`}>{`${otherKind} Task ${item.task_id}`}</a>}
+    {bare ? null : <GuardedLink to={`/task/?id=${item.task_id}`}>{`${otherKind} Task ${item.task_id}`}</GuardedLink>}
     {bare ? agreementText(item, otherKind).slice(`${otherKind} Task ${item.task_id}: `.length) : agreementText(item, otherKind).slice(`${otherKind} Task ${item.task_id}`.length)}
   </span>);
 }
 
 /** "Amount by RIR" and "Crystallite size" are the quantities of an identification: shown regardless of the advanced tools. */
-function IdentificationPhaseTable({ phases, sizes, rirComplete, onTellApart, busy }) {
+function IdentificationPhaseTable({ phases, sizes, rir, onTellApart, busy }) {
   const corrected = sizes?.corrected;
-  return <Table size="small" pagination={false} rowKey="name" scroll={{ x: 'max-content' }} tableLayout="auto" dataSource={phases}
+  return <Table className="dara-standalone-table" size="small" pagination={false} rowKey="name" scroll={{ x: 'max-content' }} tableLayout="auto" dataSource={phases}
     columns={[
       { title: 'Phase', key: 'phase', render: (_, row) => {
         const { label, url } = sourceInfo(row.source);
+        const marks = verifyMarks(row);
+        const system = crystalSystem(row.spacegroup);
+        const sgLabel = row.spacegroup_symbol
+          ? <><SpaceGroupSymbol symbol={row.spacegroup_symbol} />{row.spacegroup ? ` (No. ${row.spacegroup})` : ''}</>
+          : row.spacegroup ? `Space group No. ${row.spacegroup}` : null;
+        const baseSecondary = [system, sgLabel].filter(Boolean);
+        const dbNode = label
+          ? (url ? <a href={url} target="_blank" rel="noopener noreferrer" className="dara-phase-db-link">{label}</a> : <span className="dara-phase-db-link">{label}</span>)
+          : null;
+        const secondary = baseSecondary.length || dbNode ? <>
+          {baseSecondary.map((item, index) => <React.Fragment key={index}>{index ? ', ' : ''}{item}</React.Fragment>)}
+          {dbNode ? <>{baseSecondary.length ? ' · ' : ''}{dbNode}</> : null}
+        </> : null;
         return <>
-          {/* The symbol may come without underscores ("P63mc"): written as given, never as a formula. */}
-          <div><Text strong><ChemicalFormula formula={row.formula} />{row.spacegroup_symbol ? <>{' ('}<SpaceGroupSymbol symbol={row.spacegroup_symbol} />{')'}</> : ''}</Text></div>
-          <Text type="secondary" style={{ fontSize: 'var(--dara-font-12)' }}>
-            {url ? <a href={url} target="_blank" rel="noreferrer">{label}</a> : label}{row.spacegroup ? `, No. ${row.spacegroup}` : ''}</Text>
+          <span className="phase-identity" style={{ display: 'inline-flex', flexDirection: 'column', lineHeight: 1.35 }}>
+            <span className="phase-identity-primary" style={{ fontWeight: 600 }}><ChemicalFormula formula={row.formula} /></span>
+            {secondary ? <span className="phase-identity-secondary" style={{ fontSize: 'var(--dara-font-12)', color: 'var(--dara-text-secondary)' }}>{secondary}</span> : null}
+          </span>
+          {marks.length ? <div className="dara-ident-verify">{marks.join(' · ')}</div> : null}
           {row.alternatives?.length ? <div className="dara-ident-alt">
             <Tooltip title="Overlapping strong peaks; indistinguishable by peak matching"><span>Alternatives: </span></Tooltip>
             {row.alternatives.map((other, index) => <React.Fragment key={other.source}>{index ? ', ' : ''}
@@ -2564,20 +3075,29 @@ function IdentificationPhaseTable({ phases, sizes, rirComplete, onTellApart, bus
         key: 'matched', className: 'dara-num',
         render: (_, row) => <Tooltip title={row.observed_peaks == null ? null : `${row.observed_peaks} observed peaks assigned to this phase`}>
           <span>{`${row.matched ?? '—'}/${row.expected ?? '—'}`}</span></Tooltip> },
-      { title: <Tooltip title="Best-fit lattice shift (d scale − 1); unrefined"><span>Lattice</span></Tooltip>,
-        key: 'lattice', className: 'dara-num', render: (_, row) => latticePercent(row.lattice_scale) },
+      // As in the search-match workspace: the cell change, the fitted 2θ shift on hover, a quiet tag at the shift's limit.
+      { title: <Tooltip title={CELL_SHIFT_HELP}><span>Cell shift</span></Tooltip>,
+        key: 'lattice', className: 'dara-num', render: (_, row) => {
+          const shift = fittedShiftText(row.shift);
+          const tag = shiftLimitTag(row);
+          return <>
+            {shift ? <Tooltip title={`Fitted 2θ shift ${shift}`}><span>{latticePercent(row.lattice_scale)}</span></Tooltip> : latticePercent(row.lattice_scale)}
+            {tag ? <div><Tooltip title={tag.title}><Tag className={`dara-qr-flag is-${tag.color}`} style={{ marginRight: 0 }}>{tag.label}</Tag></Tooltip></div> : null}
+          </>;
+        } },
       { title: <Tooltip title="RIR (I/Ic) semi-quantitative wt%, normalized over identified phases">
         <span>RIR (wt%)</span></Tooltip>,
         key: 'rir', className: 'dara-num', render: (_, row) => {
-          const text = rirText(row.rir_weight_percent);
-          if (text === null) return <Tooltip title={rirComplete === false ? 'No usable RIR line; remaining phases normalized' : 'Unavailable'}><Text type="secondary">—</Text></Tooltip>;
+          // Withheld amounts are explained once, by the line under the table.
+          const text = rir.shown ? rirText(row.rir_weight_percent) : null;
+          if (text === null) return rir.withheld ? <Text type="secondary">—</Text> : <Tooltip title="Unavailable"><Text type="secondary">—</Text></Tooltip>;
           return <Tooltip title={row.rir == null ? null : `I/Ic = ${Number(row.rir).toFixed(2)}`}><span>{text}</span></Tooltip>;
         } },
       { title: <Tooltip title={corrected ? 'Median instrument-corrected Scherrer size (nm)' : 'Median uncorrected Scherrer size (lower bound, nm)'}>
-        <span>{corrected ? 'Crystallite size (nm)' : 'Crystallite size (nm) ≥'}</span></Tooltip>,
+        <span>Crystallite size (nm)</span></Tooltip>,
         key: 'size', className: 'dara-num', render: (_, row) => {
           const entry = sizes?.byPhase?.[row.name];
-          return entry ? <Tooltip title={`Median of ${entry.n} peak${entry.n === 1 ? '' : 's'}`}><span>{sizeText(entry).replace(' nm', '')}</span></Tooltip>
+          return entry ? <Tooltip title={`Median of ${entry.n} peak${entry.n === 1 ? '' : 's'}`}><span>{`${corrected ? '' : '≥ '}${sizeText(entry).replace(' nm', '')}`}</span></Tooltip>
             : <Text type="secondary">{sizes ? '—' : '…'}</Text>;
         } },
     ]} />;
@@ -2593,19 +3113,27 @@ function normalizedScherrer(data) {
 }
 
 function identificationPhaseTableTsv(phases = [], sizes = null) {
-  const header = ['Phase', 'Space group', 'Reference', 'Peaks', 'Lattice', 'RIR (wt%)',
-    sizes?.corrected ? 'Crystallite size (nm)' : 'Crystallite size (nm) ≥'];
+  const header = ['Phase', 'Space group', 'Reference', 'Peaks', 'Cell shift', 'RIR (wt%)',
+    sizes?.corrected ? 'Crystallite size (nm)' : 'Crystallite size (nm, lower bound)'];
+  // The amounts the screen withholds stay out of the copy too.
+  const rirShown = rirAmounts(phases).shown;
   const rows = (phases || []).map(row => {
     const sg = plainSpaceGroup(row.spacegroup_symbol, row.spacegroup);
     const ref = sourceInfo(row.source).label || '';
     const peaks = row.matched != null && row.expected != null ? `${row.matched}/${row.expected}` : '';
     const lattice = row.lattice_scale != null ? latticePercent(row.lattice_scale) : '';
-    const rir = rirText(row.rir_weight_percent) ?? '';
+    const rir = (rirShown ? rirText(row.rir_weight_percent) : null) ?? '';
     const entry = sizes?.byPhase?.[row.name];
     const size = entry && Number.isFinite(Number(entry.median)) ? String(Math.round(Number(entry.median))) : '';
     return [row.formula || row.name || '', sg === '?' ? '' : sg, ref, peaks, lattice, rir, size];
   });
   return [header, ...rows].map(cells => cells.join('\t')).join('\n');
+}
+
+/** Scrolls `element` into view when it is not (at once when the system asks for reduced motion). */
+function revealElement(element, block = 'nearest') {
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  element?.scrollIntoView({ block, behavior: reduced ? 'auto' : 'smooth' });
 }
 
 /**
@@ -2615,7 +3143,6 @@ function identificationPhaseTableTsv(phases = [], sizes = null) {
  * that needs a fit (versions, editors, compare, exports) is absent.
  */
 function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
-  const [advanced] = useAdvancedTools();
   const [display, setDisplay] = React.useState({ kalpha2: false, smooth: 0 });
   const [tab, setTab] = React.useState('phases');
   const precomputedSizes = React.useMemo(() => normalizedScherrer(data), [data]);
@@ -2625,7 +3152,12 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   const [figureZoom, setFigureZoom] = React.useState(null);
   const [figureStyle, setFigureStyle] = useFigureStyle();
   const [helpOpen, setHelpOpen] = React.useState(false);
+  // The Peaks tab opens on Observed peaks filtered to the unassigned ones (a new value each click).
+  const [unassignedSignal, setUnassignedSignal] = React.useState(0);
   const plotRef = React.useRef(null);
+  const plotSectionRef = React.useRef(null);
+  const tabsRef = React.useRef(null);
+  const downloadTrigger = React.useRef(null);
   const review = useTaskReview(task_id);
   React.useEffect(() => {
     if (precomputedSizes !== null) return undefined;
@@ -2642,6 +3174,8 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   useKeyboardShortcuts(!figureOpen, keyContext, {
     reset: () => plotRef.current?.reset(),
     'fit-y': () => plotRef.current?.toggleFitY(),
+    zoom: action => plotRef.current?.zoomBy?.(action.factor),
+    pan: action => plotRef.current?.panBy?.(action.fraction),
     help: () => setHelpOpen(true),
     'close-help': () => setHelpOpen(false),
   });
@@ -2649,9 +3183,14 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
     setRefining(true);
     try {
       const body = await postJson(`/task/${task_id}/refine`, extra.length ? { extra_reference_ids: extra } : {});
-      window.location.href = `/task/?id=${body.wf_id}`;
+      // The new task opens in place; the toast, kept across the in-app navigation, says what was queued.
+      const listed = data.phases || [];
+      const alternatives = listed.flatMap(row => row.alternatives || []);
+      const names = [...listed.map(row => row.formula), ...extra.map(source => alternatives.find(other => other.source === source)?.formula ?? source)];
+      message.success(<FormulaText text={refineQueuedText(body.wf_id, names)} />);
+      navigate(`/task/?id=${body.wf_id}`);
     } catch (error) {
-      message.error(error.message || 'Failed to submit refinement.');
+      message.error(`Could not start the refinement: ${failureText(error)}`);
       setRefining(false);
     }
   };
@@ -2659,13 +3198,28 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   // One label per phase in every table of the page: formula, space group.
   const identLabel = name => { const row = phases.find(item => item.name === name); return row ? `${row.formula}, ${formatSpaceGroup(row.spacegroup_symbol, row.spacegroup)}` : null; };
   const status = peakStatusText(data.peak_counts);
+  const unassigned = unassignedPeaks(data.peak_counts);
+  // The Peaks tab lists them (Observed peaks, filtered to Unassigned): open it and bring it into view.
+  const showUnassigned = () => {
+    setTab('peaks');
+    setUnassignedSignal(n => n + 1);
+    requestAnimationFrame(() => revealElement(tabsRef.current, 'start'));
+  };
   const open = data.unexplained_peaks || [];
+  const rir = rirAmounts(phases, data.rir_complete);
+  // When every amount is withheld, only the server can name the phases without a usable line
+  // (`rir_missing`, already named as phases[].label).
+  const rirMissing = rir.missing.length ? rir.missing.map(row => row.label || row.formula) : (data.rir_missing || []);
+  // Refinements that can be opened; completed and in-progress ones are announced separately in the header.
   const refined = refinedTasks(data);
+  const pending = pendingRefinements(data);
+  const stopped = stoppedRefinement(data);
   const searchOpts = data.additional_search_options || {};
   const rangeParams = searchOpts.refinement_params || {};
   const excludedRanges = rangeParams.excluded_ranges || [];
   const twoThetaRange = rangeParams.wmin != null || rangeParams.wmax != null
     ? `${rangeParams.wmin ?? 'start'}–${rangeParams.wmax ?? 'end'}°` : 'Whole pattern';
+  const submitted = data.submitted_on || data.start_time;
   const copyIdentPhaseTable = async () => {
     const done = await copyText(identificationPhaseTableTsv(phases, sizes));
     if (done) message.success('Phase table copied (TSV).');
@@ -2677,102 +3231,139 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
     { key: 'figure', label: 'Figure…' },
     { key: 'pattern', label: 'Pattern data', children: patternFiles(display).map(file => ({
       key: `pattern:${file.key}`,
-      label: <a href={patternHref(URL, task_id, file.path, 'best')}>{file.key === 'fit' ? 'Pattern & background (CSV)' : file.label}</a>,
+      label: fileLink(patternHref(URL, task_id, file.path, 'best'), file.key === 'fit' ? 'Pattern & background (CSV)' : file.label),
     })) },
-    { key: 'peaks', label: <a href={`${URL}/task/${task_id}/peaks.csv?sel=best`}>Reference reflections (CSV)</a> },
-    { key: 'observed', label: <a href={`${URL}/task/${task_id}/observed-peaks.csv?sel=best`}>Observed peaks (CSV)</a> },
-    { key: 'rir', label: <a href={`${URL}/task/${task_id}/rir.csv?sel=best`}>RIR amounts (CSV)</a> },
+    { key: 'peaks', label: fileLink(`${URL}/task/${task_id}/peaks.csv?sel=best`, 'Reference reflections (CSV)') },
+    { key: 'observed', label: fileLink(`${URL}/task/${task_id}/observed-peaks.csv?sel=best`, 'Observed peaks (CSV)') },
+    { key: 'rir', label: fileLink(`${URL}/task/${task_id}/rir.csv?sel=best`, 'RIR amounts (CSV)') },
   ];
-  const onDownload = ({ key }) => {
-    if (key === 'report') downloadReport(task_id, undefined, 'bundle');
-    if (key === 'report-html') downloadReport(task_id, undefined, 'html');
+  // As the result page's Download menu: auto-save dirty lab notes before opening reports.
+  const onDownload = menuChoice(() => downloadTrigger.current, async ({ key }) => {
+    if (key === 'report' || key === 'report-html') {
+      if (review.dirty && !(await review.saveNotes())) return;
+      downloadReport(task_id, undefined, key === 'report' ? 'bundle' : 'html');
+    }
     if (key === 'figure') {
       setFigureZoom(plotRef.current?.getZoomRange?.() ?? null);
       setFigureOpen(true);
     }
-  };
+  });
   return <>
     <FigureExportDialog open={figureOpen} onClose={() => setFigureOpen(false)} mode="identification" zoomRange={figureZoom}
       style={figureStyle} onStyle={setFigureStyle}
-      hrefOf={style => withFigureParams(figureHref(URL, task_id, style.format, undefined, false, style.widthMm, style), style, figureZoom)} />
-    <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
+      interactive={{
+        endpoint: `${URL}/task/${task_id}/figure-interactive`,
+        bodyOf: (s, format, custom) => {
+          const chosenRange = s.range === 'zoom' ? figureZoom
+            : s.range === 'custom' ? s.customRange : null;
+          const bounds = Array.isArray(chosenRange) && chosenRange.length === 2
+            && chosenRange[0] != null && chosenRange[1] != null
+            && Number(chosenRange[1]) > Number(chosenRange[0])
+            ? { two_theta_min: Number(chosenRange[0]), two_theta_max: Number(chosenRange[1]) }
+            : {};
+          return {
+            format,
+            width_mm: s.widthMm,
+            dpi: s.dpi,
+            peaks: s.peaks,
+            names: s.names,
+            bars: s.bars,
+            ...bounds,
+            ...(custom ? { custom } : {}),
+          };
+        },
+      }}
+      hrefOf={style => withFigureParams(figureHref(URL, task_id, style.format, undefined, false, style.widthMm, style), style, figureZoom, style.customRange ?? null)} />
+    <ShortcutHelp identification wheelNeedsCtrl open={helpOpen} onClose={() => setHelpOpen(false)} />
     <TaskTitle taskId={task_id} name={data.sample || data.task_label} series={data.series} context={sampleList}>
       <Dropdown trigger={['click']} menu={{ items: downloads, onClick: onDownload }}>
-        <Button icon={<DownloadOutlined />}>Download <DownOutlined /></Button>
+        <Button ref={downloadTrigger} icon={<DownloadOutlined aria-hidden="true" />}>Download <DownOutlined aria-hidden="true" /></Button>
       </Dropdown>
       {/* Back to the Search-match workspace with this pattern: add or drop phases, then save again. */}
       <Tooltip title="Reopen in Search-match to edit phases (saves as new task)">
-        <Button href={`/?clone_task=${task_id}&search=1`}>Review matches</Button>
+        <GuardedLink as={Button} to={`/?clone_task=${task_id}&search=1`}>Review matches</GuardedLink>
       </Tooltip>
       {/* Once refined, the refinement is the next step; refining again stays possible but secondary. */}
-      {refined.length ? <Button type="primary" href={`/task/?id=${refined[refined.length - 1]}`}>{`Open refinement (Task ${refined[refined.length - 1]})`}</Button> : null}
+      {refined.length ? <GuardedLink as={Button} type="primary" to={`/task/?id=${refined[refined.length - 1]}`}>
+        {`Open refinement (Task ${refined[refined.length - 1]})`}</GuardedLink> : null}
       <Tooltip title={refined.length ? 'Submit another Rietveld refinement task' : 'Run Rietveld refinement as a new task (wt%, lattice, fit quality)'}>
         <Button type={refined.length ? 'default' : 'primary'} loading={refining} onClick={() => refine()}>{refined.length ? 'Refine again' : 'Refine with Rietveld'}</Button>
       </Tooltip>
       <TaskMoreMenu onDelete={onDelete} taskId={task_id} />
     </TaskTitle>
-    <Divider style={{ margin: '10px 0' }} />
     <div className="dara-ident-summary">
-      <Tag className="dara-ident-mode">Search-match</Tag>
+      <Tag className="dara-ident-mode">Identification</Tag>
+      <span className="dara-ident-open">{NOT_VERIFIED}</span>
       <span>{phasesFoundText(phases)}</span>
-      {status ? <span className={open.length ? 'dara-ident-open' : undefined}>{status}</span> : null}
-      {open.length ? <Popover trigger={['click', 'hover']} content={open.map(peak => `${Number(peak[0]).toFixed(2)}°`).join(', ')}>
-        <Button type="link" size="small" style={{ padding: 0 }} aria-label="2θ of the unexplained peaks">Show 2θ</Button></Popover> : null}
-      {refined.length ? <span>{'Refined with Rietveld: '}{refined.map((id, index) => <React.Fragment key={id}>{index ? ', ' : ''}<a href={`/task/?id=${id}`}>{`Task ${id}`}</a></React.Fragment>)}</span> : null}
+      {/* Counts what the Peaks tab lists; the review tone stays for peaks the search-match left unexplained. */}
+      {status ? <span className={open.length ? 'dara-ident-open' : undefined}>{status}{unassigned ? <>{' · '}
+        <Button type="link" size="small" onClick={showUnassigned}>{`${unassigned} unassigned`}</Button></> : null}</span> : null}
+      {refined.length ? <span className="dara-ident-agreement">
+        <PhaseAgreement taskId={task_id} otherKind="Rietveld" deps={refined.join()} fallbackIds={refined} />
+      </span> : null}
+      {pending.map(item => <span key={item.id}>{`Rietveld refinement ${item.text}: `}<GuardedLink to={`/task/?id=${item.id}`}>{`Task ${item.id}`}</GuardedLink></span>)}
+      {stopped ? <span>{'Refinement '}<GuardedLink to={`/task/?id=${stopped.id}`}>{`Task ${stopped.id}`}</GuardedLink>{` ${stopped.text}`}</span> : null}
     </div>
-    <section aria-label="Pattern and reference sticks" className="dara-inline-fit">
+    <section ref={plotSectionRef} aria-label="Pattern and reference sticks" className="dara-inline-fit">
       <RefinementPlot ref={plotRef} task_id={task_id} plot_id={null} title={data.task_label} excludedRanges={excludedRanges}
         identification display={display} onDisplayChange={setDisplay} />
     </section>
+    <div className="dara-ident-body">
+    <div ref={tabsRef}>
     <Tabs activeKey={tab} onChange={setTab}
       tabBarExtraContent={tab === 'phases' ? (
         <Tooltip title="Copy as TSV (phase, space group, RIR wt%, crystallite size)">
-          <Button size="small" icon={<CopyOutlined />} onClick={copyIdentPhaseTable}>Copy phase table</Button>
+          <Button size="small" icon={<CopyOutlined aria-hidden="true" />} onClick={copyIdentPhaseTable}>Copy phase table</Button>
         </Tooltip>
       ) : null}
       items={[
         { key: 'phases', label: 'Phases', children: <>
-          {refined.length ? <p className="dara-ident-summary dara-ident-status">
-            <PhaseAgreement taskId={task_id} otherKind="Rietveld" deps={refined.join()} />
-          </p> : null}
-          <div className="dara-fit-table"><IdentificationPhaseTable phases={phases} sizes={sizes} rirComplete={data.rir_complete} onTellApart={refine} busy={refining} /></div>
-          {advanced ? <RirSemiQuant taskId={task_id} sel="best" identification phaseLabel={identLabel} /> : null}
+          <IdentificationPhaseTable phases={phases} sizes={sizes} rir={rir} onTellApart={refine} busy={refining} />
+          {rir.withheld ? <p className="dara-ident-note"><FormulaText text={rirWithheldText(rirMissing)} /></p> : null}
+          <RirSemiQuant taskId={task_id} sel="best" identification phaseLabel={identLabel} />
         </> },
         { key: 'peaks', label: 'Peaks', children: <PeakListTab taskId={task_id} sel="best" active={tab === 'peaks'} identification
-          phaseLabel={identLabel} onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)} /> },
+          unassignedSignal={unassignedSignal}
+          phaseLabel={identLabel} onFocusTwoTheta={tt => { plotRef.current?.zoomTo?.(tt - 2, tt + 2); revealElement(plotSectionRef.current); }} /> },
       ]} />
+    </div>
     <div className="dara-task-footer-grid">
       <section aria-label="Lab notes" className="dara-panel">
-        <h3 style={{ margin: '0 0 10px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Lab notes</h3>
+        <h2 style={{ margin: '0 0 10px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Lab notes</h2>
         {review.error ? <Alert type="error" showIcon message={review.error} style={{ marginBottom: 8 }} /> : null}
-        <Input.TextArea aria-label="Lab notes" value={review.notes} maxLength={10000} showCount rows={3}
+        <Input.TextArea aria-label="Lab notes" value={review.notes} maxLength={10000}
+          showCount={{ formatter: ({ count, maxLength }) => (count >= 9000 ? `${count} / ${maxLength}` : '') }} rows={3}
           disabled={review.loading || !!review.error || review.saving} onChange={event => review.setNotes(event.target.value)}
           placeholder="Sample treatment, phase identification notes, remaining unexplained peaks…" />
         <Space wrap style={{ marginTop: 12 }}>
           <Tooltip title="Included in downloaded reports">
-            <Button type="primary" icon={<SaveOutlined />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty}
-              onClick={() => review.save(review.saved.selection ?? null)}>Save notes</Button>
+            <Button type="primary" icon={<SaveOutlined aria-hidden="true" />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty}
+              onClick={() => review.saveNotes()}>Save notes</Button>
           </Tooltip>
-          {review.dirty ? <Text type="warning">Unsaved changes</Text> : null}
+          {/* As the result page's Lab notes (ReviewPanel): the review tone, readable on white. */}
+          {review.dirty ? <Text style={{ color: 'var(--dara-review)' }}>Unsaved changes</Text> : null}
         </Space>
       </section>
       <section aria-label="Run and analysis settings" className="dara-panel">
-        <h3 style={{ margin: '0 0 10px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Run &amp; analysis settings</h3>
+        <h2 style={{ margin: '0 0 10px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Run &amp; analysis settings</h2>
         <Descriptions className="dara-details-list" column={1} size="small">
+          {/* The title names the sample: the measured file stays traceable here. */}
+          {data.sample && data.task_label && data.sample !== data.task_label ? <Descriptions.Item label="Pattern file">{data.task_label}</Descriptions.Item> : null}
           <Descriptions.Item label="Radiation">{searchOpts.wavelength || data.instrument_profile_details?.radiation || '—'}</Descriptions.Item>
           <Descriptions.Item label="Instrument">
             {data.instrument_profile_details ? <InstrumentText details={data.instrument_profile_details} /> : (searchOpts.instrument_profile || '—')}
           </Descriptions.Item>
           {(data.elements || []).length ? <Descriptions.Item label="Elements">{data.elements.join(', ')}</Descriptions.Item> : null}
-          <Descriptions.Item label="2θ range">{twoThetaRange}</Descriptions.Item>
-          {excludedRanges.length ? <Descriptions.Item label="Excluded 2θ">
+          {/* One span: the item is a flex box, which would drop the spaces around the dot. */}
+          <Descriptions.Item label="2θ range"><span>{twoThetaRange}{excludedRanges.length ? <>{' · '}
             <Tooltip title="Shaded in the plot; omitted from peak matching">
-              <span>{excludedRanges.map(([lo, hi]) => `${lo}–${hi}°`).join(', ')}</span>
-            </Tooltip>
-          </Descriptions.Item> : null}
-          {data.start_time ? <Descriptions.Item label="Run">{runText(data.start_time, data.runtime)}</Descriptions.Item> : null}
+              <span>{`excluded ${excludedRanges.map(([lo, hi]) => `${lo}–${hi}°`).join(', ')}`}</span>
+            </Tooltip></> : null}</span>
+          </Descriptions.Item>
+          {submitted ? <Descriptions.Item label="Submitted">{runText(submitted, null)}</Descriptions.Item> : null}
         </Descriptions>
       </section>
+    </div>
     </div>
   </>;
 }
@@ -2786,45 +3377,80 @@ function TaskPage({ location }) {
   const task_id = mounted ? new URLSearchParams(location.search).get('id') : null;
   const sampleList = useSampleList(task_id);
   const [error, setError] = React.useState("");
+  const [loadFailure, setLoadFailure] = React.useState(''); // the task could not be loaded: what to say
+  const [attempt, setAttempt] = React.useState(0); // "Try again" after a failed load
 
-  const [data, setData] = React.useState(undefined);
+  // The loaded result and the task it belongs to: after an in-app move to another task the old result
+  // is never rendered with the new id (its parts would ask the server about the new task with the old
+  // task's fits and versions).
+  const [loaded, setLoaded] = React.useState({ id: null, data: undefined });
+  const data = loaded.id === task_id ? loaded.data : undefined;
   const [statusRevision, setStatusRevision] = React.useState('');
   const handleStatusChange = React.useCallback(status => setStatusRevision(status), []);
   const deleteTask = () => {
-    Modal.confirm({
+    const content = 'This permanently removes the stored result.';
+    let busy = false;
+    // antd keeps the dialog open on a rejected promise but says nothing (and logs it): the dialog
+    // runs the request itself, says why it failed and stays open.
+    const dialog = Modal.confirm({
       title: `Delete task ${task_id}?`,
-      content: 'This permanently removes the stored result.',
+      content,
       okText: 'Delete',
       okButtonProps: { danger: true },
       cancelText: 'Cancel',
-      async onOk() {
-        const response = await fetch(`${URL}/task/${task_id}`, { method: 'DELETE' });
-        if (!response.ok) {
-          const body = await response.json();
-          throw new Error(body.detail || 'Failed to delete task.');
-        }
-        window.location.href = resultsHref(sampleList);
+      autoFocusButton: 'cancel',
+      onOk: close => {
+        if (busy) return;
+        busy = true;
+        dialog.update({ okButtonProps: { danger: true, loading: true } });
+        fetch(`${URL}/task/${task_id}`, { method: 'DELETE' })
+          .then(async response => {
+            // Already gone (deleted in another window): the result is not there any more either.
+            if (response.ok || response.status === 404) {
+              close();
+              navigate(resultsHref(sampleList));
+              return;
+            }
+            const body = await response.json().catch(() => ({}));
+            throw new Error(typeof body.detail === 'string' ? body.detail : '');
+          })
+          .catch(failed => {
+            busy = false;
+            dialog.update({ okButtonProps: { danger: true, loading: false }, content: <>
+              <p>{content}</p>
+              <Alert type="error" showIcon message={`Could not delete: ${failureText(failed)}`} />
+            </> });
+          });
       },
     });
   };
   const loadedId = React.useRef(null);
   React.useEffect(() => {
     if (!mounted) return undefined;
-    // Another task (sample navigation): the previous one's result must not stay on screen.
-    if (loadedId.current !== task_id) { loadedId.current = task_id; setData(undefined); setError(''); }
-    if (!/^\d+$/.test(task_id || '')) { setError(task_id ? `Task ${task_id} not found` : ''); setData(null); return undefined; }
+    // Another task (sample navigation): the previous one's messages must not stay on screen.
+    if (loadedId.current !== task_id) { loadedId.current = task_id; setError(''); setLoadFailure(''); }
+    if (!/^\d+$/.test(task_id || '')) { setError(task_id ? `"${task_id}" is not a task number.` : ''); setLoaded({ id: task_id, data: null }); return undefined; }
     let cancelled = false;
     fetch(`${URL}/task/${task_id}`)
       .then(async response => {
         if (response.ok) return response.json();
         const body = await response.json().catch(() => ({}));
         // FastAPI validation errors carry a list; only a string detail is shown.
-        throw new Error(typeof body.detail === 'string' ? body.detail : `Request failed (HTTP ${response.status})`);
+        const detail = typeof body.detail === 'string' ? body.detail : '';
+        // The server's answer about the task itself (gone, or no stored result) is said as such; any
+        // other answer, like no answer at all, is a load that failed and can be tried again.
+        throw Object.assign(new Error(detail || (response.status === 404 ? `Task ${task_id} not found` : '')),
+          { answered: response.status === 404 || /^No search result/i.test(detail) });
       })
-      .then(body => { if (!cancelled) { rememberDisplayFormulas(body?.display_formulas); setData(body); } })
-      .catch(e => { if (!cancelled) { setError(e.message || 'Failed to load task.'); setData(null); } });
+      .then(body => { if (!cancelled) { rememberDisplayFormulas(body?.display_formulas); setLoadFailure(''); setLoaded({ id: task_id, data: body }); } })
+      .catch(e => {
+        if (cancelled) return;
+        setError(e.answered ? e.message : '');
+        setLoadFailure(e.answered ? '' : failureText(e, 'The DARA server could not send this task. Try again.'));
+        setLoaded({ id: task_id, data: null });
+      });
     return () => { cancelled = true; };
-  }, [mounted, task_id, statusRevision]);
+  }, [mounted, task_id, statusRevision, attempt]);
 
   // Trace hints are simulated in the background after the first load; poll the task summary
   // (every 3 s, for at most 60 s) until the server reports no pending hints.
@@ -2843,7 +3469,7 @@ function TaskPage({ location }) {
           if (response.ok) {
             const next = await response.json();
             if (cancelled) return;
-            if (next && next.status === 'COMPLETED') { rememberDisplayFormulas(next.display_formulas); setData(next); }
+            if (next && next.status === 'COMPLETED') { rememberDisplayFormulas(next.display_formulas); setLoaded({ id: task_id, data: next }); }
             more = hintsPending(next);
           }
         } catch (_) { /* keep the current data; try again until the time is up */ }
@@ -2863,12 +3489,13 @@ function TaskPage({ location }) {
       <Container>
         {/* A finished task carries its own header with the actions (TaskDetail). */}
         {data && data.status === 'COMPLETED' && !noResult ? null : task_id ? <TaskTitle taskId={task_id} name={name} series={data?.series} context={sampleList}>
-          {data && !noResult && !['FIZZLED', 'READY', 'RUNNING', 'CANCELLING'].includes(data.status) ? <Button href={`/?clone_task=${task_id}`}>Rerun</Button> : null}
+          {data && !noResult && !['FIZZLED', 'READY', 'RUNNING', 'CANCELLING'].includes(data.status) ? <Button href={`/?clone_task=${task_id}`}>Rerun…</Button> : null}
           {data && !['READY','RUNNING','CANCELLING'].includes(data.status) ? <TaskMoreMenu onDelete={deleteTask} /> : null}
         </TaskTitle> : null}
         {data && data.status !== 'COMPLETED' ? <TaskProgress taskId={task_id} onStatusChange={handleStatusChange} queuePosition={data.queue_position ?? null} /> : null}
         {
-          data === null || noResult ? <TaskUnavailable taskId={task_id} reason={noResult ? data.message : error} data={noResult ? data : null} context={sampleList} /> : <></>
+          data === null || noResult ? <TaskUnavailable taskId={task_id} reason={noResult ? data.message : error} data={noResult ? data : null} context={sampleList}
+            failure={noResult ? '' : loadFailure} onRetry={() => { setLoaded({ id: task_id, data: undefined }); setLoadFailure(''); setAttempt(n => n + 1); }} /> : <></>
         }
         {
           data === undefined ? <SpinContainer><Spin size='large' tip={task_id ? `Loading task ${task_id}…` : 'Loading…'}></Spin></SpinContainer> : <></> 

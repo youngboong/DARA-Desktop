@@ -41,6 +41,7 @@ async def register_profile(
 ):
     if not label.strip() or not geometry.strip() or not radiation.strip():
         raise HTTPException(400, "Label, measurement geometry and radiation are required.")
+    _refuse_existing_label(label)
     if verified and (not verified_by.strip() or not notes.strip()):
         raise HTTPException(400, "Record the verifier and calibration/standard evidence before marking a profile verified.")
     files = {}
@@ -54,6 +55,17 @@ async def register_profile(
             raise HTTPException(400, "Profile files must be nonempty and at most 8 MB each.")
         files[extension] = content
     return _store(label, geometry, radiation, notes, verified, verified_by, files)
+
+
+def _refuse_existing_label(label):
+    """409 for the label of a profile registered earlier: the profile list could not tell the two apart.
+
+    Called by the two registration routes, not by ``_store``: a calibration stores a derived
+    label, and refusing that one would discard the finished fit.
+    """
+    label = label.strip()
+    if any(item.get("label") == label for item in instrument_profiles.registered_profiles().values()):
+        raise HTTPException(409, f'A profile named "{label}" already exists.')
 
 
 def _store(label, geometry, radiation, notes, verified, verified_by, files, extra=None):
@@ -108,6 +120,7 @@ async def build_profile(setup: InstrumentSetup):
     """Register a profile computed from the instrument settings (Fundamental Parameters, then BGMN MAKEGEQ)."""
     if not setup.label.strip() or not setup.radiation.strip():
         raise HTTPException(400, "Profile name and radiation are required.")
+    _refuse_existing_label(setup.label)
     if setup.divergence_distance >= setup.radius:
         raise HTTPException(400, "The divergence slit must sit between the tube and the sample (distance < radius).")
     if setup.divergence == "fixed" and not setup.divergence_angle:
@@ -200,8 +213,11 @@ def _run_calibration(job, device, start_geq, pattern_path, base):
             curve = _measure_curve(load_pattern(pattern_path), pattern_path.name, job["standard"], job["wavelength"])
         except Exception as error:  # noqa: BLE001
             curve = {"usable": False, "reason": f"FWHM curve failed: {error}"[:300]}
-        day = datetime.now(timezone.utc).date().isoformat()
-        suffix = f", calibrated ({job['standard']}, {day})"
+        now = datetime.now().astimezone()  # local: the label and the report's date are the analyst's day
+        day = now.date().isoformat()
+        # time to the minute: two calibrations of one profile on one day get two labels
+        # shortcut: unique while calibrations run one at a time and take over a minute; add seconds if not
+        suffix = f", calibrated ({job['standard']}, {now:%Y-%m-%d %H:%M})"
         calibration = {"standard": job["standard"], "pattern": pattern_path.name, "source_profile": job["profile"],
                        "detw": round(fit["detw"], 5), "detw_start": fit["detw_start"],
                        "soller_factor": None if fit["soller_factor"] is None else round(fit["soller_factor"], 4),

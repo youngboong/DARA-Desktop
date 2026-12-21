@@ -14,9 +14,11 @@ import { canonicalSelection } from '../src/dara/server/ui/src/components/version
   assert.equal(canonicalSelection(0, [], final), 0);
 }
 
-// T9: the strongest reflection keeps its hkl label even when the top cannot rise enough for it.
+// T9: the strongest reflection's label sits above its peak inside the frame; where the top cannot rise
+// enough for it (at most 40 % of the pattern for the strongest peak in view), it is left out rather than hung beside the peak.
 {
   const { buildRefinementView } = await import('../src/dara/server/ui/src/components/refinementPlotState.mjs');
+  const { HKL_STRONGEST_ROOM_SHARE } = await import('../src/dara/server/ui/src/components/plotLabels.mjs');
   const xs = Array.from({ length: 401 }, (_, i) => 10 + i * 0.1);
   const plot = {
     data: [
@@ -25,10 +27,19 @@ import { canonicalSelection } from '../src/dara/server/ui/src/components/version
     ],
     layout: { xaxis: { range: [10, 50] }, yaxis: { range: [0, 1000] }, margin: { l: 60, r: 24, t: 10, b: 40 } },
   };
-  const view = buildRefinementView(plot, { hklLabels: true, plotHeight: 120, plotWidth: 800 });
+  const view = buildRefinementView(plot, { hklLabels: true, plotHeight: 600, plotWidth: 800 });
   const label = (view.layout.annotations || []).find(item => item.text === '(100)');
   assert.ok(label, 'the strongest peak is labelled');
-  assert.ok(label.y <= view.layout.yaxis.range[1], 'inside the frame');
+  assert.ok(label.y <= view.layout.yaxis.range[1] && label.xshift === undefined, 'above its peak, inside the frame');
+  const short = buildRefinementView(plot, { hklLabels: true, plotHeight: 250, plotWidth: 800 });
+  const [, plain] = buildRefinementView(plot, { plotHeight: 250, plotWidth: 800 }).layout.yaxis.range;
+  const [bottom, raised] = short.layout.yaxis.range;
+  assert.ok((short.layout.annotations || []).some(item => item.text === '(100)'), 'more than 12 % of room, within 40 %: kept');
+  assert.ok((raised - plain) / (raised - bottom) > 0.12 && (raised - plain) / (raised - bottom) <= HKL_STRONGEST_ROOM_SHARE, String(raised));
+  const cramped = { ...plot, layout: { ...plot.layout, yaxis: { range: [0, 1000], domain: [0.36, 1] }, xaxis2: { range: [10, 50], matches: 'x' }, yaxis2: { domain: [0, 0.2] }, margin: { l: 60, r: 24, t: 40, b: 40 } } };
+  const low = buildRefinementView(cramped, { hklLabels: true, plotHeight: 160, plotWidth: 800 });
+  assert.ok(!(low.layout.annotations || []).some(item => item.text === '(100)'), 'no room: left out');
+  assert.deepEqual(low.layout.yaxis.range, buildRefinementView(cramped, { plotHeight: 160, plotWidth: 800 }).layout.yaxis.range, 'the pattern keeps its scale');
 }
 
 // T14: an excluded interval outside the pattern or inverted is named, not silently refused.
@@ -60,6 +71,18 @@ import { canonicalSelection } from '../src/dara/server/ui/src/components/version
     { name: 'TiO2', meta: 'reference-sticks', legendgroup: 'T', x: [30, 30, 30], y: [10, 420, null], customdata: [[1, 0, 1, 1], [1, 0, 1, 1], [1, 0, 1, 1]] },
   ] };
   assert.equal(buildRefinementView(plot).layout.xaxis.title.text, '2θ (°)');
+  // With its stick panel on a shared 2θ axis (xaxis2 matching x) the tick numbers are drawn once, under the
+  // sticks, as on a Rietveld fit: the pattern loses its own and comes down into their room.
+  const panels = { layout: { xaxis: { range: [20, 60], title: { text: '' } }, yaxis: { domain: [0.242, 1] },
+    xaxis2: { range: [20, 60], matches: 'x', anchor: 'y2', title: { text: '2θ (°)' } }, yaxis2: { domain: [0, 0.182], range: [0, 1.7] } },
+  data: [plot.data[0], { ...plot.data[1], xaxis: 'x2', yaxis: 'y2', y: [0, 1, null] }] };
+  const shared = buildRefinementView(panels, { plotHeight: 720 }).layout;
+  assert.equal(shared.xaxis.showticklabels, false);
+  assert.equal(shared.xaxis2.title.text, '2θ (°)', 'the title stays under the sticks');
+  assert.ok(shared.yaxis.domain[0] < 0.242 && shared.yaxis.domain[0] > 0.182, shared.yaxis.domain.join());
+  // A stick panel on an axis of its own keeps both sets of tick numbers.
+  const own = { layout: { ...panels.layout, xaxis2: { ...panels.layout.xaxis2, matches: undefined } }, data: panels.data };
+  assert.equal(buildRefinementView(own, { plotHeight: 720 }).layout.xaxis.showticklabels, true);
 }
 
 // T21: d-axis ticks keep round values (no 3.42 between 4 and 3) unless zoomed in.
@@ -92,9 +115,9 @@ import { canonicalSelection } from '../src/dara/server/ui/src/components/version
   assert.ok(taskSrc.includes('identificationPhaseTableTsv'), 'Identification Copy phase table TSV present');
   // High #9 & #12: No destroyInactiveTabPane on task Tabs, PeakListTab zoom handler, unified FigureExportDialog.
   assert.ok(!taskSrc.includes('destroyInactiveTabPane'), 'Tabs preserve state without destroyInactiveTabPane');
-  assert.ok(taskSrc.includes('onFocusTwoTheta={tt => plotRef.current?.zoomTo?.(tt - 2, tt + 2)}'), 'PeakListTab zooms plot');
+  assert.ok(taskSrc.includes('onFocusTwoTheta={tt => { plotRef.current?.zoomTo?.(tt - 2, tt + 2); revealElement(plotSectionRef.current); }}'), 'PeakListTab zooms plot and brings it into view');
   assert.ok(taskSrc.includes('mode="rietveld"'), 'Rietveld wired to FigureExportDialog');
   assert.ok(dialogSrc.includes("mode === 'rietveld'") && dialogSrc.includes('Current zoom ('), 'FigureExportDialog supports rietveld and zoom bounds');
   assert.ok(confSrc.includes('onFigure = null') && confSrc.includes("label: 'Figure…'"), 'DownloadMenu supports onFigure dialog callback');
-  assert.ok(versionsSrc.includes('savedHkl()') && versionsSrc.includes('if (!polling) return undefined;'), 'VersionsPanel forwards hkl and gates polling');
+  assert.ok(versionsSrc.includes('figureHkl()') && versionsSrc.includes('if (!polling) return undefined;'), 'VersionsPanel forwards the Figure dialog\'s hkl choice and gates polling');
 }

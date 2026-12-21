@@ -130,11 +130,11 @@ def phase_status(
     if "GEWICHT" not in undefined and parsed.get("GEWICHT") is None and not le_bail:
         failed_keys.insert(0, "GEWICHT")
     if failed_keys:
-        return {
+        return {  # the page and the report show the message: the engine's variable names stay in "undefined"
             "level": "failed",
             "codes": [],
             "undefined": undefined,
-            "message": f"Refinement failed ({', '.join(failed_keys)} undefined).",
+            "message": "The fit could not determine some parameters of this phase.",
         }
 
     pieces: dict[str, str] = {}
@@ -148,15 +148,14 @@ def phase_status(
     b1, _ = _value_esd(parsed.get("B1"))
     grain_undefined = any(key.startswith("GrainSize") for key in undefined)
     if b1 == 0 and ("k1" in undefined or grain_undefined):
-        what = "k1" if "k1" in undefined else "GrainSize"
-        pieces["size_not_resolvable"] = f"size broadening refined to zero ({what} undefined)"
+        pieces["size_not_resolvable"] = "size broadening refined to zero"
 
     at_limit_profile = []
-    for key, spec in (("B1", b1_spec), ("k2", k2_spec)):
+    for key, spec, plain in (("B1", b1_spec, "size broadening"), ("k2", k2_spec, "strain broadening")):
         fixed, _, upper = _window(spec)
         value, esd = _value_esd(parsed.get(key))
         if not fixed and value is not None and esd is None and _close(value, upper):
-            at_limit_profile.append(key)
+            at_limit_profile.append(plain)
     if at_limit_profile:
         pieces["profile_at_limit"] = f"{' and '.join(at_limit_profile)} at the refinement limit"
 
@@ -241,7 +240,7 @@ def size_strain(
         and k1_esd is None
         and _close(k1, 1.0 if k1_upper is None else k1_upper)
     ):
-        limit = "Size assumes the upper limit of the size-distribution parameter (k1 = 1)."
+        limit = "Size assumes the upper limit of the size-distribution parameter."
         note = f"{note} {limit}" if note else limit
 
     def raw(key):

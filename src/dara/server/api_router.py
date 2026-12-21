@@ -81,6 +81,34 @@ from dara.server.utils import (
     not_completed_detail,
     safe_download_stem,
 )
+try:
+    from dara.server.utils import default_user, resolve_user
+except ImportError:  # concurrent build fallback until dara.server.utils provides them
+    def default_user() -> str:
+        from dara.server import utils as _utils
+
+        fn = getattr(_utils, "default_user", None)
+        if fn is not None:
+            return fn()
+        import getpass
+
+        for key in ("USERNAME", "USER", "LOGNAME"):
+            value = (os.environ.get(key) or "").strip()
+            if value:
+                return value
+        try:
+            return (getpass.getuser() or "").strip() or "unknown"
+        except Exception:
+            return "unknown"
+
+    def resolve_user(user: str | None = "") -> str:
+        from dara.server import utils as _utils
+
+        fn = getattr(_utils, "resolve_user", None)
+        if fn is not None:
+            return fn(user)
+        cleaned = (user or "").strip()
+        return cleaned or default_user()
 from dara.server.worker import (
     add_job_to_queue,
 )
@@ -89,6 +117,7 @@ from dara.utils import (
     get_compositional_clusters,
     get_head_of_compositional_cluster,
     parse_refinement_param,
+    standardized_lattice,
 )
 from dara.xrd import (
     SUPPORTED_PATTERN_EXTENSIONS,
@@ -408,7 +437,7 @@ def _add_status_fields(entry, refinement, name, index, extra, spec, b1_spec, ref
         reference = next((cif for cif in references or [] if cif_stem(cif) == name), None)
         if reference is not None:
             try:
-                cell = reference.to_structure().lattice
+                cell = standardized_lattice(reference.to_structure())  # the cell BGMN held
                 for key, value in zip(("a", "b", "c", "alpha", "beta", "gamma"), (*cell.abc, *cell.angles)):
                     if key not in lattice:
                         lattice[key] = {
@@ -492,8 +521,8 @@ def _phase_refinement_details(
     ``b1_spec``: optional ``phase name -> b1 spec`` callable used for the
     ``crystallite_size_status`` of each phase (see ``crystallite_size_status``).
     ``spec``: optional ``(phase name, key) -> spec`` callable (``_phase_spec_resolver``) for the
-    refinement status and size/strain; ``references``: reference CIFs (``Cif``) whose lattice
-    fills a phase refined with a fixed lattice (state ``fixed_reference``).
+    refinement status and size/strain; ``references``: reference CIFs (``Cif``) whose conventional
+    cell fills a phase refined with a fixed lattice (state ``fixed_reference``).
     """
     from dara.result import le_bail_phases
 
@@ -918,6 +947,45 @@ def formula_elements(formulas) -> list[str]:
     )
 
 
+def refuse_non_elements(entries) -> None:
+    """``HTTPException(400)`` naming the first precursor entry with a symbol that is not an element.
+
+    pymatgen reads the "Mm" of a mistyped "MmO" as a dummy species, and Materials Project then
+    answers with every AB compound. Runs before the amounts, which need each molar mass.
+    """
+    for entry in entries:
+        try:
+            formula = mass_balance_module.parse_precursor_entry(entry)["formula"]
+        except ValueError:
+            continue  # a malformed amount: split_precursor_entries reports it
+        for symbol in re.findall(r"[A-Z][a-z]*", formula):
+            if not Element.is_valid_symbol(symbol):
+                raise HTTPException(status_code=400, detail=f"{formula}: {symbol} is not an element.")
+        stray = re.search(r"(?:^|[^A-Za-z])([a-z]+)", formula)
+        if stray:
+            raise HTTPException(status_code=400, detail=f"{formula}: {stray.group(1)} is not an element.")
+
+
+@router.get("/health")
+async def health():
+    """Lightweight readiness probe for CLI/automation clients (exempt from API token auth)."""
+    import importlib.metadata
+
+    from dara.server import app as server_app
+
+    try:
+        version = importlib.metadata.version("dara-xrd")
+    except importlib.metadata.PackageNotFoundError:
+        version = "unknown"
+    worker = getattr(server_app, "_worker_process", None)
+    return {
+        "status": "ok",
+        "version": version,
+        "worker_alive": bool(worker is not None and worker.is_alive()),
+        "auth_enabled": bool((os.environ.get("DARA_API_TOKEN") or "").strip()),
+    }
+
+
 @router.get("/instrument-profiles")
 async def instrument_profiles():
     """Return the instrument profiles actually bundled with this server."""
@@ -937,7 +1005,13 @@ async def instrument_profiles():
         except (OSError, ValueError):
             continue
     # fwhm_curves: {profile: summary} of the instrument FWHM curves measured from a standard
-    return {"profiles": profiles, "details": custom, "calibratable": calibratable, "fwhm_curves": stored_fwhm_curves()}
+    return {
+        "profiles": profiles,
+        "details": custom,
+        "calibratable": calibratable,
+        "fwhm_curves": stored_fwhm_curves(),
+        "default_user": default_user(),
+    }
 
 
 @router.post("/pattern/inspect")
@@ -986,12 +1060,29 @@ async def inspect_pattern(pattern_file: Annotated[UploadFile, File()]):
         "profile_suggestion": suggestion,
         "recommended_wavelength": metadata.get("radiation"),
         "filename_chemistry": suggest_filename_chemistry(filename),
+        "temperature_c": filename_temperature_c(filename),
         "intensity_unit": intensity_unit,
         "load_warnings": load_warnings,
         "quality_checks": quality_checks,
         "quality_stats": quality_stats,
         "preview": pattern_preview(pattern.angles, pattern.intensities),
     }
+
+
+def filename_temperature_c(filename: str) -> float | None:
+    """Temperature (°C) a file name gives, token by token as the series parser reads it:
+    ``Cr2O3-2MnO_1100C_60min.xrdml`` gives 1100.0, ``…_1073K`` 799.9. ``None`` when no token is a
+    temperature or two tokens give different ones."""
+    from dara.series import _tokens, parse_variable_token
+
+    found = set()
+    for token in _tokens(filename):
+        parsed = parse_variable_token(token)
+        if parsed is not None and parsed["unit"] == "°C":
+            found.add(parsed["value"])
+        elif parsed is not None and parsed["unit"] == "K":
+            found.add(round(parsed["value"] - 273.15 + 1e-9, 1))  # + 1e-9: a .x5 tie rounds up (799.85 -> 799.9)
+    return found.pop() if len(found) == 1 else None
 
 
 PREVIEW_POINTS = 2000
@@ -1250,6 +1341,11 @@ def parse_internal_standard(value) -> dict | None:
         data = json.loads(value) if isinstance(value, str) else dict(value)
         formula = str(data["formula"]).strip()
         weight = float(data["wt_percent"])
+    except Exception:  # noqa: BLE001 - any malformed input gets the one message
+        raise HTTPException(status_code=400, detail=INTERNAL_STANDARD_ERROR) from None
+    if formula:
+        refuse_non_elements([formula])
+    try:
         for element in Composition(formula).elements:
             Element(str(element))  # a dummy species such as "Xx" is no element
         if not formula or not 0 < weight < 100:  # NaN fails the comparison too
@@ -1407,6 +1503,7 @@ def build_submission_job(
         # Optional amounts ("2 TiO2", "TiO2:0.2g") feed only the mass-balance check;
         # every existing consumer keeps receiving plain formulas.
         precursor_input = list(precursor_formulas)
+        refuse_non_elements(precursor_formulas)
         try:
             precursor_formulas, precursor_amounts = split_precursor_entries(precursor_formulas)
         except ValueError as exc:
@@ -1428,19 +1525,19 @@ def build_submission_job(
                     detail=f"Unknown reference library CIF: {exc.args[0]}",
                 )
 
-        try:
-            [Composition(p) for p in precursor_formulas]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid precursor formulas")
+        for p in precursor_formulas:
+            try:
+                Composition(p)
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"{p}: not a chemical formula.") from None
         if analysis_mode == "known_mixture":  # the 12-phase limit counts distinct formulas
             precursor_formulas = known_phases.distinct_formulas(precursor_formulas)
         elements = element_symbols(elements)
-        must_elements_list = element_symbols(must_elements_list) if must_elements_list else []
-        if must_elements_list:
-            elements = sorted({*elements, *must_elements_list})
-
         if not elements and precursor_formulas:
             elements = formula_elements(precursor_formulas)
+        must_elements_list = element_symbols(must_elements_list) if must_elements_list else []
+        if must_elements_list:  # after the formulas' elements: a required element never narrows the search to itself
+            elements = sorted({*elements, *must_elements_list})
 
         if analysis_mode in {"reaction", "known_mixture"} and not precursor_formulas:
             raise HTTPException(
@@ -1577,7 +1674,7 @@ def build_submission_job(
             if not use_mp:
                 raise HTTPException(
                     status_code=400,
-                    detail="Reaction mode requires Materials Project",
+                    detail="Reaction check requires Materials Project.",
                 )
             if temperature < 27 or temperature > 1727:
                 raise HTTPException(
@@ -1640,7 +1737,7 @@ def build_submission_job(
 
 @router.post("/submit")
 async def submit(
-    user: Annotated[str, Form()],
+    user: Annotated[str, Form()] = "",
     pattern_file: Annotated[UploadFile | None, File()] = None,
     source_task_id: Annotated[int | None, Form()] = None,
     precursor_formulas: Annotated[str, Form()] = "[]",
@@ -1781,7 +1878,7 @@ async def submit(
             target_purity_pct=target_purity_pct,
             auto_adopt_high=auto_adopt_high,
         )
-        job_index = add_job_to_queue(job, user=user)
+        job_index = add_job_to_queue(job, user=resolve_user(user))
         return {
             "message": "submitted",
             "wf_id": job_index,
@@ -2035,11 +2132,16 @@ async def _estimate_submission(request: EstimateRequest) -> dict:
         if isinstance(request.elements, (list, tuple))
         else _parse_string_list(request.elements)
     )
+    refuse_non_elements(precursors)
     try:
         precursors, _ = split_precursor_entries(precursors)
-        [Composition(p) for p in precursors]
     except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid precursor formulas")
+        raise HTTPException(status_code=400, detail="Invalid precursor formulas") from None
+    for p in precursors:
+        try:
+            Composition(p)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"{p}: not a chemical formula.") from None
     elements = element_symbols(elements)
     if not elements and precursors:
         elements = formula_elements(precursors)
@@ -2156,7 +2258,8 @@ async def _estimate_submission(request: EstimateRequest) -> dict:
     level = _runtime_level(runtime["expected_s"] if runtime else None)
 
     suggestions = []
-    if level in {"long", "very_long"} and request.use_mp and request.max_mp_structures > 50:
+    # only when it can shorten this run: Materials Project answered and gave more than the proposed 50
+    if level in {"long", "very_long"} and mp_status == "ok" and len(mp_rows) > 50:
         suggestions.append(
             "Lower 'Maximum MP structures' (for example to 50) to reduce the number of candidates."
         )
@@ -2357,6 +2460,8 @@ async def _result(task_id: int):
         }
 
     if job["status"] == "FIZZLED":
+        from dara.server.retry_router import remedy_settings
+
         def _stamp(key):
             value = job.get(key)
             if value is None:
@@ -2372,7 +2477,8 @@ async def _result(task_id: int):
             "start_time": _stamp("start_time"),
             "end_time": _stamp("end_time"),
             "error_tb": job.get("error"),
-            "error_summary": summarize_failure(job.get("error")),
+            # a remedy only when the task's own settings leave it something to change (as /retry-plan)
+            "error_summary": summarize_failure(job.get("error"), remedy_settings(job)),
         }
 
     from dara.server import quick_refine
@@ -2403,17 +2509,10 @@ async def _result(task_id: int):
     return payload
 
 
-@router.get("/task/{task_id}/summary.json")
-async def task_machine_summary(task_id: int):
-    """Flat, machine-readable summary JSON for automated SDL decision loops."""
+async def _machine_summary_for_record(job: dict, *, allow_missing_result: bool = False) -> dict:
     from dara.server import quick_refine
     from dara.server.automation_summary import build_machine_summary
     from dara.server.identification_router import identification_payload, is_identification
-
-    with get_worker_store() as worker_store:
-        job = worker_store.query_one({"index": task_id})
-    if job is None:
-        raise HTTPException(status_code=404, detail="Task not found")
 
     if job.get("status") != "COMPLETED":
         return build_machine_summary(job)
@@ -2423,6 +2522,8 @@ async def task_machine_summary(task_id: int):
         with get_result_store() as result_store:
             stored = result_store.query_one({"uuid": job["uuid"]})
         if stored is None:
+            if allow_missing_result:
+                return build_machine_summary(job)
             raise HTTPException(status_code=404, detail="Task result not found")
         doc = await asyncio.to_thread(MontyDecoder().process_decoded, stored["output"])
         doc = quick_refine._DOCUMENTS.get(job["uuid"], None, doc)
@@ -2435,6 +2536,17 @@ async def task_machine_summary(task_id: int):
     return build_machine_summary(job, document=doc, rietveld_summary=riet_summary)
 
 
+@router.get("/task/{task_id}/summary.json")
+async def task_machine_summary(task_id: int):
+    """Flat, machine-readable summary JSON for automated SDL decision loops."""
+    with get_worker_store() as worker_store:
+        job = worker_store.query_one({"index": task_id})
+    if job is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    return await _machine_summary_for_record(job, allow_missing_result=False)
+
+
 _EXTERNAL_LOOKUP_FIELDS = [
     "index", "uuid", "status", "submitted_time", "start_time", "end_time", "summary",
     "review", "error", "external_id", "idempotency_key", "escalated_to_task_id",
@@ -2444,7 +2556,7 @@ _EXTERNAL_LOOKUP_FIELDS = [
 
 @router.get("/tasks/by-external-id/{external_id}")
 async def tasks_by_external_id(external_id: str):
-    """Look up tasks tagged with ``external_id`` and return lightweight machine summaries."""
+    """Look up tasks tagged with ``external_id`` and return machine summaries matching `/summary.json`."""
     from dara.server.automation_summary import build_machine_summary
 
     cleaned = (external_id or "").strip()
@@ -2458,9 +2570,17 @@ async def tasks_by_external_id(external_id: str):
             )
         )
     records.sort(key=lambda rec: rec.get("index") or 0)
+    tasks = []
+    for rec in records:
+        if rec.get("status") == "COMPLETED" and rec.get("index") is not None:
+            with get_worker_store() as worker_store:
+                full_rec = worker_store.query_one({"index": rec["index"]}) or rec
+            tasks.append(await _machine_summary_for_record(full_rec, allow_missing_result=True))
+        else:
+            tasks.append(build_machine_summary(rec))
     return {
         "external_id": cleaned,
-        "tasks": [build_machine_summary(rec) for rec in records],
+        "tasks": tasks,
     }
 
 
@@ -2531,7 +2651,8 @@ def enrich_version_summary(task: dict, document, record: dict, summary):
     """Stored version summary plus the round-2026-11 fields it was saved without.
 
     A summary saved before the refinement status, size/strain, lattice states and weight flags
-    existed is recomputed from the stored refinement (the stored record is not changed).
+    existed, or one with a lattice held at the reference values (state ``fixed_reference``),
+    is recomputed from the stored refinement (the stored record is not changed).
     Candidates referenced by its confidence are numbered as on the task page.
     """
     from dara.server.versions import renumber_version_confidence
@@ -2541,10 +2662,15 @@ def enrich_version_summary(task: dict, document, record: dict, summary):
     confidence = summary.get("confidence") if isinstance(summary, dict) else None
     # verdicts stored before the current phase-identity rule (confidence SCHEMA) are judged again
     stale_verdicts = isinstance(confidence, dict) and confidence.get("schema", 0) < confidence_module.SCHEMA
-    # stored before the preferred-orientation model of a stored result was read (SPHAR name lost)
+    # stored before the preferred-orientation model of a stored result was read (SPHAR name lost);
+    # a held cell may be the CIF's own one, primitive for Materials Project (now the conventional cell)
+    # shortcut: a held cell stored after that fix is recomputed too (once per server run, cached);
+    # mark the summary if that cost ever shows
     if not isinstance(details, dict) or (not stale_verdicts and all(
         isinstance(item, dict) and "refinement_status" in item
         and "reduced_by_bgmn" in (item.get("preferred_orientation") or {})
+        and not any(isinstance(value, dict) and value.get("state") == "fixed_reference"
+                    for value in (item.get("lattice_parameters") or {}).values())
         for item in details.values()
     )):
         return summary
@@ -2565,7 +2691,8 @@ def enrich_version_summary(task: dict, document, record: dict, summary):
         while len(_VERSION_ENRICHED) > _VERSION_ENRICHED_MAX:
             _VERSION_ENRICHED.popitem(last=False)
     out = dict(summary)
-    for field_name in ("phase_details", "phase_metadata", "confidence", "cautions", "background"):
+    # mass_balance: the block of the version's own weights with its tolerance (stored blocks predate it)
+    for field_name in ("phase_details", "phase_metadata", "confidence", "cautions", "background", "mass_balance"):
         if field_name in fresh:
             out[field_name] = deepcopy(fresh[field_name])
     return out
@@ -2718,6 +2845,22 @@ def _no_result_payload(job: dict, document) -> dict:
         "start_time": stamps["start_time"],
         "end_time": stamps["end_time"],
     }
+
+
+def search_summary_of(document):
+    """The document's ``search_summary``, a listed formula that fits as well as a phase of the automatic
+    fit (the one jobs.py judged the formulas on) marked ``same_fit`` against every candidate fit
+    (``known_phases.with_same_fit``). The stored summary is not changed."""
+    summary = getattr(document, "search_summary", {})
+    final = getattr(document, "final_result", None)
+    if not isinstance(summary, dict) or not summary.get("known_phases") or final is None:
+        return summary
+
+    def fit(refinement):
+        return list(refinement.lst_data.phases_results), refinement.lst_data.rwp
+
+    candidates = [fit(refinement) for _, refinement in getattr(document, "results", None) or []]
+    return {**summary, "known_phases": known_phases.with_same_fit(summary["known_phases"], fit(final), candidates)}
 
 
 def _reference_pool(document, refinement) -> list:
@@ -2929,7 +3072,7 @@ def _summarize_document(job: dict, document, *, persist_summary: bool = True) ->
         "analysis_mode": getattr(d, "analysis_mode", "reaction" if d.phase_predictor else "elemental"),
         "candidate_sources": getattr(d, "candidate_sources", []),
         "candidate_summary": getattr(d, "candidate_summary", {}),
-        "search_summary": getattr(d, "search_summary", {}),
+        "search_summary": search_summary_of(d),
         "temperature": None if predict_kwargs.get("temp") is None else predict_kwargs["temp"] - 273,
         "use_rxn_predictor": d.phase_predictor is not None,
         "submitted_on": convert_to_local_tz(job["submitted_time"]).strftime("%Y-%m-%d %H:%M:%S"),
@@ -3727,17 +3870,21 @@ UNEXPLAINED_MATCH_DEG = 0.05
 def unassign_unexplained(rows: list[dict], diagnostics) -> list[dict]:
     """Observed-peak rows with no phase or hkl where the fit leaves a counted unexplained peak
     (significant or minor, as the banner counts them): the nearest reflection there is too weak
-    to explain it."""
+    to explain it. A row at a classified peak gets the height the verdict quotes
+    (``rel_height_percent``, % of the strongest net peak)."""
     classified = (diagnostics or {}).get("missing_classified") if isinstance(diagnostics, dict) else None
     if not isinstance(classified, list):
         return rows
-    entries = [(float(item["two_theta"]), str(item.get("class") or ""))
+    entries = [(float(item["two_theta"]), str(item.get("class") or ""), item.get("rel_height"))
                for item in classified if isinstance(item, dict) and item.get("two_theta") is not None]
     out = []
     for row in rows:
-        found = next((cls for position, cls in entries if abs(row["two_theta_deg"] - position) <= UNEXPLAINED_MATCH_DEG), None)
+        found, rel = next(((cls, rel) for position, cls, rel in entries
+                           if abs(row["two_theta_deg"] - position) <= UNEXPLAINED_MATCH_DEG), (None, None))
         if found in ("significant", "minor"):
             row = {**row, "phase": None, "phase_label": None, "hkl": None, "delta_two_theta_deg": None}
+        if rel is not None:
+            row = {**row, "rel_height_percent": round(100 * float(rel), 1)}
         # the banner's class of an unexplained peak (noise and instrument lines are not counted there)
         out.append({**row, "unexplained_class": found} if found else row)
     return out
@@ -3933,10 +4080,10 @@ def _treatment_of(kalpha2, smooth, wavelength) -> tuple[bool, int | None]:
     return kalpha2, window
 
 
-async def _treated_fit_pattern(task_id: int, sel, kalpha2, smooth, file_units: bool = False):
+async def _treated_fit_pattern(task_id: int, sel, kalpha2, smooth):
     """``(task, wavelength, selection, (kalpha2, window), x, treated observed, background)`` on
-    the fit grid of ``sel``; ``file_units``: in the units of the measured file (downloads), else
-    as plotted beside the calculated curve."""
+    the fit grid of ``sel``, in the units of the measured file: as the fit plot draws it and the
+    downloads write it."""
     from dara.export.pattern_data import measured_frame
     from dara.export.pattern_treatment import treat
 
@@ -3945,10 +4092,7 @@ async def _treated_fit_pattern(task_id: int, sel, kalpha2, smooth, file_units: b
     kalpha2, window = _treatment_of(kalpha2, smooth, wavelength)
     plot_data = refinement.plot_data
     x = np.asarray(plot_data.x, dtype=float)
-    if file_units:
-        observed, _, background = measured_frame(plot_data)
-    else:
-        observed, background = plot_data.y_obs, np.asarray(plot_data.y_bkg, dtype=float)
+    observed, _, background = measured_frame(plot_data)
     observed = treat(x, observed, wavelength, kalpha2=kalpha2, window=window, background=background)
     return task, wavelength, selection, (kalpha2, window), x, observed, background
 
@@ -3987,7 +4131,7 @@ async def task_pattern_xy(
         from dara.export.pattern_treatment import KALPHA2_RATIO, treatment_suffix
 
         task, wavelength, selection, (kalpha2, window), angles, intensities, background = await _treated_fit_pattern(
-            task_id, sel, kalpha2, smooth, file_units=True,
+            task_id, sel, kalpha2, smooth,
         )
         if kind != "measured":
             intensities = intensities - background
@@ -4105,9 +4249,8 @@ async def download_tasks_table(ids: str = Query(...)):
     return _csv_response(rows_to_csv(rows, TABLE_COLUMNS + MULTI_TASK_EXTRA_COLUMNS), filename)
 
 
-@router.delete("/task/{task_id}")
-async def delete_result(task_id: int):
-    """Delete a finished/failed task and its stored analysis document."""
+def delete_task_record(task_id: int) -> None:
+    """Delete one finished/failed/cancelled task record and its stored results, versions, and checkpoints."""
     with get_worker_store() as worker_store:
         job = worker_store.query_one({"index": task_id})
         if job is None:
@@ -4117,7 +4260,10 @@ async def delete_result(task_id: int):
         worker_store.remove_docs({"index": task_id})
 
     with get_result_store() as result_store:
-        result_store.remove_docs({"uuid": job["uuid"]})
+        # As in versions.delete_task_versions: ``remove_docs`` on a collection that was never written
+        # leaves a table-less file that fails every later read and write of the results.
+        if result_store.count({"uuid": job["uuid"]}):
+            result_store.remove_docs({"uuid": job["uuid"]})
     _plot_json.cache_clear()
     # Quick re-refinements: cancel running/queued jobs first, then drop versions and caches.
     from dara.server import quick_refine, versions
@@ -4140,6 +4286,12 @@ async def delete_result(task_id: int):
     if checkpoint_dir is not None and checkpoint_dir.is_dir() and not checkpoint_dir.is_symlink():
         # UUID validation fixes the exact target below the checkpoint parent.
         shutil.rmtree(checkpoint_dir)
+
+
+@router.delete("/task/{task_id}")
+async def delete_result(task_id: int):
+    """Delete a finished/failed task and its stored analysis document."""
+    delete_task_record(task_id)
     return {"message": "deleted", "task_id": task_id}
 
 
@@ -4300,18 +4452,20 @@ def _refresh_listed_summaries(tasks: list[dict]) -> dict[int, dict | None]:
 
 
 LIST_SORT_KEYS = ("name", "submitted", "rwp", "gof", "verdict")
-LIST_VERDICTS = ("high", "check", "expert", "no-fit")
+LIST_VERDICTS = ("high", "check", "expert", "no-fit", "identification")
 _VERDICT_ORDER = {"high": 0, "check": 1, "expert": 2}
 
 
 def _list_sort_value(task: dict, key: str):
     """Sort value of a Results row; ``None`` (no value) always sorts last. Name: the sample name
-    where one was given (the list shows it first), else the file name."""
+    where one was given (the list shows it first), else the file name, its numbers compared as
+    numbers (``x_25C`` before ``x_250C``)."""
     summary = task.get("summary") if isinstance(task.get("summary"), dict) else {}
     if key == "name":
         job = task.get("job") or {}
         sample = (((job.get("metadata") or {}).get("submission_settings") or {}).get("sample") or "").strip()
-        return (sample or str(job.get("name") or "")).lower()
+        text = (sample or str(job.get("name") or "")).lower()
+        return tuple((0, int(part)) if part.isdecimal() else (1, part) for part in re.split(r"(\d+)", text))
     if key == "submitted":
         stamp = task.get("submitted_time")
         return stamp.timestamp() if hasattr(stamp, "timestamp") else None
@@ -4329,12 +4483,14 @@ def _list_sort_value(task: dict, key: str):
 
 def _list_verdict(task: dict) -> str | None:
     """Verdict of a Results row as the list shows it (``resultsList.verdictView``): the confidence
-    level, "no-fit" for a finished search without a fit, else ``None`` (unfinished, failed,
-    cancelled, an identification, or a fit without a verdict)."""
+    level, "no-fit" for a finished search without a fit, "identification" for a completed
+    identification, else ``None`` (unfinished, failed, cancelled, or a fit without a verdict)."""
     summary = task.get("summary") if isinstance(task.get("summary"), dict) else {}
     settings = ((task.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
-    if task.get("status") != "COMPLETED" or "identification" in (summary.get("analysis_mode"), settings.get("analysis_mode")):
+    if task.get("status") != "COMPLETED":
         return None
+    if "identification" in (summary.get("analysis_mode"), settings.get("analysis_mode")):
+        return "identification"
     level = summary.get("confidence_overall")
     if level in _VERDICT_ORDER:
         return level
@@ -4421,10 +4577,11 @@ async def get_all_tasks(
     the whole user name, case-insensitive ("My tasks": never another user whose name contains
     it). ``ids``: comma-separated task ids (selected rows on other pages). ``name``: file or
     sample name substring. ``state``, ``verdict`` (high, check, expert, no-fit: no confidence
-    verdict) and ``analysis_mode`` (elemental, reaction, known_mixture, identification) take
-    comma-separated values. ``sort`` (name, submitted, rwp, gof, verdict) and ``order`` (asc,
-    desc; default desc for submitted, else asc) apply across all pages; rows without a value
-    sort last. Rows add ``source_task_id``, ``progress`` (running), ``queue_position`` (queued).
+    verdict, identification: a completed identification) and ``analysis_mode`` (elemental,
+    reaction, known_mixture, identification) take comma-separated values. ``sort`` (name,
+    submitted, rwp, gof, verdict) and ``order`` (asc, desc; default desc for submitted, else
+    asc) apply across all pages; rows without a value sort last. Rows add ``source_task_id``,
+    ``progress`` (running), ``queue_position`` (queued).
     """
     def values(text):
         return [item.strip() for item in (text or "").split(",") if item.strip()]

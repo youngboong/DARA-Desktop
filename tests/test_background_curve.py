@@ -196,9 +196,13 @@ def test_check_anchors_uses_refined_range():
 
 
 def _result(anchors, scale=1.1, constant=3.0):
+    # the curves as a fit's .dia holds them, one count above the measured file the anchors were drawn on:
+    # scale, constant and deviation are read in the measured file's units (P28)
+    from dara.export.pattern_data import BGMN_DIA_OFFSET
+
     x = np.linspace(20, 70, 200)
-    return SimpleNamespace(plot_data=SimpleNamespace(
-        x=x.tolist(), y_bkg=(scale * background_curve.curve(anchors, x) + constant).tolist()))
+    curves = (scale * background_curve.curve(anchors, x) + constant + BGMN_DIA_OFFSET).tolist()
+    return SimpleNamespace(plot_data=SimpleNamespace(x=x.tolist(), y_obs=curves, y_calc=curves, y_bkg=curves))
 
 
 def test_background_record_manual_inherited_and_reset():

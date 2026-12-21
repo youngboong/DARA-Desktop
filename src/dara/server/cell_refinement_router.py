@@ -83,9 +83,13 @@ def _standard_cell(name, refinement, meta, cell) -> tuple[dict, str]:
     from dara.instrument_profiles import STANDARDS, standard_cif
     from dara.setting_cell import setting_transforms
 
+    from dara.server.fit_cautions import record_label
+
     reference = next((cif for cif in meta.get("cifs") or [] if cif_stem(cif) == name), None)
     formula = phase_structure(name, refinement, reference, (meta.get("phases") or {}).get(name))[0] \
         .composition.reduced_formula
+    record = record_label(name)
+    named = f"{_label(name)}{f' ({record})' if record else ''}"
     if formula in cr.CERTIFIED_CELLS:
         values, system, source = cr.CERTIFIED_CELLS[formula]
         free, ties = cr._system(system, cell)
@@ -97,15 +101,62 @@ def _standard_cell(name, refinement, meta, cell) -> tuple[dict, str]:
     elif reference is not None:
         lattice = reference.to_structure().lattice
         true = dict(zip(cr.KEYS, (*lattice.abc, *lattice.angles)))
-        source = f"database reference CIF of {name} (not a certified value)"
+        source = f"database reference CIF of {named}, not a certified value"
     else:
-        raise HTTPException(status_code=400, detail=f"No certified or reference cell for {name}")
+        raise HTTPException(status_code=400, detail=f"No certified or reference cell for {_label(name)}")
     transform = setting_transforms(refinement).get(name)
     if transform is not None:  # database setting -> refinement setting
         lattice = Lattice(np.linalg.inv(transform) @ Lattice.from_parameters(*(true[k] for k in cr.KEYS)).matrix)
         true = dict(zip(cr.KEYS, (*lattice.abc, *lattice.angles)))
         source += ", transformed to the refinement setting"
+    else:
+        aligned = _on_refined_axes(true, cell)  # same space group, axes in another order
+        if aligned is not None:
+            true = aligned
+            source += ", transformed to the refinement setting"
+    # Still off the fitted cell: the fit's hkl would be placed with other reflections of the reference.
+    if _misfit(np.array([true[key] for key in cr.KEYS], dtype=float), np.array([cell[key] for key in cr.KEYS], dtype=float)) is None:
+        raise HTTPException(status_code=400, detail=f"The reference cell of {named} is in another setting than "
+                                                    "the fitted cell; choose another standard.")
     return true, source
+
+
+# A refined cell stays this close to its reference cell (expansion, solid solution).
+SETTING_LTOL, SETTING_ATOL_DEG = 0.05, 5.0
+
+
+def _misfit(parameters, target) -> float | None:
+    """Summed relative length and angle (radians) difference of two cells (a, b, c, α, β, γ);
+    ``None`` outside ``SETTING_LTOL`` / ``SETTING_ATOL_DEG``."""
+    lengths, angles = np.abs(parameters[:3] / target[:3] - 1), np.abs(parameters[3:] - target[3:])
+    if lengths.max() > SETTING_LTOL or angles.max() > SETTING_ATOL_DEG:
+        return None
+    return float(lengths.sum() + np.radians(angles).sum())
+
+
+def _on_refined_axes(true: dict, cell: dict | None) -> dict | None:
+    """``true`` with its axes relabelled as in the refined ``cell`` when the reference is another
+    setting of the same space group (V2O5 Pmmn: a 11.51, b 3.56 in the CIF, refined as a 3.61,
+    b 11.51); ``None`` when the reference already matches ``cell`` within the tolerance (kept as
+    it is, also for pseudo-symmetric cells) or no relabelling of its axes does."""
+    import itertools
+
+    from pymatgen.core import Lattice
+
+    if not cell or any(cell.get(key) is None for key in cr.KEYS):
+        return None
+    database = Lattice.from_parameters(*(true[key] for key in cr.KEYS))
+    target = np.array([cell[key] for key in cr.KEYS], dtype=float)
+    if _misfit(np.array(database.parameters), target) is not None:
+        return None
+    best, best_misfit = None, None
+    for order in itertools.permutations(range(3)):
+        for signs in itertools.product((1, -1), repeat=3):  # a reversed axis turns its angles to 180° − angle
+            parameters = np.array(Lattice(np.diag(signs) @ np.eye(3)[list(order)] @ database.matrix).parameters)
+            value = _misfit(parameters, target)
+            if value is not None and (best_misfit is None or value < best_misfit):
+                best, best_misfit = parameters, value
+    return None if best is None else dict(zip(cr.KEYS, map(float, best)))
 
 
 def _cif_cell(path):
@@ -143,7 +194,7 @@ def _sigmas(picked, weights):
 
 def _correction(name, refinement, meta, reflections, rows, lam, shift, cells, weights="unit") -> dict:
     if name not in refinement.lst_data.phases_results:
-        raise HTTPException(status_code=404, detail=f"Phase {name} is not in this fit")
+        raise HTTPException(status_code=404, detail=f"Phase {_label(name)} is not in this fit")
     true, source = _standard_cell(name, refinement, meta, cells[name])
     picked = [p for p in cr.select_peaks(rows, reflections, name) if p["used"]]
     try:
@@ -151,7 +202,7 @@ def _correction(name, refinement, meta, reflections, rows, lam, shift, cells, we
             [p["hkl"] for p in picked], [p["two_theta_obs"] for p in picked], _sigmas(picked, weights),
             lam, true, radius_mm=shift["radius_mm"])
     except cr.CellRefinementError as exc:
-        raise HTTPException(status_code=400, detail=f"Standard {name}: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"Standard {_label(name)}: {exc}") from exc
     for peak, item in zip(model["peaks"], picked):
         peak["hkl"] = " ".join(map(str, peak["hkl"]))
         peak["hkl_database_setting"] = item["hkl_database_setting"]
@@ -248,7 +299,7 @@ async def _cell_refinement(task_id, sel, phase, zero, displacement, correct_with
     task, selection, document, refinement, meta, reflections, rows, lam, wavelength = await _fit_inputs(task_id, sel)
     names = list(refinement.lst_data.phases_results)
     if phase and phase not in names:
-        raise HTTPException(status_code=404, detail=f"Phase {phase} is not in this fit")
+        raise HTTPException(status_code=404, detail=f"Phase {_label(phase)} is not in this fit")
     shift = _rietveld_shift(refinement, document)
     cells = _cells(refinement, meta)
     correction = None
@@ -262,13 +313,25 @@ async def _cell_refinement(task_id, sel, phase, zero, displacement, correct_with
     ]
     if correction:
         correction = {k: v for k, v in correction.items() if not k.startswith("_")}
-    return task, selection, {
+    return task, selection, _finite_json({
         "task_id": task_id, "selection": selection, "wavelength": wavelength, "wavelength_angstrom": lam,
         "refine_zero": zero, "refine_displacement": displacement, "weights": weights, "correction": correction,
         "rietveld_shift": None if getattr(refinement, "identification", False)
         else {k: shift[k] for k in ("zero_deg", "displacement_mm", "radius_mm")},
         "phases": phases,
-    }
+    })
+
+
+def _finite_json(value):
+    """``value`` with every non-finite number (NaN, ±inf: e.g. the e.s.d. of an underdetermined
+    fit) as ``None``; JSON has no such numbers."""
+    if isinstance(value, dict):
+        return {key: _finite_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite_json(item) for item in value]
+    if isinstance(value, (float, np.floating)) and not np.isfinite(value):
+        return None
+    return value
 
 
 def _flag(value) -> bool:
@@ -347,4 +410,4 @@ async def task_two_theta_correction(task_id: int, sel: str | None = Query(None),
     corrected = cr.correct_two_theta(positions, body.pop("_model"), body.pop("_radius")) if len(positions) else []
     body["corrected"] = [{"two_theta_obs": float(a), "two_theta_corrected": float(b), "phase": row.get("phase")}
                          for a, b, row in zip(positions, corrected, rows)]
-    return {"task_id": task_id, "selection": selection, "wavelength": wavelength, **body}
+    return _finite_json({"task_id": task_id, "selection": selection, "wavelength": wavelength, **body})

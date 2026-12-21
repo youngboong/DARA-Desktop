@@ -1,34 +1,138 @@
 /** Plot-only transformations. Measured arrays are never modified. */
+import { TRAY_LINES } from './composition.mjs';
+import { PLOT_RAMP } from './plotTheme.mjs';
+
+/** Most patterns of one comparison (the map draws them all), and of its line views. */
+export const MAX_PATTERNS = 100;
+export const MAX_LINE_PATTERNS = 20;
+
+/** Task ids of a `tasks` query (`5,6,7`): unique, positive, at most `MAX_PATTERNS`. */
 export function parseComparisonTaskIds(value) {
   return [...new Set(String(value || '').split(',').map(item => item.trim())
     .filter(item => /^\d+$/.test(item)).map(Number)
-    .filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, 20);
+    .filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, MAX_PATTERNS);
+}
+
+/** Text as Plotly shows it as typed: Plotly reads a subset of HTML (tags, entities, links) in every string. */
+export const plotText = text => String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** `range` cut to `bounds` (both `[low, high]`), or null when nothing of it lies inside. */
+export function clipRange(range, bounds) {
+  if (!Array.isArray(range) || !Array.isArray(bounds) || !range.every(Number.isFinite)) return null;
+  const low = Math.max(range[0], bounds[0]);
+  const high = Math.min(range[1], bounds[1]);
+  return low < high ? [low, high] : null;
+}
+
+const channels = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
+
+/**
+ * Line colour of each of `count` patterns: the phase palette up to its length, above that one ramp
+ * along the order (first pattern lightest), because a repeated palette colour names two patterns.
+ */
+export function patternColors(count) {
+  if (count <= TRAY_LINES.length) return TRAY_LINES.slice(0, count);
+  return Array.from({ length: count }, (_, index) => {
+    const at = (index / (count - 1)) * (PLOT_RAMP.length - 1);
+    const stop = Math.min(Math.floor(at), PLOT_RAMP.length - 2);
+    const [from, to] = [channels(PLOT_RAMP[stop]), channels(PLOT_RAMP[stop + 1])];
+    return `#${from.map((value, i) => Math.round(value + (to[i] - value) * (at - stop)).toString(16).padStart(2, '0')).join('')}`;
+  });
+}
+
+/** Dash cycle used in Overlay above the phase palette's length so neighbouring ramp curves differ. */
+export const OVERLAY_DASHES = ['solid', 'dash', 'dot'];
+
+/** Line dash per pattern: solid in Stack or up to the palette length, else a 3-step dash cycle. */
+export function patternDashes(count, { overlay = false } = {}) {
+  return Array.from({ length: count }, (_, index) => (
+    overlay && count > TRAY_LINES.length ? OVERLAY_DASHES[index % OVERLAY_DASHES.length] : 'solid'
+  ));
+}
+
+/**
+ * Next set of hidden task ids after a Plotly `restyle` event (`[{visible}, [indices]]`).
+ * Handles single legend clicks, double-click isolate (array) and double-click restore (scalar).
+ */
+export function applyRestyleVisibility(hidden, eventData, taskIds) {
+  if (!Array.isArray(eventData) || !eventData[0] || !('visible' in eventData[0])) return hidden;
+  const [update, rawIndices] = eventData;
+  const indices = Array.isArray(rawIndices) ? rawIndices : taskIds.map((_, i) => i);
+  const vis = update.visible;
+  const next = new Set(hidden);
+  let changed = false;
+  indices.forEach((traceIndex, pos) => {
+    const id = taskIds[traceIndex];
+    if (id === undefined) return;
+    const value = Array.isArray(vis) ? vis[pos] : vis;
+    const hide = value === 'legendonly' || value === false;
+    if (hide && !next.has(id)) { next.add(id); changed = true; }
+    else if (!hide && next.has(id)) { next.delete(id); changed = true; }
+  });
+  return changed ? next : hidden;
 }
 
 /** `sqrt`: plot √I (signed), which brings weak peaks of minor phases into view next to strong ones. */
-export function comparisonTraces(patterns, { normalize = true, offset = 110, sqrt = false } = {}) {
+export function comparisonTraces(patterns, { normalize = true, offset = 110, sqrt = false, hidden = null, overlay = false } = {}) {
+  const hiddenSet = hidden ? (hidden instanceof Set ? hidden : new Set(hidden)) : null;
+  const dashes = patternDashes(patterns.length, { overlay });
   return patterns.map((pattern, index) => {
     const shown = shownIntensities(pattern.intensities, { normalize, sqrt });
     const displacement = index * offset;
     const wavelength = Number(pattern.wavelength_angstrom);
     const withD = wavelength > 0;
+    const dash = dashes[index];
     return {
       type: 'scatter',
       mode: 'lines',
-      name: `#${pattern.task_id} ${pattern.name.length > 65 ? `${pattern.name.slice(0, 62)}…` : pattern.name}`,
-      meta: `#${pattern.task_id} ${pattern.name}`,
+      name: plotText(`#${pattern.task_id} ${pattern.name.length > 65 ? `${pattern.name.slice(0, 62)}…` : pattern.name}`),
+      meta: plotText(`#${pattern.task_id} ${pattern.name}`),
       x: pattern.angles,
       y: shown.map(value => value + displacement),
+      ...(hiddenSet ? { visible: hiddenSet.has(pattern.task_id) ? 'legendonly' : true } : {}),
       // Each sample uses its own wavelength for d (Bragg's law).
       customdata: withD
         ? pattern.intensities.map((value, i) => [value, wavelength / (2 * Math.sin((pattern.angles[i] * Math.PI) / 360))])
         : pattern.intensities,
-      line: { width: 1.25 },
+      line: dash === 'solid' ? { width: 1.25 } : { width: 1.25, dash },
       hovertemplate: withD
-        ? '2θ %{x:.4f}°<br>d %{customdata[1]:.4f} Å<br>Measured intensity %{customdata[0]:.4g}<extra>%{meta}</extra>'
-        : '2θ %{x:.4f}°<br>Measured intensity %{customdata:.4g}<extra>%{meta}</extra>',
+        ? '2θ %{x:.4f}°<br>d %{customdata[1]:.4f} Å<br>Measured intensity %{customdata[0]:,.0f}<extra>%{meta}</extra>'
+        : '2θ %{x:.4f}°<br>Measured intensity %{customdata:,.0f}<extra>%{meta}</extra>',
     };
   });
+}
+
+/** Table rows in display order: top trace first in Stack (matching the reversed legend), else input order. */
+export function comparisonTableOrder(patterns, { stacked = false, maxLines = MAX_LINE_PATTERNS, shownIds = null } = {}) {
+  if (!stacked) return [...patterns];
+  if (shownIds) {
+    const allowed = shownIds instanceof Set ? shownIds : new Set(shownIds);
+    const drawn = patterns.filter(item => allowed.has(item.task_id)).slice(0, maxLines);
+    const drawnSet = new Set(drawn.map(item => item.task_id));
+    return [...drawn.reverse(), ...patterns.filter(item => !drawnSet.has(item.task_id))];
+  }
+  const drawn = patterns.slice(0, maxLines).reverse();
+  const rest = patterns.slice(maxLines);
+  return [...drawn, ...rest];
+}
+
+/** Return a new array with the patterns matching `idA` and `idB` swapped. */
+export function swapPatternsById(patterns, idA, idB) {
+  if (!Array.isArray(patterns) || idA === idB) return patterns;
+  const indexA = patterns.findIndex(item => item.task_id === idA);
+  const indexB = patterns.findIndex(item => item.task_id === idB);
+  if (indexA < 0 || indexB < 0) return patterns;
+  const next = [...patterns];
+  next[indexA] = patterns[indexB];
+  next[indexB] = patterns[indexA];
+  return next;
+}
+
+/** Return a new array without the pattern matching `id`. */
+export function removePatternById(patterns, id) {
+  if (!Array.isArray(patterns)) return patterns;
+  const next = patterns.filter(item => item.task_id !== id);
+  return next.length === patterns.length ? patterns : next;
 }
 
 export function measuredAngularBounds(patterns) {
@@ -72,9 +176,20 @@ export function angularStep(angles) {
 /** Most grid points of a common grid; a finer step is coarsened to stay under it. */
 export const MAX_GRID_POINTS = 20000;
 
+/** Whether measured 2θ bounds differ by more than half the coarsest angular step. */
+export function rangesDiffer(patterns) {
+  const spans = (patterns || []).map(pattern => measuredAngularBounds([pattern])).filter(Boolean);
+  if (spans.length < 2) return false;
+  const steps = (patterns || []).map(pattern => angularStep(pattern.angles)).filter(step => step !== null);
+  const tolerance = steps.length ? Math.max(...steps) / 2 : 0;
+  const lowSpread = Math.max(...spans.map(span => span[0])) - Math.min(...spans.map(span => span[0]));
+  const highSpread = Math.max(...spans.map(span => span[1])) - Math.min(...spans.map(span => span[1]));
+  return lowSpread > tolerance || highSpread > tolerance;
+}
+
 /**
  * Common 2θ grid of `patterns`: the overlap of their ranges at the finest step among them.
- * `{x, step, range: [lo, hi], differs}` (`differs`: the measured ranges are not all the same)
+ * `{x, step, range: [lo, hi], differs}` (`differs`: the measured ranges differ beyond half the coarsest step)
  * or null when the ranges do not overlap.
  */
 export function commonGrid(patterns, { maxPoints = MAX_GRID_POINTS } = {}) {
@@ -89,8 +204,10 @@ export function commonGrid(patterns, { maxPoints = MAX_GRID_POINTS } = {}) {
   const count = Math.floor((hi - lo) / step + 1e-9) + 1;
   // Rounded to 1e-6° so that grid points read as the measured angles they stand for.
   const x = Array.from({ length: count }, (_, i) => Math.round((lo + i * step) * 1e6) / 1e6);
-  const tolerance = step / 2;
-  const differs = spans.some(span => Math.abs(span[0] - spans[0][0]) > tolerance || Math.abs(span[1] - spans[0][1]) > tolerance);
+  const tolerance = Math.max(...steps) / 2;
+  const lowSpread = Math.max(...spans.map(span => span[0])) - Math.min(...spans.map(span => span[0]));
+  const highSpread = Math.max(...spans.map(span => span[1])) - Math.min(...spans.map(span => span[1]));
+  const differs = lowSpread > tolerance || highSpread > tolerance;
   return { x, step, range: [lo, hi], differs };
 }
 
@@ -123,12 +240,13 @@ export function parseSeriesValues(value, count) {
  * Heat map (2θ map) of `patterns` on their common grid: `{x, y, z, labels, numeric, grid}` with one
  * row per pattern in list order, or in the order of `values` (a series variable) when given.
  * Intensities as plotted (`shownIntensities`); null outside a pattern's range. null without overlap.
+ * `labels` are Plotly text (`plotText`).
  */
 export function mapMatrix(patterns, { normalize = true, sqrt = false, values = null } = {}) {
   const grid = commonGrid(patterns);
   if (!grid) return null;
   const rows = patterns.map((pattern, index) => ({
-    label: `#${pattern.task_id} ${pattern.name}`,
+    label: plotText(`#${pattern.task_id} ${pattern.name}`),
     value: values ? values[index] : index,
     z: interpolate(pattern.angles, shownIntensities(pattern.intensities, { normalize, sqrt }), grid.x),
   }));
@@ -170,5 +288,35 @@ export function differenceCsv(curves, nameA, nameB) {
   const lines = [`# A = ${nameA}; B = ${nameB}; k = ${k}; B interpolated linearly onto the 2theta grid of A`.replace(/\n/g, ' '),
     'two_theta_deg,A,k*B,A_minus_kB'];
   curves.x.forEach((x, i) => lines.push([x, curves.a[i], curves.b[i], curves.difference[i]].map(value => Number(value.toPrecision(10))).join(',')));
+  return `${lines.join('\n')}\n`;
+}
+
+const csvCell = text => {
+  const value = String(text ?? '').replace(/\r?\n/g, ' ');
+  return /[",]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+};
+
+/**
+ * CSV of `patterns` on their shared 2θ grid, one column per task, in the displayed intensity scale
+ * (normalised and/or √I). Returns `''` when the patterns have no overlapping 2θ range.
+ */
+export function comparisonCsv(patterns, { normalize = true, sqrt = false } = {}) {
+  const grid = commonGrid(patterns);
+  if (!grid) return '';
+  const scaleText = normalize && sqrt ? 'normalized sqrt(I) (max = 100)'
+    : normalize ? 'normalized intensity (max = 100)'
+      : sqrt ? 'sqrt(I)' : 'measured intensity';
+  const curves = patterns.map(pattern => interpolate(
+    pattern.angles, shownIntensities(pattern.intensities, { normalize, sqrt }), grid.x,
+  ));
+  const header = ['two_theta_deg', ...patterns.map(pattern => csvCell(`#${pattern.task_id} ${pattern.name}`))].join(',');
+  const lines = [
+    `# ${patterns.length} patterns on common 2theta grid (${grid.range[0].toFixed(3)}-${grid.range[1].toFixed(3)} deg, step ${Number(grid.step.toPrecision(4))} deg); scale: ${scaleText}`,
+    header,
+  ];
+  grid.x.forEach((x, row) => {
+    const cells = [Number(x.toPrecision(10)), ...curves.map(values => (values[row] === null ? '' : Number(values[row].toPrecision(10))))];
+    lines.push(cells.join(','));
+  });
   return `${lines.join('\n')}\n`;
 }

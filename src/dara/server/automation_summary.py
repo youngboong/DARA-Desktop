@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from typing import Any
@@ -10,6 +11,8 @@ from pymatgen.core import Composition
 
 from dara.server.confidence import phase_identity
 from dara.server.failure_summary import summarize_failure
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "1.0"
 _LATTICE_KEYS = ("a", "b", "c", "alpha", "beta", "gamma")
@@ -319,7 +322,8 @@ def _rietveld_unexplained_peaks(final_result: dict) -> list[Any]:
                 peaks.append({
                     "two_theta": _finite(item.get("two_theta"), 4),
                     "class": cls,
-                    "rel_intensity": _finite(item.get("rel_intensity"), 4),
+                    # schema 1.0 key; the value is the fraction of the strongest net peak (``rel_height``)
+                    "rel_intensity": _finite(item.get("rel_height"), 4),
                 })
         return peaks
     missing = diag.get("missing")
@@ -355,6 +359,31 @@ def _rietveld_reason_codes(verdict: str | None, final_result: dict, cautions: li
         if bg.get("detected"):
             codes.append("broad_background")
     return _dedupe(codes)
+
+
+def _adopted_fit(record: dict, document, rietveld_summary: dict) -> dict | None:
+    """``final_result``-shaped block of the adopted fit as the task page shows it, or ``None``
+    (automatic fit adopted, nothing adopted, or the adopted fit no longer exists)."""
+    selection = (record.get("review") or {}).get("selection")
+    if isinstance(selection, int) and not isinstance(selection, bool):
+        # a displayed candidate, or a member merged into one (same phases, other database
+        # record), which shows its own Rwp, weights and fit statistics
+        for row in rietveld_summary.get("all_results") or []:
+            for entry in [row, *(row.get("merged_results") or [])]:
+                if isinstance(entry, dict) and entry.get("source_index") == selection:
+                    return {**entry, "phases": list(entry.get("highlighted_phases") or [])}
+        return None
+    if isinstance(selection, str) and selection.startswith("version:") and document is not None:
+        try:
+            from dara.server.api_router import _adopted_version_record, enrich_version_summary
+
+            version = _adopted_version_record(record)
+            if version is None or not isinstance(version.get("summary"), dict):
+                return None
+            return enrich_version_summary(record, document, version, version["summary"])
+        except Exception:  # noqa: BLE001 - the automatic fit is reported instead
+            logger.warning("Adopted %s of task %s unavailable", selection, record.get("index"), exc_info=True)
+    return None
 
 
 def _ident_phases_from_payload(ident_data: dict) -> tuple[list[dict], bool]:
@@ -563,6 +592,8 @@ def build_machine_summary(
 
     if isinstance(rietveld_summary, dict):
         final_result = rietveld_summary.get("final_result")
+        if isinstance(final_result, dict) and not rietveld_summary.get("no_result"):
+            final_result = _adopted_fit(record, document, rietveld_summary) or final_result
         if rietveld_summary.get("no_result") or not isinstance(final_result, dict):
             verdict = "no_fit"
             rwp = None

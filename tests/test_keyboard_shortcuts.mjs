@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { MOUSE_HELP, SHORTCUT_HELP, actionForKey, isTypingTarget, sampleStep } from '../src/dara/server/ui/src/components/keyboardShortcuts.mjs';
+import { MOUSE_HELP, PAN_STEP, SHORTCUT_HELP, ZOOM_STEP, actionForKey, isTypingTarget, sampleStep } from '../src/dara/server/ui/src/components/keyboardShortcuts.mjs';
 
 const ctx = (extra = {}) => ({
   options: ['best', 0, 1, 'version:3'], current: 'best', phaseGroups: ['A', 'B', 'C'],
@@ -7,7 +7,11 @@ const ctx = (extra = {}) => ({
 });
 const key = (k, extra = {}) => ({ key: k, target: { tagName: 'DIV' }, ...extra });
 
-assert.equal(SHORTCUT_HELP.length, 7);
+assert.equal(SHORTCUT_HELP.length, 9);
+// An identification page has no fits to switch, no phase legend and no peak selection: its sheet leaves those out.
+const pageKeys = SHORTCUT_HELP.filter(row => !row.workspace).map(row => row.keys);
+assert.deepEqual(pageKeys, ['[ / ]  or  Alt+← / →', 'R', 'F', '+ / -', 'Shift+← / →', '?']);
+assert.deepEqual(MOUSE_HELP.filter(row => row.workspace).map(row => row.keys), ['Shift+click']);
 // samples of the Results list: [ / ] or Alt+arrows; plain arrows stay with the fits, typing is never taken
 assert.equal(sampleStep({ key: ']' }), 'next');
 assert.equal(sampleStep({ key: '[' }), 'prev');
@@ -47,6 +51,17 @@ assert.deepEqual(actionForKey(key('F'), ctx()), { type: 'fit-y' });
 assert.deepEqual(actionForKey(key('?', { shiftKey: true }), ctx()), { type: 'help' });
 assert.equal(actionForKey(key('x'), ctx()), null);
 
+// zoom and pan of the plot on screen (the plot's zoomBy / panBy); held keys repeat
+assert.deepEqual(actionForKey(key('+', { shiftKey: true }), ctx()), { type: 'zoom', factor: ZOOM_STEP });
+assert.deepEqual(actionForKey(key('='), ctx()), { type: 'zoom', factor: 0.5 });
+assert.deepEqual(actionForKey(key('-'), ctx()), { type: 'zoom', factor: 2 });
+assert.deepEqual(actionForKey(key('+', { repeat: true }), ctx()), { type: 'zoom', factor: 0.5 });
+assert.deepEqual(actionForKey(key('ArrowRight', { shiftKey: true }), ctx()), { type: 'pan', fraction: PAN_STEP });
+assert.deepEqual(actionForKey(key('ArrowLeft', { shiftKey: true }), ctx()), { type: 'pan', fraction: -0.25 });
+assert.deepEqual(actionForKey(key('ArrowLeft', { shiftKey: true }), ctx({ options: [] })), { type: 'pan', fraction: -0.25 }, 'pans without fits to switch');
+assert.equal(actionForKey(key('+', { ctrlKey: true }), ctx()), null, 'browser zoom stays the browser\'s');
+assert.equal(actionForKey(key('-', { target: { tagName: 'INPUT' } }), ctx()), null, 'a minus typed into a field');
+
 // Escape precedence: help > peaks > close
 assert.deepEqual(actionForKey(key('Escape'), ctx({ helpOpen: true, peakSelectionCount: 2 })), { type: 'close-help' });
 assert.deepEqual(actionForKey(key('Escape'), ctx({ peakSelectionCount: 2 })), { type: 'clear-peaks' });
@@ -72,8 +87,17 @@ const typing = [
 for (const target of typing) {
   assert.equal(isTypingTarget(target), true, JSON.stringify(target));
   assert.equal(actionForKey({ key: 'r', target }, ctx()), null);
-  assert.equal(actionForKey({ key: 'Escape', target }, ctx()), null);
+  assert.equal(actionForKey({ key: 'ArrowRight', target }, ctx()), null);
+  // Esc leaves a select, radio or text field like any other place (closing asks about staged edits)
+  assert.deepEqual(actionForKey({ key: 'Escape', target }, ctx()), { type: 'close' }, JSON.stringify(target));
+  assert.deepEqual(actionForKey({ key: 'Escape', target }, ctx({ peakSelectionCount: 1 })), { type: 'clear-peaks' });
 }
+// ... but a select whose list is open closes the list first, on its own
+const openSelect = { tagName: 'INPUT', getAttribute: n => ({ role: 'combobox', 'aria-expanded': 'true' }[n] ?? null) };
+const closedSelect = { tagName: 'INPUT', getAttribute: n => ({ role: 'combobox', 'aria-expanded': 'false' }[n] ?? null) };
+assert.equal(actionForKey({ key: 'Escape', target: openSelect }, ctx()), null);
+assert.deepEqual(actionForKey({ key: 'Escape', target: closedSelect }, ctx()), { type: 'close' });
+assert.deepEqual(actionForKey({ key: 'Escape', target: { tagName: 'INPUT', type: 'radio' } }, ctx({ drawerOpen: true })), { type: 'close-drawer' });
 assert.equal(isTypingTarget({ tagName: 'DIV', getAttribute: n => (n === 'contenteditable' ? 'false' : null) }), false);
 assert.equal(isTypingTarget({ tagName: 'BUTTON' }), false);
 assert.equal(isTypingTarget(null), false);

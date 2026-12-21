@@ -198,3 +198,22 @@ def test_version_confidence_is_renumbered_against_the_task_candidates(document):
         "alternative": {"candidate_number": 3, "source_index": 3, "rwp": 9.9}}}}}}
     kept = versions.renumber_version_confidence(document, wrong)
     assert kept["confidence"]["phases"][A1]["evidence"]["alternative"]["source_index"] == 3
+
+
+def test_a_listed_formula_that_fits_as_well_as_a_kept_phase_is_marked_in_the_payload():
+    """Known-phase run of task 9's spinels: C1 Mn9.544Cr14.456O32 and C2 MnCr2O4 both fit at Rwp 2.64 %."""
+    spinel, mn_cr = "Mn9.544Cr14.456O32_227_(cod_9005291)", "MnCr2O4_227_(cod_9012051)-0"
+    doc = _document([(2.6431, [spinel]), (2.6402, [mn_cr])])
+    stored = [{"formula": "Mn9.544Cr14.456O32", "status": "refined", "phases": [spinel], "weight_percent": 100.0},
+              {"formula": "MnCr2O4", "status": "not_detected", "phases": [], "removed_weight_percent": None,
+               "reason": "no_unexplained_peaks"}]
+    doc.search_summary = {"stage": "done", "known_phases": stored}
+    fc.clear_lattice_flag_cache()
+    payload = api_router.summarize_document(JOB, doc, persist_summary=False)
+    kept, other = payload["search_summary"]["known_phases"]
+    assert kept == stored[0] and payload["search_summary"]["stage"] == "done"
+    assert (other["reason"], other["alternative"]) == ("same_fit", "Mn9.544Cr14.456O32")
+    assert doc.search_summary["known_phases"][1]["reason"] == "no_unexplained_peaks"  # the document is not changed
+    doc.results[1][1].lst_data.rwp = 2.70  # 2 % worse: distinguishable
+    assert api_router.summarize_document(JOB, doc, persist_summary=False)["search_summary"]["known_phases"] == stored
+    fc.clear_lattice_flag_cache()

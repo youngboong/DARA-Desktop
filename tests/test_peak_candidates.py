@@ -305,3 +305,69 @@ def test_version_selection_uses_the_version_view(setup, monkeypatch):
     response = _call(sel="version:2")
     assert seen["resolved"] == ("version", 2) and seen["view"] == {"version": 2}
     assert response["sel"] == "version:2" and response["candidates"]
+
+
+def test_reference_sticks_endpoint(setup, monkeypatch, tmp_path):
+    from dara import structure_db
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    item_id = "b" * 32
+    (library / f"{item_id}.cif").write_text((DATA / "BiFeO3.cif").read_text(), encoding="utf-8")
+    monkeypatch.setattr(reference_library_router, "library_directory", lambda: library)
+    monkeypatch.setattr(structure_db, "cod_cache_dir", lambda: tmp_path / "cod")
+    monkeypatch.setattr(structure_db, "mp_cache_dir", lambda: tmp_path / "mp")
+    monkeypatch.setattr(
+        "dara.search.prefilter.simulate_structure_reflections",
+        lambda structure, wavelength, window: (np.array([25.1234, 42.5, 51.2]), np.array([200.0, 4.0, 100.0]), None),
+    )
+
+    with pytest.raises(HTTPException) as bad_src:
+        asyncio.run(peak_candidates_router.reference_sticks(1, source="bad:123", sel="best"))
+    assert bad_src.value.status_code == 422
+
+    with pytest.raises(HTTPException) as missing:
+        asyncio.run(peak_candidates_router.reference_sticks(1, source="cod:999999", sel="best"))
+    assert missing.value.status_code == 404
+
+    with pytest.raises(HTTPException) as missing_mp:
+        asyncio.run(peak_candidates_router.reference_sticks(1, source="mp:mp-999999", sel="best"))
+    assert missing_mp.value.status_code == 404
+
+    out = asyncio.run(peak_candidates_router.reference_sticks(1, source=f"library:{item_id}", sel="best"))
+    assert out == {"sticks": [[25.123, 100.0], [51.2, 50.0]]}
+
+
+def test_reference_items_include_spacegroup_symbol(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "dara.structure_db.is_valid_cif_file", lambda _path: False
+    )
+    cod = reference_library_router._cod_item(("BiFeO3", 101001, 161, 0.0))
+    assert cod["spacegroup_number"] == 161 and cod["spacegroup_symbol"]
+    mp = reference_library_router._mp_item({"material_id": "mp-1", "formula": "BiFeO3", "spacegroup": 0})
+    assert mp["spacegroup_number"] == 0 and mp["spacegroup_symbol"] is None
+
+
+def test_extra_elements_merge_and_validation(setup, monkeypatch):
+    calls = []
+
+    def spy_cod(elements, precursors, wavelength_a, two_theta_range, *, mode, fetch=False):
+        calls.append((list(elements), fetch))
+        return []
+
+    monkeypatch.setattr(ps, "cod_reference_patterns", spy_cod)
+
+    with pytest.raises(ValidationError):
+        peak_candidates_router.PeakCandidatesRequest(
+            two_theta=TARGETS, extra_elements=["Al", "Si", "C", "H", "Mg", "Ca", "Na", "K", "Ti"]
+        )
+    with pytest.raises(HTTPException) as bad:
+        _call(pools=["cod"], extra_elements=["Xx"])
+    assert bad.value.status_code == 422
+
+    _call(pools=["cod"])
+    _call(pools=["cod"], extra_elements=["Al", "si", "Fe"])
+    assert calls == [
+        (["Fe", "O"], False),
+        (["Al", "Fe", "O", "Si"], True),
+    ]

@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from dara import known_phases
 from dara.identification import MODE, NOT_AVAILABLE
-from dara.server.utils import convert_to_local_tz, get_result_store, get_worker_store
+from dara.server.utils import convert_to_local_tz, get_result_store, get_worker_store, resolve_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -73,7 +73,7 @@ async def refuse_refinement_tools(request, call_next):
 
 @router.post("/identification")
 async def create_identification(
-    user: Annotated[str, Form()],
+    user: Annotated[str, Form()] = "",
     reference_ids: Annotated[str, Form()] = "[]",
     pattern_file: Annotated[Optional[UploadFile], File()] = None,
     source_task_id: Annotated[Optional[int], Form()] = None,
@@ -102,6 +102,8 @@ async def create_identification(
     target_purity_pct: Annotated[Optional[float], Form()] = None,
     auto_adopt_high: Annotated[bool, Form()] = False,
     escalate_to_rietveld: Annotated[bool, Form()] = False,
+    must_elements: Annotated[str, Form()] = "[]",
+    must_auto: Annotated[bool, Form()] = False,
 ):
     """Store the accepted search-match phases (``reference_ids``: JSON list of cached ``cod:<id>`` /
     ``mp:<id>``, 1-12, order kept) as an identification task; returns ``{wf_id, status}``.
@@ -110,7 +112,8 @@ async def create_identification(
     ``max_mp_structures``, ``include_theoretical``; each optional) are stored in
     ``function_kwargs.search_match`` so ``/rerun-settings`` and a new search-match reproduce them.
     ``background`` (JSON, as ``/api/quick-ranking``) is stored in ``search_kwargs.background``.
-    ``automatic``: no ``reference_ids``; the phases are the search-match suggestion (module doc)."""
+    ``automatic``: no ``reference_ids``; the phases are the search-match suggestion (module doc).
+    ``must_elements`` / ``must_auto``: the required elements of the search-match (as ``/api/quick-ranking``)."""
     from dara.search.quick_rank import reference_path
     from dara.server.api_router import (
         _available_instrument_profiles,
@@ -118,7 +121,12 @@ async def create_identification(
         clean_automation_fields,
         find_task_by_idempotency_key,
     )
-    from dara.server.quick_rank_router import _elements_and_precursors, background_param, read_upload
+    from dara.server.quick_rank_router import (
+        _elements_and_precursors,
+        _must_elements,
+        background_param,
+        read_upload,
+    )
     from dara.server.worker import add_task_record
 
     existing = find_task_by_idempotency_key(idempotency_key)
@@ -137,7 +145,8 @@ async def create_identification(
         auto_adopt_high=auto_adopt_high,
     )
 
-    element_list, precursors = _elements_and_precursors(elements, precursor_formulas)
+    must_list = _must_elements(must_elements)
+    element_list, precursors = _elements_and_precursors(elements, precursor_formulas, must_list)
     search_match = {key: value for key, value in {
         "use_cod": use_cod, "use_mp": use_mp, "mp_e_hull_cutoff": mp_e_hull_cutoff,
         "max_mp_structures": max_mp_structures, "include_theoretical": include_theoretical}.items()
@@ -184,6 +193,8 @@ async def create_identification(
     settings = {"filename": name, "analysis_mode": MODE, "reference_ids": ids}
     if automatic:
         settings["automatic"] = True
+    elif must_list:  # an automatic one stores the list its search-match really applied (_finish_automatic)
+        settings["must_elements"] = must_list
     if alternates:
         settings["alternatives"] = alternates
     if sample.strip():
@@ -199,7 +210,7 @@ async def create_identification(
         metadata["instrument_profile_details"] = details
     now = datetime.now(timezone.utc)
     record = {
-        "uuid": str(uuid4()), "status": "RUNNING", "submitted_time": now, "start_time": now, "user": user,
+        "uuid": str(uuid4()), "status": "RUNNING", "submitted_time": now, "start_time": now, "user": resolve_user(user),
         "job": {"name": name, "metadata": metadata, "function_kwargs": {
             "xrd_data": pattern.as_dict(), "elements": element_list, "precursors": precursors,
             "analysis_mode": MODE, "search_kwargs": search_kwargs, "cif_dbs": [], "search_match": search_match,
@@ -216,7 +227,7 @@ async def create_identification(
             e_hull=search_match.get("mp_e_hull_cutoff", 0.05), use_cod=search_match.get("use_cod", True),
             use_mp=search_match.get("use_mp", True), max_mp=search_match.get("max_mp_structures", 100),
             include_theoretical=search_match.get("include_theoretical", False), library_ids=library_ids,
-            background=search_kwargs["background"],
+            background=search_kwargs["background"], must_elements=must_list, must_auto=must_auto,
         )
         work = _finish_automatic(index, record["uuid"], pattern, params, search_kwargs, element_list, precursors)
     else:
@@ -334,10 +345,14 @@ async def _finish_automatic(index, uuid, pattern, params, search_kwargs, element
         alternates = ranking_alternatives(result, ids)
         if alternates:
             current["job"]["metadata"]["submission_settings"]["alternatives"] = alternates
+        must = list(result.get("must_elements") or [])  # without the fallback's relaxed filter: []
+        if must:
+            current["job"]["metadata"]["submission_settings"]["must_elements"] = must
         store.update(current)
     from dara.server.quick_rank_router import store_ranking
 
     # reopening the search-match of this task shows this ranking without ranking again
+    params = {**{k: v for k, v in params.items() if k != "must_auto"}, "must_elements": must}
     await asyncio.to_thread(store_ranking, uuid, params, result, result.get("_candidates"))
     await _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors)
 
@@ -466,16 +481,31 @@ async def _finish(index, uuid, pattern, ids, search_kwargs, elements, precursors
         warmer.add_done_callback(_FINISHING.discard)
 
 
+def _refinements(task_ids: list) -> list[dict]:
+    """``refined_as`` of the result: ``{task_id, status}`` of each refinement made from the
+    identification, oldest first (a cancelled or failed one is no refinement to open); a deleted
+    task has status ``MISSING``."""
+    ids = [int(item) for item in task_ids or []]
+    if not ids:
+        return []
+    with get_worker_store() as store:
+        found = {record["index"]: record.get("status")
+                 for record in store.query(criteria={"index": {"$in": ids}}, properties=["index", "status"])}
+    return [{"task_id": item, "status": found.get(item) or "MISSING"} for item in ids]
+
+
 async def identification_payload(job: dict, document) -> dict:
     """``GET /api/task/{id}`` payload of a COMPLETED identification task.
 
     ``phases``: the accepted phases in order with the search-match values (``score``,
     ``explained`` alone, ``gain`` in the combination, ``matched``/``expected`` strong peaks,
-    ``lattice_scale``, ``shift``, ``amplitude``), ``reflections`` (count), ``observed_peaks``
-    (assigned to it), ``rir`` (I/Ic) and ``rir_weight_percent``; ``weight_percent`` is null (no
-    Rietveld fit). ``peak_counts`` / ``unexplained_peaks`` come from the observed-peak list.
+    ``lattice_scale``, ``shift`` (2θ, degrees) and ``shift_at_limit``, ``amplitude``), ``reflections``
+    (count), ``observed_peaks`` (assigned to it), ``rir`` (I/Ic) and ``rir_weight_percent``;
+    ``weight_percent`` is null (no Rietveld fit). ``peak_counts`` / ``unexplained_peaks`` come from
+    the observed-peak list.
     """
     from dara.export.peak_list import _label
+    from dara.search.quick_rank import shift_at_limit
     from dara.server.api_router import _measured_peak_rows_of, _peak_rows_of, _rir_of, _spacegroup_symbol
     from dara.server.display_formula import cif_display_formulas
     from dara.server.task_summary import runtime_seconds
@@ -514,6 +544,7 @@ async def identification_payload(job: dict, document) -> dict:
         name, number = phase["name"], phase.get("spacegroup")
         phases.append({
             **{key: value for key, value in phase.items() if key != "reflections"},
+            "shift_at_limit": shift_at_limit(phase.get("shift") or 0.0),
             "label": _label(name),
             "spacegroup_symbol": _spacegroup_symbol(number) if number else None,
             "reflections": len(phase["reflections"]["two_theta"]),
@@ -548,11 +579,13 @@ async def identification_payload(job: dict, document) -> dict:
             "observed": len(rows), "assigned": len(rows) - len(unassigned), "unexplained": len(unexplained)},
         "unexplained_peaks": unexplained,
         "rir_complete": None if rir is None else rir["complete"],
+        # phases without a usable RIR line, named as phases[].label (a result cached without the list: none)
+        "rir_missing": None if rir is None else [_label(name) for name in rir.get("missing") or []],
         "scherrer_by_phase": scherrer_by_phase,
         "instrument_corrected": instrument_corrected,
         "best_rwp": None, "final_result": None, "all_results": [],
         "reference_ids": (metadata.get("submission_settings") or {}).get("reference_ids"),
-        "refined_as": job.get("refined_as") or [],
+        "refined_as": _refinements(job.get("refined_as")),
         "precursors": document.precursors, "elements": document.elements,
         "submitted_on": stamp("submitted_time"), "start_time": stamp("start_time"), "end_time": stamp("end_time"),
         "runtime": runtime_seconds(job.get("start_time"), job.get("end_time")),

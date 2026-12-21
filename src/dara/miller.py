@@ -1,6 +1,7 @@
 """Symmetry-equivalent Miller indices: the representative (hkl) a paper writes.
 
-One rule for the report figures, the fit plot's reflection ticks and the reflection list.
+One rule for the report figures, the fit plot's reflection ticks and the reflection list; one text
+for them in sentences and hovers (:func:`hkl_text`).
 """
 
 from __future__ import annotations
@@ -72,6 +73,15 @@ def usual_hkl(hkl: tuple[int, int, int], number: int, lattice) -> tuple[int, int
     except Exception:  # noqa: BLE001
         same = False
     return best if same else hkl
+
+
+def hkl_text(indices) -> str:
+    """Miller indices in text for a person, the rule of the app (ui plotLabels.mjs ``hklText``): (110);
+    a negative index takes a minus sign (U+2212) and the indices are then spaced, as are indices above 9:
+    (2 2 −1), (1 0 10). The report figures bar a negative index instead; files for programs keep ASCII."""
+    values = [int(value) for value in indices]
+    spaced = any(value < 0 or value > 9 for value in values)
+    return "(" + (" " if spaced else "").join(f"−{-value}" if value < 0 else str(value) for value in values) + ")"
 
 
 def space_group_number(name: str) -> int:

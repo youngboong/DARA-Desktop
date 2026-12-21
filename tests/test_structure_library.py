@@ -66,14 +66,42 @@ def caches(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_shipped_pack_file_has_one_recommended_pack_with_measurements():
+def test_shipped_pack_file_has_essentials_and_recommended_packs_with_measurements():
     data = lib.load_packs()
-    assert [p["id"] for p in data["packs"]] == ["recommended"]
-    pack = data["packs"][0]
-    assert {"Li", "Si", "Ga", "O", "Te", "W"} <= set(pack["elements"]) and len(set(pack["elements"])) == len(pack["elements"])
+    assert [p["id"] for p in data["packs"]] == ["essentials", "recommended"]
+    by_id = {p["id"]: p for p in data["packs"]}
+    ess = by_id["essentials"]
+    rec = by_id["recommended"]
+    assert ess["filter"] == "essentials" and ess["sources"] == ["cod"]
+    assert {"Al", "Si", "Fe", "O", "C", "H", "Bi", "V", "Pt"} <= set(ess["elements"])
+    assert len(set(ess["elements"])) == len(ess["elements"])
+    assert ess["counts"]["cod"] > 0 and ess["counts"]["mp"] == 0
+    assert {"Li", "Si", "Ga", "O", "Te", "W"} <= set(rec["elements"]) and len(set(rec["elements"])) == len(rec["elements"])
     for key in ("cod_mean_cif_kb", "cod_per_s", "mp_per_s", "stick_s_per_cif", "stick_workers"):
         assert data["measured"][key] > 0
-    assert pack["counts"]["cod"] > 0 and pack["counts"]["mp"] > 0
+    assert rec["counts"]["cod"] > 0 and rec["counts"]["mp"] > 0
+
+
+def test_essentials_pack_selects_elements_oxides_hydroxides_and_carbonates_cod_only(caches, monkeypatch):
+    rows = lib.cod_selection(["Li", "O", "P", "C"], 0.05, database=FakeDB(), essentials_only=True)
+    ids = {r["id"] for r in rows}
+    # Keeps pure element (Li), binary oxides (Li2O, Li2O2), and carbonate (Li2CO3); skips phosphates (Li3PO4, LiPO3).
+    assert ids == {"1000001", "1000003", "1000004", "1000007"}
+    ess_data = {
+        **DATA,
+        "packs": [{
+            "id": "essentials", "name": "Starter", "description": "", "filter": "essentials",
+            "sources": ["cod"], "elements": ["C", "Li", "O", "P"], "counts": {"cod": 4, "mp": 0},
+        }],
+    }
+    est = lib.estimate(["essentials"], [], ess_data)
+    assert est["counts"]["cod"] == 4 and est["counts"]["mp"] == 0 and not est["mp_estimated"]
+    st = lib.status(["essentials"], [], ess_data)
+    assert st["cod"]["total"] == 4 and st["mp"] == {"total": 0, "cached": 0}
+    calls = []
+    monkeypatch.setattr(structure_db.CODDatabase, "_download_cod", staticmethod(_fake_download(calls)))
+    code = lib.download(["essentials"], [], ["cod", "mp"], sticks=False, data=ess_data)
+    assert code == lib.EXIT_DONE and set(calls) == ids
 
 
 def test_selection_is_the_element_subset_with_the_search_filters_in_useful_order():

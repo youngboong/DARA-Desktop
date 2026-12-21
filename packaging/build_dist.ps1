@@ -152,18 +152,28 @@ function Get-InstallerDefines {
     $packs = Get-Content -LiteralPath (Join-Path $Root 'src\dara\data\structure_packs.json') -Raw | ConvertFrom-Json
     $pack = @($packs.packs | Where-Object { $_.id -eq 'recommended' })[0]
     if (-not $pack) { throw 'src\dara\data\structure_packs.json has no "recommended" pack.' }
+    $ess = @($packs.packs | Where-Object { $_.id -eq 'essentials' })[0]
+    if (-not $ess) { throw 'src\dara\data\structure_packs.json has no "essentials" pack.' }
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
-    $minutes = [math]::Round($pack.minutes.total)
+    $fmtTime = { param($totalMin)
+        $m = [math]::Round($totalMin)
+        if ($m -lt 60) { "$m min" } elseif ($m % 60) { "$([math]::Floor($m / 60)) h $($m % 60) min" } else { "$($m / 60) h" }
+    }
     # MAX_PATH (259 characters + NUL) minus "\" and the longest path inside the app folder.
     $longest = (Get-ChildItem -LiteralPath $App -Recurse -File -Force | ForEach-Object { $_.FullName.Length - $App.Length - 1 } |
         Measure-Object -Maximum).Maximum
     return @(
+        "/DEssStructures=$([string]::Format($inv, '{0:N0}', $ess.counts.cod))",
+        "/DEssDownloadMB=$([string]::Format($inv, '{0:N1}', $ess.download_mb.total))",
+        "/DEssDiskMB=$([string]::Format($inv, '{0:N0}', $ess.disk_mb.total))",
+        "/DEssDiskBytes=$([int64]($ess.disk_mb.total * 1MB))",
+        "/DEssTime=$(& $fmtTime $ess.minutes.total)",
         "/DLibStructures=$([string]::Format($inv, '{0:N0}', $pack.counts.cod + $pack.counts.mp))",
         "/DLibCodCount=$([string]::Format($inv, '{0:N0}', $pack.counts.cod))",
         "/DLibDownloadMB=$([string]::Format($inv, '{0:N0}', $pack.download_mb.total))",
         "/DLibDiskMB=$([string]::Format($inv, '{0:N0}', $pack.disk_mb.total))",
         "/DLibDiskBytes=$([int64]($pack.disk_mb.total * 1MB))",
-        "/DLibTime=$(if ($minutes % 60) { "$([math]::Floor($minutes / 60)) h $($minutes % 60) min" } else { "$($minutes / 60) h" })",
+        "/DLibTime=$(& $fmtTime $pack.minutes.total)",
         "/DLibElements=$($pack.elements -join ' ')",
         "/DMaxAppDirLength=$(259 - 1 - $longest)")
 }

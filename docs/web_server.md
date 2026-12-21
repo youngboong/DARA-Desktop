@@ -30,23 +30,58 @@ separate MongoDB installation is needed. Environment variables use the
 `DARA_SERVER_` prefix.
 
 The request formats of every endpoint are documented by the running server at
-<http://localhost:8898/docs>.
+<http://localhost:8898/docs> (the page loads its viewer from the internet).
+
+## Submitting from a script
+
+The web form uses the same HTTP API as any other client. `POST /api/submit` takes a
+multipart form: `user`, `pattern_file`, `analysis_mode` (`elemental` for Rietveld phase
+search, `known_mixture` for Known-phase refinement, `reaction` for Reaction check),
+`elements` and `precursor_formulas` (comma-separated text) and the other settings of the
+form; omitted fields take their defaults. The answer carries the task id as `wf_id`.
+`GET /api/task/{task_id}` returns the task with its `status` (`READY`, `RUNNING`,
+`CANCELLING`, `CANCELLED`, `COMPLETED` or `FIZZLED`) and, once completed, the result.
+
+```python
+import requests
+
+BASE_URL = "http://localhost:8898"
+
+with open("ZnO_300C_60min.xrdml", "rb") as pattern:
+    response = requests.post(
+        f"{BASE_URL}/api/submit",
+        files={"pattern_file": pattern},
+        data={
+            "user": "your_name",
+            "analysis_mode": "elemental",
+            "elements": "Zn, O",
+            "precursor_formulas": "ZnO",
+        },
+    )
+response.raise_for_status()
+task_id = response.json()["wf_id"]
+
+task = requests.get(f"{BASE_URL}/api/task/{task_id}").json()
+print(task_id, task["status"])
+```
 
 ## Pages
 
 | Page | Address | Purpose |
 | --- | --- | --- |
-| Submit | `/` | Upload one pattern, or several as a series, and choose the analysis settings |
-| Results | `/results` | All tasks; tasks that belong to a series carry a `Series: <name> #<n>` tag |
-| Task | `/task/?id=<id>` | One result: confidence banner, phase verdicts, figures and exports |
-| Series | `/series` and `/series/?id=<id>` | Series list, and one series with trend charts |
-| Compare | `/compare?tasks=<ids>` | Overlay of measured patterns |
+| Submit | `/` | Upload one pattern, or several as a batch or a series, and choose the analysis settings |
+| Results | `/results` | All tasks; tasks that belong to a series carry a `<series name> #<n>` link |
+| Task | `/task/?id=<id>` | One result: verdict, phase verdicts, figures and exports |
+| Series | `/series` and `/series/?id=<id>` | Series list (searchable by **Series name**), and one series with trend charts |
+| Compare | `/compare?tasks=<ids>` | Overlay of 2–100 measured patterns (**Download CSV** in all views, **Download SVG** in toolbar) |
 | Tutorial | `/tutorial` | Short in-app guide |
 
 ## Series analysis
 
-Switch on **Submit as a series** in Submit, enter a series name and add 2 to 50 pattern
-files. Every file is analysed as an independent task with identical settings. The
+Add 2 to 50 pattern files in Submit and switch on **Series**; the **Series name** is
+filled in from the file names. Every file is analysed as its own task with identical
+settings; with **Sequential refinement** (Rietveld modes) each pattern starts from the
+refined phases of the previous one. The
 order and a plotting variable are parsed from the file names: a whole token made of a
 number and a unit, such as `300C`, `60min`, `0p5wt%` (`p` stands for the decimal point). The first
 token position that is present in every file and changes between files is used, so
@@ -54,21 +89,24 @@ token position that is present in every file and changes between files is used, 
 variable and ignore the constant `60min`. Chemical formulas such as `Bi2O3-2MoO3`
 never parse as a variable. When no variable is found the files are ordered by name.
 The variable is used for ordering and plotting only; it never changes the analysis.
-The preview table in Submit shows the parsed order before you submit.
+The file table in Submit shows the parsed **Order** and **Variable** before you run.
 
 Submission is all-or-nothing: every file is read and every job is built first, and
-nothing is queued if any file fails (the error names the file). Pattern inspection in
-the form (instrument profile suggestion, data-quality pre-check) uses the first file.
+nothing is queued if any file fails (the error names the file). The form inspects
+every file (its notes appear in the file table); the first file sets the instrument
+profile and the radiation.
 
-The series page lists the tasks with state, Rwp, GOF, overall confidence and phases,
-refreshes every 10 s while tasks are queued or running, and draws
+The series page lists the tasks in order with their verdict, Rwp, GOF and phases,
+refreshes every 10 s while tasks are queued or running, shows the **Stacked patterns**
+(with **2θ (°)** window controls, **Apply** and **Full**)
+and, under **Trends**, draws
 
 - phase weight fractions against the variable (one trace per phase identity, error bars from the BGMN e.s.d.),
 - lattice parameters of a chosen phase against the variable, and
-- Rwp and GOF against the variable.
+- Rwp against the variable (**Fit quality**; GOF is in the hover text).
 
 Missing values are drawn as gaps, not zeros. Without a parsed variable the x axis is the sample order.
-**Export CSV** downloads the final-result table of all tasks, and **Compare patterns** opens the measured patterns of the completed tasks.
+**Download** offers the **Results table (CSV)** of the completed fits and the **Stacked patterns figure…**, and **Compare patterns** opens the measured patterns of the completed tasks.
 
 | Endpoint | Description |
 | --- | --- |
@@ -79,33 +117,40 @@ Missing values are drawn as gaps, not zeros. Without a parsed variable the x axi
 
 ## Confidence verdicts
 
-Completed task pages show a banner with the overall level (High confidence, Check
-recommended, Expert review recommended), a verdict for every refined phase
-(Confident, Ambiguous, Weak evidence), the specimen-displacement estimate and a
-confidence column in the candidate table. Each verdict lists the evidence behind it. Tasks
+Completed task pages show the overall verdict (High confidence, Check recommended,
+Expert review recommended; High, Check and Expert review in the Results list), a
+verdict for every refined phase (Confident, Ambiguous, Weak evidence), the specimen
+displacement and, when the fits differ in level, a Confidence column in
+the Fits table. Each verdict lists the evidence behind it. Tasks
 stored by older versions simply lack these elements. See
 [Interpreting result confidence](user-guide/results-confidence.md) for the criteria.
 
 ## Figures and exports
 
-The task page offers:
+The **Download** menu of the task page offers:
 
-- **Figure (PNG)** and **Figure (SVG)** — a publication-style refinement figure
-  (`GET /api/task/{id}/figure.png|figure.svg`, optional `idx`, `best`, `dpi`, `width_mm`);
+- **Figure…** — a publication-style figure with a preview: Miller indices shown or
+  hidden, full 2θ range or the current zoom, 85 or 170 mm wide, PNG (300 or 600 dpi),
+  SVG or PDF (`GET /api/task/{id}/figure.png|figure.svg|figure.pdf`, optional `idx`,
+  `best`, `sel`, `dpi`, `width_mm`, `hkl`, `two_theta_min`, `two_theta_max`; an
+  identification takes `peaks`, `names` and `bars` instead of `hkl`);
 - **Export for…** — starting models for other programs as a ZIP
   (`GET /api/task/{id}/export/{profex|topas|gsas2|highscore}`, optional `idx`).
 
-Without a selection the server uses the adopted result of the task review, or the best
-fit. Inside the candidate dialog the buttons act on the displayed candidate.
+Without a selection the server uses the adopted fit of the task, or the best
+fit. In the fit workspace, **Download this fit** acts on the fit shown there.
 
 ## Run-time controls
 
 Large element systems can produce hundreds of candidate references, and each one is
-screened with BGMN. Submit therefore shows an estimate and offers three controls.
+screened with BGMN. Submit therefore estimates the run time of the Rietveld modes and
+offers three controls under **Advanced**.
 
-**Estimate.** While you edit the form, Submit calls `POST /api/submission/estimate`
-(JSON body) and shows the expected number of candidates, the expected run time and
-suggestions for shortening it. The estimate never queues a job.
+**Estimate.** While you edit the form in a Rietveld mode, Submit calls
+`POST /api/submission/estimate` (JSON body). The Run card shows the expected number of
+candidates, the expected run time and suggestions for shortening it when the run is
+expected to take long, when the Materials Project limit is reached or when an entered
+formula has no COD structure; otherwise it stays quiet. The estimate never queues a job.
 
 | Request field | Default | Meaning |
 | --- | --- | --- |
@@ -152,16 +197,18 @@ too weak to detect are the usual cause of a wrongly skipped reference; use
 
 **Screening limit.** Each reference gets at most `screening_timeout_s` of BGMN time during
 screening (twice that for very large structures, never more than 1200 s). A reference
-that exceeds it is not considered; the task page shows a tag and a caution that names it,
-and the confidence level is lowered when a quarter or more of the references are missing.
+that exceeds it is not considered; the task page shows a tag and a caution that names it.
+Any such reference makes the verdict at least Check recommended, and a quarter or more
+of the references left unscreened makes it Expert review recommended.
 
 **Maximum analysis time.** When `max_analysis_minutes` is exceeded the search stops at
 the current stage (reference screening, phase-combination search or final refinement) and
 returns the best result found so far. The result is marked as incomplete: the task page
 shows a "Stopped at time limit" tag, a caution describes the stage, the confidence
 level asks for a check, and the report states the limit. The running task page shows the
-elapsed time against the limit and, during reference screening, the number of references
-screened with an estimate of the time left in that stage.
+current stage and, while references are screened or fits refined, how many are done
+with an estimate of the time left in that stage (`1 / 4 fits refined, ~5 min remaining`);
+`GET /api/task/{id}/progress` also returns the elapsed time and the limit (`elapsed_s`, `budget_s`).
 
 **Environment switches.** `DARA_CANDIDATE_PREFILTER`, `DARA_SCREENING_TIMEOUT_S` and
 `DARA_MAX_RUNTIME_S` are read by the analysis engine on the server. The value `off`
@@ -169,14 +216,17 @@ is a kill switch: it disables the feature for every job, even when a submission 
 
 ## Reference CIF library
 
-The **Reference library CIFs** control in Submit selects CIF files stored on the server
-(`GET/POST /api/reference-cifs`, `DELETE /api/reference-cifs/{id}`); **Manage library**
-uploads, lists and deletes them. Files are checked when added and any warnings are
-shown. Selected ids are submitted as `library_cif_ids`. The control is hidden when the
-server does not provide the library endpoints.
+The **Reference library CIFs** control under **Advanced** in Submit selects CIF files
+stored on the server (`GET/POST /api/reference-cifs`, `DELETE /api/reference-cifs/{id}`);
+**Reference CIFs…** opens the library, where **Add CIF to library** uploads a file and the
+list shows and deletes the stored ones. Files are checked when added and any warnings
+are shown. Selected ids are submitted as `library_cif_ids`. The control is hidden when
+the server does not provide the library endpoints.
 
 ## Materials Project key status
 
 Next to the MP switch, Submit shows whether `MP_API_KEY` is configured and accepted
 (`GET /api/mp-key/status`, `?refresh=true` forces a new check). Materials Project
-queries require the key in the server environment; restart `START.cmd` to enter one.
+queries require the key in the server environment: run `START.cmd -SetApiKey` in the
+DARA folder and restart DARA (or, in the installed desktop app, close DARA, then run
+`"<install folder>\DARA.exe" --set-api-key` in Windows Run, `Win+R`).

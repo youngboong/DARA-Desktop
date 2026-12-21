@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { cautionDisplay, cautionRemedies, remedyForCaution, splitUndefinedParameters } from '../src/dara/server/ui/src/components/fitCautions.mjs';
+import { cautionDisplay, cautionRemedies, reasonItems, remedyForCaution, splitUndefinedParameters } from '../src/dara/server/ui/src/components/fitCautions.mjs';
 import { preciseRwp, reasonsText } from '../src/dara/server/ui/src/components/confidence.mjs';
-import { listContext, positionText, resultsHref, seriesOf, taskHref } from '../src/dara/server/ui/src/components/sampleNav.mjs';
+import { compareHref, listContext, positionText, resultsHref, seriesOf, taskHref } from '../src/dara/server/ui/src/components/sampleNav.mjs';
 import { fillKeys } from '../src/dara/server/ui/src/components/composition.mjs';
 import { spacegroupOfPhase } from '../src/dara/server/ui/src/components/versions.mjs';
 
@@ -54,12 +54,44 @@ assert.equal(cautionDisplay(uncertain, fit).text, 'Li2CO3, C2/c: the weight frac
 assert.deepEqual(splitUndefinedParameters('Refinement of X failed (A, k1 undefined); its amount is not reliable.'),
   { text: 'Refinement of X failed; its amount is not reliable.', parameters: 'A, k1' });
 
-// Verdict reasons carry the two decimals of the tables (task 41 v3, Fe2O3: 2.65 vs 2.64).
+// Task 7 v6: two entries of one spinel; the verdict reasons name each by its record (T17).
+{
+  const S = ['MnCr2O4_227_(cod_9012051)', 'MnCr2O4_227_(mp_mp-28226)-0', 'Cr2O3_167_(cod_1)-0'];
+  const sibling = 'Same compound as MnCr2O4, Fd-3m (Fd-3m); weight split between entries unreliable.';
+  const phases = {
+    [S[0]]: { level: 'ambiguous', evidence: { weight_percent: 9.735, sibling: { kind: 'duplicate', phase: S[1], message: sibling } } },
+    [S[1]]: { level: 'ambiguous', evidence: { weight_percent: 90.265, sibling: { kind: 'duplicate', phase: S[0], message: sibling } } },
+    [S[2]]: { level: 'ambiguous', evidence: {} },
+  };
+  const reasons = [sibling, 'Ambiguous evidence for MnCr2O4, Fd-3m.', 'Ambiguous evidence for MnCr2O4, Fd-3m.', 'Ambiguous evidence for Cr2O3, R-3c.'];
+  const items = reasonItems(reasons, phases);
+  assert.deepEqual(items.slice(0, 3).map(item => item.phase), [S[0], S[0], S[1]]);
+  assert.equal(items[3], reasons[3], 'a compound with one entry keeps the server sentence');
+  const spinel = { phases: S, symbolOf: name => ({ 227: 'Fd-3m', 167: 'R-3c' })[spacegroupOfPhase(name)], symbols: ['Fd-3m', 'R-3c'], confidence: phases, details: {} };
+  assert.deepEqual(items.map(item => cautionDisplay(item, spinel).text), [
+    'MnCr2O4, Fd3̄m, COD 9012051: same compound as MnCr2O4, Fd3̄m, MP mp-28226; the split of the amount between the two entries is not reliable.',
+    'Ambiguous evidence for MnCr2O4, Fd3̄m, COD 9012051.',
+    'Ambiguous evidence for MnCr2O4, Fd3̄m, MP mp-28226.',
+    'Ambiguous evidence for Cr2O3, R3̄c.',
+  ]);
+  // One sentence for two entries (deduplicated) cannot say which: it stays as sent.
+  assert.equal(reasonItems(['Ambiguous evidence for MnCr2O4, Fd-3m.'], phases)[0], 'Ambiguous evidence for MnCr2O4, Fd-3m.');
+  // A weak entry is told by its amount.
+  const weak = { ...phases, [S[0]]: { ...phases[S[0]], level: 'weak' } };
+  assert.equal(reasonItems(['Weak evidence for MnCr2O4, Fd-3m (9.7 wt%).'], weak)[0].phase, S[0]);
+  assert.equal(cautionDisplay(reasonItems(['Weak evidence for MnCr2O4, Fd-3m (9.7 wt%).'], weak)[0], { ...spinel, confidence: weak }).text,
+    'Weak evidence for MnCr2O4, Fd3̄m, COD 9012051 (9.7 wt%).');
+}
+
+// Verdict reasons carry the two decimals of the tables (task 41 v3, Fe2O3: 2.65 vs 2.64), in the page's Rwp format.
 const fe2o3 = { reasons: ['Present in 1 of 6 candidate models.', 'Candidate 1 without this phase fits almost as well (Rwp 2.6% vs 2.6%).'],
   evidence: { alternative: { rwp: 2.65, delta_rwp: 0.009999999999999787 } } };
-assert.deepEqual(reasonsText(fe2o3), ['Present in 1 of 6 candidate models.', 'Candidate 1 without this phase fits almost as well (Rwp 2.65% vs 2.64%).']);
+assert.deepEqual(reasonsText(fe2o3), ['Present in 1 of 6 candidate models.', 'Candidate 1 without this phase fits almost as well (Rwp 2.65 % vs 2.64 %).']);
 assert.equal(preciseRwp('Candidate 3 fits almost as well (Rwp 2.8% vs 2.6%) with a different polymorph of this phase.', { structure_model_alternative: { rwp: 2.83, delta_rwp: 0.19 } }),
-  'Candidate 3 fits almost as well (Rwp 2.83% vs 2.64%) with a different polymorph of this phase.');
+  'Candidate 3 fits almost as well (Rwp 2.83 % vs 2.64 %) with a different polymorph of this phase.');
+// the server's newer sentence (two decimals, a space before %) is read the same way
+assert.equal(preciseRwp('Candidate 3 fits almost as well (Rwp 2.83 % vs 2.64 %) with a different polymorph of this phase.', { structure_model_alternative: { rwp: 2.83, delta_rwp: 0.19 } }),
+  'Candidate 3 fits almost as well (Rwp 2.83 % vs 2.64 %) with a different polymorph of this phase.');
 assert.equal(preciseRwp('Ambiguous evidence for X (Rwp 2.6% vs 2.6%).', {}), 'Ambiguous evidence for X (Rwp 2.6% vs 2.6%).');
 
 // Sample navigation contract: ?id=41&list=38,41,44&back=<encoded Results query>.
@@ -76,10 +108,40 @@ assert.equal(listContext('?id=9&list=38,41', '9').prev, null, 'a task outside th
 assert.equal(resultsHref(listContext('?back=javascript:alert(1)', '1')), '/results?javascript%3Aalert%281%29=', 'back stays a query string');
 assert.equal(seriesOf(listContext(`?id=3&back=${encodeURIComponent('from=series&id=s-1')}`, '3')), 's-1', 'opened from a series');
 assert.equal(seriesOf(context), null);
+// Opened from Compare (L34b): back carries compare=<its query>; Results is reached without it.
+const compared = listContext(`?id=5&list=5,6&back=${encodeURIComponent(`page=1&compare=${encodeURIComponent('ids=5,6&view=stack')}`)}`, '5');
+assert.equal(compareHref(compared), '/compare/?ids=5,6&view=stack');
+assert.equal(resultsHref(compared), '/results?page=1');
+assert.equal(compareHref(context), null);
+assert.equal(taskHref(6, compared), `/task/?id=6&list=5,6&back=${encodeURIComponent(compared.back)}`, 'Next keeps the way back to the comparison');
 
 // Duplicates never share a tray fill; a compound keeps one fill across fits.
 const keys = fillKeys([{ phases: P, weights }, { phases: [P[1], P[2]], weights }], name => `${name.split('_')[0]}:${spacegroupOfPhase(name)}`);
 assert.equal(keys.get(P[1]), 'ZrO2:14');
+
+{
+  const { cautionsBesideBanner } = await import('../src/dara/server/ui/src/components/fitCautions.mjs');
+  const { mouseHelp } = await import('../src/dara/server/ui/src/components/keyboardShortcuts.mjs');
+
+  const items = [
+    { code: 'correlated_residuals', level: 'info', message: 'Durbin–Watson 0.45 < 1' },
+    { code: 'sample_displacement', level: 'warning', message: 'Specimen displacement from the fit: +0.35 mm' },
+    { code: 'broad_background', level: 'info', message: 'Broad background hump' },
+    { code: 'refinement_failed', level: 'warning', message: 'Refinement of Fe2O3 failed; its amount is not reliable.' },
+    { code: 'insignificant_phase', level: 'warning', message: 'Minor phase < 1 wt%' },
+  ];
+  const reasons = [
+    'Specimen displacement from the fit: +0.35 mm (shifts peaks by -0.10° at 30° 2θ); large.',
+    'Broad background hump: weight fractions refer to crystalline phases only.',
+    'Refinement of Fe2O3 failed; its amount is not reliable.',
+  ];
+  const beside = cautionsBesideBanner(items, true, reasons, { hasDwChip: true });
+  assert.deepEqual(beside.map(item => item.code), ['insignificant_phase']);
+  const noBannerWithDw = cautionsBesideBanner(items, false, [], { hasDwChip: true });
+  assert.ok(!noBannerWithDw.some(item => item.code === 'correlated_residuals'));
+  assert.equal(mouseHelp(false).find(row => /wheel/i.test(row.keys)).keys, 'Wheel');
+  assert.equal(mouseHelp(true).find(row => /wheel/i.test(row.keys)).keys, 'Ctrl+wheel');
+}
 assert.equal(keys.get(P[0]), `ZrO2:14|${P[0]}`);
 assert.equal(keys.get(P[3]), 'ZrO2:57');
 
@@ -100,7 +162,8 @@ import { controlsLabel, phaseTableTsv } from '../src/dara/server/ui/src/componen
   // the clipboard keeps the plain symbol the screen shows with an overbar
   assert.equal(phaseTableTsv(['Si_227_(cod_1)-0'], { symbolOf: () => 'Fd-3m' }).split('\n')[1], 'Si\tFd-3m\t\t');
   assert.equal(controlsLabel({ lattice: 'refine', lattice_percent: 2, orientation: 'SPHAR4', peak_width: 'inherit' }),
-    'Controls: preferred orientation SPHAR4, lattice ±2 %');
+    'Controls: preferred orientation (spherical harmonics, order 4), lattice ±2 %');
+  assert.equal(controlsLabel({ orientation: 'isotropic' }), 'Controls: no preferred orientation');
   assert.equal(controlsLabel({ lattice: 'inherit', orientation: 'inherit', peak_width: 'inherit' }), null);
   console.log('phase table and controls label ok');
 }

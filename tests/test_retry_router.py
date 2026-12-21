@@ -281,11 +281,47 @@ def test_remedy_keeps_only_effective_changes(monkeypatch):
 
 
 def test_effective_values_normalise_none():
-    assert retry_router._effective("screening_timeout_s", None) == 1200.0
-    assert retry_router._effective("screening_timeout_s", 300) == 300.0
-    assert retry_router._effective("max_analysis_minutes", None) is None
-    assert retry_router._effective("max_analysis_minutes", 60) == 60.0
-    assert retry_router._effective("use_mp", True) is True
+    from dara.server.failure_summary import _effective
+
+    assert _effective("screening_timeout_s", None) == 1200.0
+    assert _effective("screening_timeout_s", 300) == 300.0
+    assert _effective("max_analysis_minutes", None) is None
+    assert _effective("max_analysis_minutes", 60) == 60.0
+    assert _effective("use_mp", True) is True
+
+
+def test_failure_summary_offers_a_fix_only_when_the_retry_plan_has_one(monkeypatch):
+    from dara.server.failure_summary import summarize_failure
+
+    missing = "Traceback...\nValueError: No reference CIFs were found for this analysis.\n"
+    cases = [
+        (_search_record(), {"label": "Retry with longer time limits"}),
+        (_search_record(screening_timeout_s=1200.0, max_runtime_s=None), None),
+        (_search_record(error=missing), None),  # COD already on, no Materials Project
+        (_search_record(error=missing, cif_dbs=[{"@class": "MaterialsProjectDatabase", "max_structures": 80}]),
+         {"label": "Retry with COD enabled and more MP structures"}),
+        (_selected_record(), None),
+    ]
+    for record, remedy in cases:
+        _install(monkeypatch, record)
+        summary = summarize_failure(record["error"], retry_router.remedy_settings(record))
+        assert summary["remedy"] == remedy
+        assert (_plan(record["index"])["label"] is None) == (remedy is None)
+
+
+def test_failed_task_payload_offers_the_fix_of_its_retry_plan(monkeypatch):
+    from datetime import datetime
+
+    missing = "Traceback...\nValueError: No reference CIFs were found for this analysis.\n"
+    with_fix = _search_record(index=15, error=missing, cif_dbs=[{"@class": "MaterialsProjectDatabase", "max_structures": 80}])
+    without = _search_record(index=14, error=missing)  # COD already on, no Materials Project
+    for record in (with_fix, without):
+        record["submitted_time"] = datetime(2026, 12, 15, 18, 33)
+    _install(monkeypatch, with_fix, without)
+    payload = asyncio.run(api_router.result(15))
+    assert payload["status"] == "FIZZLED" and payload["error_summary"]["code"] == "no_candidates"
+    assert payload["error_summary"]["remedy"] == {"label": "Retry with COD enabled and more MP structures"}
+    assert asyncio.run(api_router.result(14))["error_summary"]["remedy"] is None
 
 
 def test_eflech_timeout_gets_its_own_label_and_no_timeout_remedy(monkeypatch):

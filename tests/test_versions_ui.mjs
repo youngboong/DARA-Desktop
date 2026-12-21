@@ -4,8 +4,8 @@ import {
   plotQuery, refSourceForHint, removeRequest, selectionLabel,
   alternativeOfVerdict, formatSpacegroup, spacegroupOfPhase,
   progressView, runText, existingPhase, refineAllBase, versionReadyText, versionGone, replacementOf,
-  availableComparisonBase, weightRows,
-  BASELINE_LABEL, backgroundRequest, displayedCandidateOf, referenceVariants, baselineRequest, baselineVersion, comparisonBase, isMissingEndpoint, needsBaseline, selectOptionGroups, selectedPhasesRequest,
+  availableComparisonBase, weightRows, weightText,
+  BASELINE_LABEL, backgroundRequest, displayedCandidateOf, referenceVariants, baselineRequest, baselineVersion, comparisonBase, failureText, isMissingEndpoint, needsBaseline, retryChangeLines, selectOptionGroups, selectedPhasesRequest,
 } from '../src/dara/server/ui/src/components/versions.mjs';
 import { adoptedLabel } from '../src/dara/server/ui/src/components/resultsList.mjs';
 
@@ -32,9 +32,9 @@ const data = {
   versions: [{ version: 1, label: 'Original analysis' }, { version: 3, label: 'Added Fe3O4' }],
 };
 assert.equal(selectionLabel('best', data), 'v1 (automatic fit)');
-assert.equal(selectionLabel(4, data), 'C2 — Rwp 7.1%');
+assert.equal(selectionLabel(4, data), 'C2 — Rwp 7.10 %');
 // an index in no displayed row: name the stored number, not a displayed position
-assert.equal(selectionLabel(9, data), 'Search candidate #10');
+assert.equal(selectionLabel(9, data), 'Search fit #10');
 
 // --- merged results (same phases, other database record) ---------------------------------------
 const merged = {
@@ -46,10 +46,10 @@ const merged = {
     { source_index: 2, rwp: 7.0, merged_results: [] },
   ],
 };
-assert.equal(selectionLabel(0, merged), 'C1, other reference (cod_1010004) — Rwp 7.35%');
-assert.equal(selectionLabel(3, merged), 'C1 (stored #4) — Rwp 7.4%');
-assert.equal(selectionLabel(1, merged), 'C1 — Rwp 6.87%');
-assert.equal(selectionLabel(2, merged), 'C2 — Rwp 7%');
+assert.equal(selectionLabel(0, merged), 'C1, other reference (cod_1010004) — Rwp 7.35 %');
+assert.equal(selectionLabel(3, merged), 'C1 (stored #4) — Rwp 7.40 %');
+assert.equal(selectionLabel(1, merged), 'C1 — Rwp 6.87 %');
+assert.equal(selectionLabel(2, merged), 'C2 — Rwp 7.00 %');
 assert.equal(displayedCandidateOf(merged.all_results, 0).number, 1);
 assert.equal(displayedCandidateOf(merged.all_results, 0).member.rwp, 7.35);
 assert.equal(displayedCandidateOf(merged.all_results, 2).member, null);
@@ -58,7 +58,7 @@ assert.deepEqual(referenceVariants(merged.all_results[0]).map(m => m.source_inde
 const mergedOptions = selectOptionGroups(merged.all_results, [])[1].options;
 // the other record follows its candidate; a reordering of the same references is not listed
 assert.deepEqual(mergedOptions.map(o => o.value), [1, 0, 2]);
-assert.equal(mergedOptions[1].label, 'C1, other reference (cod_1010004) — Rwp 7.35%');
+assert.equal(mergedOptions[1].label, 'C1, other reference (cod_1010004) — Rwp 7.35 %');
 assert.equal(selectionLabel('version:3', data), 'v3 — Added Fe3O4');
 // A version missing from the loaded list was deleted (replaced quick check, deleted version).
 assert.equal(selectionLabel('version:7', data), 'v7 (deleted)');
@@ -129,8 +129,8 @@ assert.equal(empty.find(row => row.key === 'rwp').better, false);
 // --- adoptedTag -------------------------------------------------------------------------------
 assert.equal(adoptedTag('best'), null);
 assert.equal(adoptedTag(null), null);
-assert.equal(adoptedTag(0), 'candidate 1 adopted');
-assert.equal(adoptedTag(2), 'candidate 3 adopted');
+assert.equal(adoptedTag(0), 'fit 1 adopted');
+assert.equal(adoptedTag(2), 'fit 3 adopted');
 assert.equal(adoptedTag('version:4'), 'v4 adopted');
 assert.equal(adoptedTag('version:1'), null);
 
@@ -139,6 +139,7 @@ assert.deepEqual(adoptedLabel('version:3'), { text: 'v3', title: 'Version 3 adop
 assert.equal(adoptedLabel('version:1'), null);
 assert.equal(adoptedLabel('best').text, 'v1');
 assert.equal(adoptedLabel(1).text, '#2');
+assert.equal(adoptedLabel(1).title, 'Fit #2 adopted');
 assert.equal(adoptedLabel('nonsense'), null);
 
 // --- etaText ----------------------------------------------------------------------------------
@@ -207,6 +208,38 @@ assert.equal(isMissingEndpoint(404, 'Task not found'), false);
 assert.equal(isMissingEndpoint(500, 'Not Found'), false);
 assert.equal(isMissingEndpoint(200, ''), false);
 
+// --- failureText: what the page says when a request fails (never the raw browser text) --------
+const DOWN = 'The DARA server did not answer. Check that the app is still running, then try again.';
+assert.equal(failureText(new TypeError('Failed to fetch')), DOWN);
+assert.equal(failureText(new Error('NetworkError when attempting to fetch resource.')), DOWN);
+assert.equal(failureText(new Error('Task not found')), 'Task not found', 'the server\'s own sentence');
+assert.equal(failureText(new Error('Request failed (HTTP 500).')), 'The server reported an error. Try again.', 'no bare HTTP code');
+assert.equal(failureText(new Error(''), 'Could not send the task.'), 'Could not send the task.');
+assert.equal(failureText(null), 'The server reported an error. Try again.');
+// A request the server refused without a sentence of its own (ApiError: SERVER_ERROR, the code only in the
+// browser's log) reads as the caller's own sentence, else as SERVER_ERROR; never with its HTTP code.
+{
+  const { SERVER_ERROR } = await import('../src/dara/server/ui/src/components/versions.mjs');
+  assert.equal(SERVER_ERROR, 'The server reported an error. Try again.');
+  assert.equal(failureText(new Error(SERVER_ERROR), 'The search did not finish. Try again.'), 'The search did not finish. Try again.');
+  assert.equal(failureText(new Error(SERVER_ERROR)), SERVER_ERROR);
+  assert.equal(failureText(new Error(''), 'Try again.'), 'Try again.', 'an answer without a detail');
+  assert.ok(!/HTTP|\d{3}/.test(failureText(new Error('Request failed (HTTP 502).'), 'The plot could not be loaded.')));
+  // an error answer that is not JSON (FastAPI's plain "Internal Server Error") holds no sentence of the server's
+  assert.equal(failureText(new SyntaxError('Unexpected token \'I\', "Internal S"... is not valid JSON'), 'Try again.'), 'Try again.');
+  assert.equal(failureText(new SyntaxError('JSON.parse: unexpected character at line 1 column 1 of the JSON data')), SERVER_ERROR);
+  assert.equal(failureText(new Error('Internal Server Error'), 'Could not load task 6.'), 'Could not load task 6.', 'bare HTTP reason phrase falls back');
+  assert.equal(failureText(new Error('Bad Gateway')), SERVER_ERROR);
+}
+
+// --- retryChangeLines: a retry plan in the Submit form's words (T19) ----------------------------
+assert.deepEqual(retryChangeLines({ use_cod: true, max_mp_structures: 300 }), ['COD: on', 'Materials Project structures: 300']);
+assert.deepEqual(retryChangeLines({ use_mp: false, candidate_prefilter: true, screening_timeout_s: 2400, max_analysis_minutes: 67.5 }),
+  ['Materials Project: off', 'Candidate pre-filter: on', 'Reference screening limit: 2400 s', 'Maximum analysis time: 67.5 min']);
+assert.deepEqual(retryChangeLines({ refinement_controls: { lattice: 'refine', lattice_percent: 3 } }), ['Refinement controls: lattice ±3 %']);
+assert.deepEqual(retryChangeLines({ mp_e_hull_cutoff: 0.1 }), ['Mp e hull cutoff: 0.1'], 'an unknown key in words, not code');
+assert.deepEqual(retryChangeLines(null), []);
+
 // --- backgroundRequest: Auto must be able to reset an explicit degree -------------------------
 assert.equal(backgroundRequest({ auto: true, degree: 8, ranges: [] }), null, 'nothing to change');
 assert.equal(backgroundRequest({ auto: true, degree: 8, ranges: [], baseDegree: null }), null);
@@ -227,6 +260,12 @@ assert.deepEqual(backgroundRequest({ auto: true, degree: 8, ranges: [[20, 25]], 
 assert.equal(backgroundRequest({ auto: true, degree: 8, ranges: [], manual: true }), null);
 assert.deepEqual(backgroundRequest({ auto: false, degree: 6, ranges: [], manual: true }),
   { background: { degree: 6, excluded_ranges: [] }, label: 'Background: 6 terms' });
+assert.equal(backgroundRequest({ auto: true, degree: 8, ranges: [[20, 25]], baseRanges: [[20, 25]] }),
+  null, 'unchanged base ranges do not produce a background request');
+assert.deepEqual(backgroundRequest({ auto: false, degree: 10, ranges: [[20, 25]], baseRanges: [[20, 25]] }),
+  { background: { degree: 10, excluded_ranges: [] }, label: 'Background: 10 terms' });
+assert.deepEqual(backgroundRequest({ auto: true, degree: 8, ranges: [[20, 25], [30, 35]], baseRanges: [[20, 25]] }),
+  { background: { degree: null, excluded_ranges: [[30, 35]] }, label: 'Excluded 30–35°' });
 
 // --- code drift: automatic baseline ---------------------------------------------------------
 assert.deepEqual(baselineRequest(), { base: 'best', controls: {}, origin: 'manual', label: 'Baseline (current code)' });
@@ -244,10 +283,19 @@ assert.equal(needsBaseline(true, withBaseline, { base: 'best' }), false);
 assert.equal(needsBaseline(true, [{ version: 1 }], { base: 'version:3' }), false);
 assert.equal(needsBaseline(true, [{ version: 1 }], { base: 'best', label: BASELINE_LABEL }), false);
 const groups = selectOptionGroups([{ source_index: 4, rwp: 7.1 }, { rwp: 8 }], withBaseline);
-assert.deepEqual(groups.map(g => g.label), ['Automatic', 'Candidates', 'Versions']);
+assert.deepEqual(groups.map(g => g.label), ['Automatic', 'Fits', 'Versions']);
 assert.deepEqual(groups[1].options.map(o => o.value), [4, 1]);
 assert.deepEqual(groups[2].options.map(o => o.value), ['version:2', 'version:3']);
-assert.deepEqual(selectOptionGroups([], [{ version: 1 }]).map(g => g.label), ['Automatic', 'Candidates']);
+assert.deepEqual(selectOptionGroups([], [{ version: 1 }]).map(g => g.label), ['Automatic'], 'an empty group is not shown');
+// P26: a fit is listed once; the fit that is v1 (its Rwp) is not repeated under Fits
+{
+  const v1 = [{ version: 1, rwp: 6.24 }, { version: 2, rwp: 10.62, label: 'x' }];
+  assert.deepEqual(selectOptionGroups([{ source_index: 0, rwp: 6.24 }], v1).map(g => g.label), ['Automatic', 'Versions']);
+  const two = selectOptionGroups([{ source_index: 0, rwp: 6.24 }, { source_index: 1, rwp: 7.5 }], v1);
+  assert.deepEqual(two.find(g => g.label === 'Fits').options.map(o => [o.value, o.label]), [[1, 'C2 — Rwp 7.50 %']]);
+  assert.deepEqual(selectOptionGroups([{ source_index: 0, rwp: 6.24 }], []).find(g => g.label === 'Fits').options.map(o => o.value), [0],
+    'no versions list: nothing to compare with, the fit stays');
+}
 
 // --- "Select phases" checklist -> quick re-refinement body ------------------------------------
 {
@@ -284,14 +332,14 @@ assert.equal(refineAllRequest(2).label, 'All phases refined');
 {
   const adoptGroups = selectOptionGroups([{ source_index: 0, rwp: 7 }], quickRows, { adoptable: true });
   assert.deepEqual(adoptGroups[2].options.map(o => o.value), ['version:3']);
-  assert.deepEqual(selectOptionGroups([], quickRows)[2].options.map(o => o.value), ['version:2', 'version:3']);
+  assert.deepEqual(selectOptionGroups([], quickRows).find(g => g.label === 'Versions').options.map(o => o.value), ['version:2', 'version:3']);
   assert.deepEqual(selectOptionGroups([], [{ version: 1 }, { version: 2, refine_mode: 'fast' }], { adoptable: true }).map(g => g.label),
-    ['Automatic', 'Candidates']);
+    ['Automatic']);
   // a legacy adopted quick check is shown readably, but cannot be chosen again
   const legacyGroups = selectOptionGroups([], quickRows, { adoptable: true, current: 'version:2' });
-  assert.deepEqual(legacyGroups[2].options.map(o => [o.value, o.label, Boolean(o.disabled)]),
-    [['version:2', 'v2 (quick check)', true], ['version:3', legacyGroups[2].options[1].label, false]]);
-  assert.deepEqual(selectOptionGroups([], quickRows, { adoptable: true, current: 'version:3' })[2].options.map(o => o.value), ['version:3']);
+  assert.deepEqual(legacyGroups.find(g => g.label === 'Versions').options.map(o => [o.value, o.label, Boolean(o.disabled)]),
+    [['version:2', 'v2 (quick check)', true], ['version:3', legacyGroups.find(g => g.label === 'Versions').options[1].label, false]]);
+  assert.deepEqual(selectOptionGroups([], quickRows, { adoptable: true, current: 'version:3' }).find(g => g.label === 'Versions').options.map(o => o.value), ['version:3']);
 }
 
 // the full fit of a quick check is compared with the quick check's own base (the check is removed)
@@ -376,12 +424,30 @@ console.log('missing bases ok');
   assert.equal(weightRows({ weight_percent: { 'TiO2_136_(cod_1)-0': 60 } }, { weight_percent: { 'TiO2_141_(cod_2)-0': 60 } }).length, 2);
   assert.deepEqual(weightRows({ weight_percent: { BiFeO3: 60 } }, { weight_percent: { BiFeO3: 55, Other: 45 } })
     .map(row => [row.key, row.a, row.b]), [['name:BiFeO3', 60, 55], ['name:Other', null, 45]]);
-  // two phases of one compound in a fit are paired by weight and numbered
+  // two phases of one compound: same record pairs with itself first, remaining records pair by weight
   const two = weightRows({ weight_percent: { [A1]: 20, [A2]: 70, [B]: 10 } }, { weight_percent: { [A1]: 80, [B]: 20 } });
-  assert.deepEqual(two.map(row => [row.formula, row.a, row.b]), [['Bi2O3 (COD 1010004 / COD 9012546)', 70, 80], ['Bi2O3 (COD 9012546)', 20, null], ['Nb16.8O42', 10, 20]]);
+  assert.deepEqual(two.map(row => [row.formula, row.a, row.b]), [['Bi2O3 (COD 9012546)', 20, 80], ['Bi2O3 (COD 1010004)', 70, null], ['Nb16.8O42', 10, 20]]);
   assert.equal(new Set(two.map(row => row.key)).size, 3);
+  // Task 7 v1 vs v6: COD 9012051 is in both fits even though MP mp-28226 is heavier in v6 (RT2)
+  const spCod = 'MnCr2O4_227_(cod_9012051)';
+  const spCod0 = 'MnCr2O4_227_(cod_9012051)-0';
+  const spMp = 'MnCr2O4_227_(mp_mp-28226)-0';
+  const v1v6 = weightRows(
+    { weight_percent: { [spCod]: 100 }, phase_identity: { [spCod]: 'MnCr2O4_227' } },
+    { weight_percent: { [spCod0]: 9.7348, [spMp]: 90.2652 }, phase_identity: { [spCod0]: 'MnCr2O4_227', [spMp]: 'MnCr2O4_227' } },
+  );
+  assert.deepEqual(v1v6.map(row => [row.formula, row.a, row.b]), [['MnCr2O4 (COD 9012051)', 100, 9.7348], ['MnCr2O4 (MP mp-28226)', null, 90.2652]]);
   console.log('fit comparison weight rows ok');
 }
+
+// --- weightText: one amount format, rounded to the e.s.d. ----------------------------------------
+assert.equal(weightText(51.42851, 0.29), '51.4 ± 0.3');
+assert.equal(weightText(51.42851, 0.05), '51.43 ± 0.05');
+assert.equal(weightText(51.42851, 0.05, { bare: true }), '51.43');
+assert.equal(weightText(48.5715, null), '48.6');
+assert.equal(weightText(100, null), '100');
+assert.equal(weightText(100.0, undefined, { bare: true }), '100');
+assert.equal(weightText(null, 0.2), '—');
 
 // --- audit fixes: labels, deltas, deep link, alternative link, phase options ---------------------
 import {
@@ -397,8 +463,8 @@ import {
   const results = [{ source_index: 0, rwp: 3, merged_results: [{ source_index: 1, differing_phases: ['X_1_(cod_5)-0'] }] }, { source_index: 2, rwp: 4 }];
   assert.equal(deltaBaseText('best'), 'vs v1:');
   assert.equal(deltaBaseText('version:2'), 'vs v2:');
-  assert.equal(deltaBaseText(2, results), 'vs candidate 2:');
-  assert.equal(deltaBaseText(1, results), 'vs candidate 1 (other reference):');
+  assert.equal(deltaBaseText(2, results), 'vs fit 2:');
+  assert.equal(deltaBaseText(1, results), 'vs fit 1 (other reference):');
 
   // a merged result is not "candidate 2"
   const merged = alternativeLink({ candidate_number: 2, source_index: 1 }, results, null);
@@ -419,6 +485,13 @@ import {
   assert.equal(versionLabel(twins[2], twins), 'Added Fe2O3 · all phases refined (SG 166)');
   assert.equal(versionLabel(versions[1], versions), 'Added Fe2O3 · all phases refined', 'unique labels stay as they are');
   assert.equal(selectionLabel('version:14', { versions: twins }), 'v14 — Added Fe2O3 · all phases refined (SG 166)');
+  // a second entry of one compound (formula and space group) is named by its record (task 7 v6)
+  const spinel = ['MnCr2O4_227_(cod_9012051)', 'MnCr2O4_227_(mp_mp-28226)-0'];
+  assert.equal(addedLabel('MnCr2O4', { symbol: 'Fd-3m', ref: spinel[1] }, { displayedPhases: [spinel[0]] }), 'Added MnCr2O4 (Fd3̄m, MP mp-28226)');
+  const v6 = { version: 6, label: 'Added MnCr2O4 (SG 227), all phases refined', phases: spinel, origin: { added: [spinel[1]] }, phase_symbols: { [spinel[1]]: 'Fd-3m' } };
+  assert.equal(versionLabel(v6, [v6]), 'Added MnCr2O4 (Fd3̄m, MP mp-28226), all phases refined');
+  assert.equal(versionLabel({ ...v6, label: 'Added MnCr2O4' }, []), 'Added MnCr2O4 (Fd3̄m, MP mp-28226)');
+  assert.equal(versionLabel({ ...v6, phases: [spinel[1]] }, []), v6.label, 'one entry: the stored label');
   assert.deepEqual(phaseLabels(['Bi2O3_14_(cod_1)-0', 'Nb16.8O42_1_(cod_2)-0', 'Bi2O3_15_(cod_3)-0']),
     ['Bi2O3 (SG 14)', 'Nb16.8O42', 'Bi2O3 (SG 15)']);
   const y2o3 = weightRows({ weight_percent: { 'Y2O3_206_(cod_1)-0': 90 } }, { weight_percent: { 'Y2O3_199_(cod_2)-0': 88 } },
@@ -476,7 +549,7 @@ import { phaseSymbolLookup } from '../src/dara/server/ui/src/components/versions
   const order = [{ source_index: 0, rwp: 3, merged_results: [{ source_index: 4, differing_phases: [] }] }];
   assert.equal(alternativeLink({ source_index: 4 }, order, null).text, 'View C1 (stored #5)');
   assert.equal(alternativeLink({ source_index: 4 }, order, null).title, 'Show C1 (stored #5)');
-  assert.equal(deltaBaseText(4, order), 'vs candidate 1 (stored #5):');
+  assert.equal(deltaBaseText(4, order), 'vs fit 1 (stored #5):');
 
   // version rows carry their own symbols; a lookup fills in the rest
   const rows = [

@@ -11,6 +11,7 @@ from html import escape
 import numpy as np
 
 from dara import known_phases
+from dara.miller import hkl_text
 from dara.server.report import html as H
 from dara.server.report.figures import fit_figure
 from dara.server.report.references import Citations
@@ -21,8 +22,9 @@ NOT_RECORDED = "not recorded"
 FIGURE_CAPTION = (
     "Figure 1. Observed (black circles), calculated (red line) and background (grey line) intensities, "
     "reflection positions of each phase (vertical bars) and the difference curve (observed − calculated, "
-    "grey). Shaded intervals were excluded from refinement."
+    "grey)."
 )
+EXCLUDED_CAPTION = " Shaded intervals were excluded from refinement."  # only when the task has some
 HKL_CAPTION = " Miller indices (hkl) label the strongest reflections."
 NOT_VERIFIED = "Peak matching only, not verified by a fit"  # the status of an identification (also on its page)
 LIMITATIONS = (
@@ -170,7 +172,7 @@ def _refinement_text(params: dict, candidate_summary: dict) -> str:
         refined.append("isotropic crystallite-size broadening")
     if str(params.get("k1", "")) != "fixed" or str(params.get("k2", "")) != "fixed":
         refined.append("microstrain broadening")
-    refined += ["the background", "the specimen displacement (EPS2)"]
+    refined += ["the background", "the specimen displacement"]
     listing = ", ".join(refined[:-1]) + ", and " + refined[-1]
     sentence = (
         f"In the final refinement, {listing} were refined, while the zero-point error was "
@@ -195,10 +197,12 @@ def _refinement_text(params: dict, candidate_summary: dict) -> str:
 def _background_curve_text(anchors, refinement, refinement_params=None) -> str:
     """Sentence on a user-defined background; the deviation is read back from the fitted background."""
     from dara import background_curve
+    from dara.export.pattern_data import measured_frame
 
     data = getattr(refinement, "plot_data", None)
     try:
-        shift, _ = background_curve.curve_shift(data.x, data.y_bkg, anchors, refinement_params)
+        # the fitted background in the measured file's units, as the anchors were drawn (not the .dia's)
+        shift, _ = background_curve.curve_shift(data.x, measured_frame(data)[2], anchors, refinement_params)
     except Exception:  # noqa: BLE001 - the sentence is written without the deviation
         shift = None
     return background_curve.methods_sentence(len(anchors), shift)
@@ -310,20 +314,18 @@ def _methods_paragraph(
     radius = f", goniometer radius {radius_mm:g} mm" if radius_mm else ""
     excluded = _excluded_clause(excluded_ranges)
 
-    parts = [
+    para1 = [
         f"The powder X-ray diffraction pattern ({escape(filename)}) was {recorded}. ",
         f"Data from {tmin}° to {tmax}° 2θ ({points} points) were analysed{excluded}. ",
-    ]
-    parts.append(
         f"Phases were identified and quantified by automated Rietveld refinement with DARA "
         f"{escape(_dara_version())} {citations.cite('dara')}, which uses "
         f"{escape('BGMN ' + bgmn_version if bgmn_version else 'BGMN')} {citations.cite('bgmn')} "
-        f"with the fundamental-parameters profile “{escape(str(profile))}”{radius}. "
-    )
+        f"with the fundamental-parameters profile “{escape(str(profile))}”{radius}. ",
+    ]
     details = ((task.get("job") or {}).get("metadata") or {}).get("instrument_profile_details") or {}
     calibration = details.get("calibration") if isinstance(details, dict) else None
     if isinstance(calibration, dict) and calibration.get("standard"):
-        parts.append(
+        para1.append(
             f"The instrument function was calibrated with a {escape(str(calibration['standard']))} standard "
             f"(detector width DetW fitted to {calibration.get('detw')} mm"
             + (f" on {escape(str(calibration['date']))}" if calibration.get("date") else "") + "). "
@@ -341,17 +343,17 @@ def _methods_paragraph(
         items.append("user-supplied CIF files")
     if items:
         listing = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
-        parts.append(
+        para1.append(
             f"Candidate structures came from {listing} and were processed with pymatgen "
             f"{citations.cite('pymatgen')}. "
         )
     else:
-        parts.append("The sources of the candidate structures were not recorded. ")
+        para1.append("The sources of the candidate structures were not recorded. ")
     summary = getattr(document, "candidate_summary", None)
     runtime_text = _runtime_text(summary, getattr(document, "search_summary", None))
     if runtime_text:
-        parts.append(runtime_text + " ")
-    parts.append(
+        para1.append(runtime_text)
+    para2 = [
         escape(
             _refinement_text(
                 getattr(document, "final_refinement_params", None),
@@ -359,23 +361,23 @@ def _methods_paragraph(
             )
         )
         + " "
-    )
+    ]
     curve_params = search_settings.get("refinement_params") or {}
     anchors = curve_params.get("background_anchors")
     if anchors:
-        parts.append(escape(_background_curve_text(anchors, refinement, curve_params)) + " ")
-    parts.append("Weight fractions were calculated from the refined scale factors.")
+        para2.append(escape(_background_curve_text(anchors, refinement, curve_params)) + " ")
+    para2.append("Weight fractions were calculated from the refined scale factors.")
     from dara.result import le_bail_phases
 
     le_bail = sorted(le_bail_phases(getattr(refinement, "lst_data", None)))
     if le_bail:
         names = " and ".join(_plain_name(name) for name in le_bail)
-        parts.append(
+        para2.append(
             f" {escape(names)} was fitted by the Le Bail method (reflection intensities refined freely, "
             "without a structure model), so its amount was not determined; the weight fractions of the "
             "other phases are relative to each other."
         )
-    return "<p>" + "".join(parts) + "</p>"
+    return "<p>" + "".join(para1).strip() + "</p><p>" + "".join(para2).strip() + "</p>"
 
 
 # ---------------------------------------------------------------------------
@@ -608,12 +610,8 @@ def _weight_footnotes(phase_details, phases_confidence, name_of) -> tuple[dict, 
         mark = _FOOTNOTE_MARKS[len(marks) % len(_FOOTNOTE_MARKS)]
         marks[phase] = f"<sup>{mark}</sup>"
         message = str(status.get("message") or "").rstrip(".")
-        if flag == "unreliable":
-            keys = ", ".join(status.get("undefined") or {})
-            text = (
-                f"Refinement failed. Refinement of {name_of(phase)} failed"
-                + (f" ({keys} undefined)" if keys else "") + "; its amount is not reliable."
-            )
+        if flag == "unreliable":  # without the engine's undefined variables, as the page's reason
+            text = f"Refinement of {name_of(phase)} failed; its amount is not reliable."
         else:
             text = f"Uncertain amount. {name_of(phase)}: " + (
                 message or "the weight fraction is not well constrained by this pattern"
@@ -639,7 +637,7 @@ def _reference_cell(phase: str) -> str:
     if mp:
         record = mp.group(1)
         return (
-            f'<a href="https://materialsproject.org/materials/mp-{record}">mp-{record}</a>'
+            f'<a href="https://next-gen.materialsproject.org/materials/mp-{record}">mp-{record}</a>'
         )
     icsd = re.search(r"icsd[_-]?(\d+)", phase, re.I)
     if icsd:
@@ -687,7 +685,7 @@ def _conditions_table(
         rows.append(("Instrument", instrument))
     return H.table(
         ["Condition", "Value"], [[escape(k), escape(v)] for k, v in rows],
-        caption=numbering.caption("Analysis conditions."), widths=[24, 76],
+        caption=numbering.caption("Analysis conditions."), widths=[24, 76], align="ll",
     )
 
 
@@ -772,7 +770,7 @@ def _interpretation(entry: dict, anode) -> str:
         )
         label = _plain_label(str(attribution.get("parent_phase") or ""))
         position = f" at {parent:.2f}°" if isinstance(parent, (int, float)) else ""
-        return f"{line} line of {label} ({' '.join(str(v) for v in hkl)}){position}"
+        return f"{line} line of {label} {hkl_text(hkl)}{position}" if hkl else f"{line} line of {label}{position}"
     hint = entry.get("hint")
     if isinstance(hint, dict) and hint.get("formula"):
         symbol = hint.get("spacegroup_symbol")
@@ -813,7 +811,7 @@ def _unexplained_peaks_section(diagnostics, numbering: _Numbering | None = None)
             H.table(
                 ["2θ (°)", "% of strongest", "S/N", "Class", "Interpretation"], rows,
                 caption=_caption(numbering, "Unexplained observed peaks."),
-                widths=[12, 17, 10, 14, 47], align="ccccc", nowrap="nnnnl", compact=True,
+                widths=[12, 17, 10, 14, 47], align="rrrcl", nowrap="nnnnl", compact=True,
             ),
         ]
     except Exception:
@@ -824,7 +822,9 @@ def _unexplained_peaks_section(diagnostics, numbering: _Numbering | None = None)
 def _known_phase_notes(document, is_final: bool) -> list[str]:
     """Known-phase mode: listed phases that were not detected or have no structure, and the
     formulas taken from Materials Project for lack of a COD structure."""
-    summary = getattr(document, "search_summary", None)
+    from dara.server.api_router import search_summary_of
+
+    summary = search_summary_of(document)  # with the same-fit rule, as the task page shows it
     candidates = getattr(document, "candidate_summary", None)
     notes = []
     if is_final and isinstance(summary, dict):  # the summary describes the automatic best fit
@@ -858,7 +858,7 @@ def _mass_balance_section(block: dict | None, numbering: _Numbering | None = Non
     text = (
         f"The refined phases imply {block['observed_ratio']}, the precursor amounts ({source}) "
         f"imply {block['expected_ratio']}; the two {verdict} (largest deviation "
-        f"{block['max_deviation']:.2f}"
+        f"{block['max_deviation']:.3f}"
         + (f"; {excluded} not compared" if excluded else "")
         + ")."
     )
@@ -874,7 +874,7 @@ def _mass_balance_section(block: dict | None, numbering: _Numbering | None = Non
         H.table(
             ["Element", "Precursors", "Refined", "Deviation"], rows,
             caption=_caption(numbering, "Element mole fractions."),
-            widths=[28, 24, 24, 24], align="cccc", nowrap="nnnn", compact=True,
+            widths=[28, 24, 24, 24], align="lrrr", nowrap="nnnn", compact=True,
         ),
     ]
 
@@ -916,7 +916,7 @@ def _internal_standard_section(block: dict | None, numbering: _Numbering) -> lis
     parts.append(H.table(
         ["Phase", "wt% of the mixture", "wt% of the sample (without standard)"], rows,
         caption=numbering.caption("Absolute phase amounts."),
-        widths=[40, 28, 32], align="ccc", nowrap="-nn",
+        widths=[40, 28, 32], align="lrr", nowrap="-nn",
     ))
     if block.get("message"):
         parts.append(f'<p class="note">{escape(str(block["message"]))}</p>')
@@ -974,7 +974,7 @@ def _structure_refinement_section(results: dict, numbering: _Numbering, name_of)
         parts.append(H.table(
             ["Site", "x", "y", "z", "B (Å²)", "Occupancy"], rows,
             caption=numbering.caption(f"Refined structure parameters of {name_of(phase)}."),
-            widths=[16, 17, 17, 17, 15, 18], align="cccccc", nowrap="-nnnn-",
+            widths=[16, 17, 17, 17, 15, 18], align="lrrrrl", nowrap="-nnnn-",
         ))
     if parts:
         parts.insert(0, (
@@ -1143,12 +1143,14 @@ def _build_report_html(
     # ---- title and byline -------------------------------------------------------------
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
     parts = [
+        '<header class="masthead">',
         f'<h1>XRD phase analysis — <span class="fn">{H.wbr_after_underscores(str(name))}</span></h1>',
         f'<p class="byline">Task {task_id}, {today}, DARA {escape(_dara_version())}</p>',
     ]
     shown = _result_shown(selection, selection_label, is_final, adopted, document)
     if shown:
         parts.append(f'<p class="byline">{escape(shown)}</p>')
+    parts.append("</header>")
 
     # ---- 1 summary ----------------------------------------------------------------------
     parts.append(numbering.h2("Summary"))
@@ -1157,8 +1159,8 @@ def _build_report_html(
         overall = confidence["overall"]
         sentences.append(f"<b>Overall assessment: {escape(overall['label'])}.</b>")
         if overall.get("level") != "high":
-            reasons = [
-                r for r in overall.get("reasons") or [] if not str(r).startswith("Phase fractions imply")
+            reasons = [  # the mass balance has its own sentence below
+                r for r in overall.get("reasons") or [] if not str(r).startswith("Mass balance: ")
             ]
             if reasons:
                 sentences.append(escape(str(reasons[0])))
@@ -1175,9 +1177,16 @@ def _build_report_html(
             "Mass balance: the refined phases imply "
             f"{escape(str(mass_balance['observed_ratio']))}, the precursors "
             f"{escape(str(mass_balance['expected_ratio']))} "
-            f"(largest deviation {mass_balance['max_deviation']:.2f})."
+            f"(largest deviation {mass_balance['max_deviation']:.3f})."
         )
-    parts.append("<p>" + " ".join(sentences) + "</p>")
+    summary_p = "<p>" + " ".join(sentences) + "</p>"
+    if confidence and (confidence.get("overall") or {}).get("level") != "high":
+        parts.append(f'<div class="callout">{summary_p}</div>')
+    else:
+        parts.append(summary_p)
+    notes = (review.get("notes") or "").strip()
+    if notes:
+        parts.append(numbering.h3("User review notes") + f'<div class="notes">{escape(notes)}</div>')
 
     # ---- 2 experimental and methods ------------------------------------------------------
     parts.append(numbering.h2("Experimental and methods"))
@@ -1212,7 +1221,8 @@ def _build_report_html(
     except Exception:
         logger.warning("Matplotlib figure failed; using the built-in SVG", exc_info=True)
         figure = review_router._fit_svg(refinement, excluded_ranges)
-    caption = FIGURE_CAPTION + (HKL_CAPTION if hkl_labels else "")
+    caption = FIGURE_CAPTION + (EXCLUDED_CAPTION if _excluded_clause(excluded_ranges) else "")
+    caption += HKL_CAPTION if hkl_labels else ""
     parts.append(f"<figure>{figure}<figcaption>{escape(caption)}</figcaption></figure>")
 
     def stat(key: str) -> str:
@@ -1223,11 +1233,11 @@ def _build_report_html(
         ((confidence or {}).get("sample_displacement") or {}).get("displacement_mm")
     )
     parts.append(H.table(
-        ["Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "Displacement (mm)"],
-        [[stat("rwp"), stat("rp"), stat("rexp"), stat("gof"),
+        ["Rwp (%)", "Rp (%)", "Rexp (%)", "GOF", "DW", "Displacement (mm)"],
+        [[stat("rwp"), stat("rp"), stat("rexp"), stat("gof"), stat("durbin_watson"),
           _signed(displacement, 2) if displacement is not None else "—"]],
         caption=numbering.caption("Fit statistics."),
-        align="ccccc", nowrap="nnnnn", compact=True,
+        align="rrrrrr", nowrap="nnnnnn", compact=True,
     ))
 
     marks, footnotes = _weight_footnotes(phase_details, phases_confidence, short_name)
@@ -1255,7 +1265,7 @@ def _build_report_html(
         "Crystallite size (nm)", "Microstrain (%)", "Verdict", "Reference",
     ]
     # No fixed widths: numbers and lattice lines never wrap, words may (print width).
-    align, nowrap = "cccccccc", "--n----n"
+    align, nowrap = "llrlrrll", "--n----n"
     strain_shown = any(row[5] not in _NO_STRAIN_VALUE for row in phase_rows)
     not_resolvable = any("Not resolvable" in row[4] for row in phase_rows)
     if not strain_shown:  # the merged note already says that no strain broadening was detected
@@ -1276,8 +1286,8 @@ def _build_report_html(
             if not_resolvable else ""
         )
         + (
-            " Microstrain is the BGMN strain-broadening parameter (the square root of k2, in %), "
-            "refined together with the isotropic crystallite size (from B1); the two can be "
+            " Microstrain is the strain broadening (in %), "
+            "refined together with the isotropic crystallite size; the two can be "
             "separated only when both are refined."
             if strain_shown else ""
         )
@@ -1320,14 +1330,15 @@ def _build_report_html(
             if overall.get("level") == "high":
                 parts.append("<p>All phases are supported by every criterion.</p>")
             else:
-                reasons = [
-                    r for r in overall.get("reasons") or []
-                    if not str(r).startswith("Phase fractions imply")
-                ]
-                because = f": {reasons[0]}" if reasons else "."
+                every = [str(r) for r in overall.get("reasons") or []]
+                reasons = [r for r in every if not r.startswith("Mass balance: ")]
+                source = (
+                    f"the pattern: {reasons[0]}" if reasons
+                    else "the mass balance (below)." if every else "the pattern."
+                )
                 parts.append("<p>" + escape(
                     "Each phase passes the per-phase criteria. The overall "
-                    f"'{overall['label']}' comes from the pattern{because}"
+                    f"'{overall['label']}' comes from {source}"
                 ) + "</p>")
     else:
         parts.append("<p>The confidence assessment could not be computed for this result.</p>")
@@ -1348,11 +1359,15 @@ def _build_report_html(
     remaining = [c for c in cautions if c.get("code") not in dropped and c.get("message")]
     if remaining:
         parts.append(numbering.h3("Review cautions"))
-        parts.append("<ul>" + "".join(
+        cautions_ul = "<ul>" + "".join(
             "<li>" + ("<b>Warning:</b> " if c.get("level") == "warning" else "")
             + escape(str(c["message"])) + "</li>"
             for c in remaining
-        ) + "</ul>")
+        ) + "</ul>"
+        if any(c.get("level") == "warning" for c in remaining):
+            parts.append(f'<div class="callout">{cautions_ul}</div>')
+        else:
+            parts.append(cautions_ul)
 
     # ---- 5 limitations ------------------------------------------------------------------
     parts.append(numbering.h2("Limitations"))
@@ -1366,10 +1381,7 @@ def _build_report_html(
         + "</p>"
     )
 
-    # ---- 6 user notes and references ----------------------------------------------------
-    notes = (review.get("notes") or "").strip()
-    if notes:
-        parts.append(numbering.h2("User review notes") + f'<div class="notes">{escape(notes)}</div>')
+    # ---- 6 references -------------------------------------------------------------------
     parts.append(
         numbering.h2("References") + citations.render_html().replace("<ol>", '<ol class="refs">', 1)
     )
@@ -1382,10 +1394,11 @@ def _build_report_html(
 
 IDENTIFICATION_FIGURE_CAPTION = (
     "Figure 1. Measured pattern (black line; raw data, background not subtracted) and, below it, the "
-    "reference pattern of each identified phase (vertical bars, heights = relative intensities, calculated "
-    "from the database structure whose record is given in the phase table; the databases are cited in the "
-    "references). No pattern was refined. Shaded intervals were excluded."
+    "reflections of each identified phase (vertical bars, heights = relative intensities) calculated from "
+    "the database structure whose record is given in the phase table, at the lattice scale and 2θ shift "
+    "fitted by the search-match; the databases are cited in the references. No pattern was refined."
 )
+IDENTIFICATION_EXCLUDED_CAPTION = " Shaded intervals were excluded."  # only when the task has some
 IDENTIFICATION_HKL_CAPTION = (
     " Miller indices (hkl) of the strongest reflections are written over the pattern in the colour of their phase."
 )
@@ -1466,6 +1479,24 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     def short_name(phase: str) -> str:
         return _plain_name(phase, symbols.get(phase))
 
+    # RIR amounts only when every phase has one (Chung's normalisation); a result cached before the
+    # "missing" list carries the fractions of the other phases: they are left out the same way
+    rir_complete = bool(rir.get("complete"))
+    missing = rir.get("missing")
+    if missing is None:
+        missing = [] if rir_complete else [
+            phase for phase, row in rir_rows.items() if _finite(row.get("weight_percent_rir")) is None
+        ]
+    missing = [short_name(phase) for phase in missing]
+    rir_missing = ""
+    if missing:
+        without = missing[0] if len(missing) == 1 else ", ".join(missing[:-1]) + " and " + missing[-1]
+        verb = "has" if len(missing) == 1 else "have"
+        rir_missing = f"RIR amounts are not given: {without} {verb} no usable RIR line."
+
+    def weight_of(phase: str) -> float | None:
+        return _finite((rir_rows.get(phase) or {}).get("weight_percent_rir")) if rir_complete else None
+
     sizes: dict[str, list[float]] = {}
     for row in observed:
         if row.get("phase") and row.get("size_nm"):
@@ -1476,23 +1507,28 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     # ---- title and byline -------------------------------------------------------------
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
     parts = [
+        '<header class="masthead">',
         f'<h1>XRD phase identification — <span class="fn">{H.wbr_after_underscores(str(name))}</span></h1>',
         f'<p class="byline">Task {task_id}, {today}, DARA {escape(_dara_version())}</p>',
+        "</header>",
     ]
 
     # ---- 1 summary ----------------------------------------------------------------------
     parts.append(numbering.h2("Summary"))
     listed = []
     for phase in phases:
-        weight = _finite((rir_rows.get(phase["name"]) or {}).get("weight_percent_rir"))
-        amount = f"{weight:.1f} wt% by RIR" if weight is not None else "not quantified"
-        listed.append(f"{escape(short_name(phase['name']))} ({amount})")
+        weight = weight_of(phase["name"])
+        listed.append(escape(short_name(phase["name"])) + (f" ({weight:.1f} wt% by RIR)" if weight is not None else ""))
     listing = listed[0] if len(listed) == 1 else ", ".join(listed[:-1]) + " and " + listed[-1]
     parts.append(
-        f"<p>Identified phases: {listing}. {len(observed) - len(unexplained)} of {len(observed)} observed "
+        f"<p>Identified phases: {listing}. {escape(rir_missing) + ' ' if rir_missing else ''}"
+        f"{len(observed) - len(unexplained)} of {len(observed)} observed "
         "peaks are assigned to reflections of these phases. The phases were identified by search-match "
-        "without Rietveld refinement, so the amounts are semi-quantitative.</p>"
+        f"without Rietveld refinement{', so the amounts are semi-quantitative' if rir_complete else ''}.</p>"
     )
+    notes = (review.get("notes") or "").strip()
+    if notes:
+        parts.append(numbering.h3("User review notes") + f'<div class="notes">{escape(notes)}</div>')
 
     # ---- 2 experimental and methods ------------------------------------------------------
     parts.append(numbering.h2("Experimental and methods"))
@@ -1512,29 +1548,31 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     if user_cifs:
         databases.append("user-supplied CIF files")
     profile = search_settings.get("instrument_profile") or NOT_RECORDED
-    text = [
+    para1 = [
         f"The powder X-ray diffraction pattern ({escape(str(name))}) was {recorded}. ",
         f"Data from {tmin}° to {tmax}° 2θ ({points} points) were analysed{_excluded_clause(excluded_ranges)}. ",
         f"Phases were identified by search-match with DARA {escape(_dara_version())} {dara_ref} "
         "without refinement: for each accepted reference structure a lattice scale, a 2θ shift and an "
         "intensity scale were fitted to the background-subtracted pattern; no structure was refined. ",
-        _search_match_background_text(search_settings, citations),
     ]
     if databases:
-        text.append(
+        para1.append(
             f"Reference structures came from {' and '.join(databases)} and were processed with pymatgen "
-            f"{citations.cite('pymatgen')}. "
+            f"{citations.cite('pymatgen')}."
         )
-    text += [
+    para2 = [
+        _search_match_background_text(search_settings, citations),
         f"Observed peaks were located with the instrument profile “{escape(str(profile))}”, fitted with "
         f"pseudo-Voigt profiles and assigned to the nearest reflection within {ASSIGN_TOLERANCE_DEG:g}° 2θ. ",
-        "Weight fractions were estimated by the reference intensity ratio (RIR) method, with I/Ic calculated "
-        f"from the reference structures {citations.cite('hubbard_snyder')} and normalised to the identified "
-        f"phases {citations.cite('chung')}. ",
+        ("Weight fractions were estimated by the reference intensity ratio (RIR) method, with I/Ic calculated "
+         f"from the reference structures {citations.cite('hubbard_snyder')} and normalised to the identified "
+         f"phases {citations.cite('chung')}. ") if rir_complete else
+        ("Reference intensity ratios (I/Ic) were calculated from the reference structures "
+         f"{citations.cite('hubbard_snyder')}. "),
         f"Crystallite sizes are Scherrer estimates {citations.cite('patterson')} from the Kα1 FWHM of the "
         f"assigned peaks, {escape(scherrer_text)}.",
     ]
-    parts.append("<p>" + "".join(text) + "</p>")
+    parts.append("<p>" + "".join(para1).strip() + "</p><p>" + "".join(para2).strip() + "</p>")
     metadata = None
     xrdml = getattr(getattr(document, "xrd_data", None), "xrdml_dict", None)
     if xrdml:
@@ -1550,13 +1588,16 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
         figure = H.embed_svg(
             fit_figure(
                 fit, fmt="svg", width_mm=170, excluded_ranges=excluded_ranges,
-                counts_like=_counts_like(document), hkl_labels=hkl_labels, annotations=task.get("annotations"),
+                counts_like=_counts_like(document), hkl_labels=hkl_labels,
+                peaks="hkl" if hkl_labels else "none",
+                annotations=task.get("annotations"),
                 radiation=review_router.figure_radiation(document),
-                references=review_router.figure_references(document, fit),
             ),
-            "Measured pattern with the reference patterns of the identified phases",
+            "Measured pattern with the reflections of the identified phases",
         )
-        caption = IDENTIFICATION_FIGURE_CAPTION + IDENTIFICATION_HKL_CAPTION
+        caption = (IDENTIFICATION_FIGURE_CAPTION
+                   + (IDENTIFICATION_EXCLUDED_CAPTION if _excluded_clause(excluded_ranges) else "")
+                   + (IDENTIFICATION_HKL_CAPTION if hkl_labels else ""))
         parts.append(f"<figure>{figure}<figcaption>{escape(caption)}</figcaption></figure>")
     except Exception:  # noqa: BLE001 - the report is written without the figure
         logger.warning("Identification figure failed", exc_info=True)
@@ -1570,12 +1611,12 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
             ]
             for p in phases
         ],
-        caption=numbering.caption("Search-match statistics."), align="cccccc", nowrap="-nnnnn", compact=True,
+        caption=numbering.caption("Search-match statistics."), align="lrrrrr", nowrap="-nnnnn", compact=True,
     ))
     rows = []
     for p in phases:
         entry = rir_rows.get(p["name"]) or {}
-        weight, ratio = _finite(entry.get("weight_percent_rir")), _finite(entry.get("rir"))
+        weight, ratio = weight_of(p["name"]), _finite(entry.get("rir"))
         values = sizes.get(p["name"]) or []
         # the median, as on the task page (one statistic in both places; robust to one broad peak)
         size = f"{np.median(values):.0f} ({len(values)})" if values else "—"
@@ -1587,13 +1628,14 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
         ])
     parts.append(H.table(
         ["Phase", "Space group", "wt% (RIR)", "I/Ic", "Crystallite size, Scherrer (nm)", "Reference"], rows,
-        caption=numbering.caption("Semi-quantitative phase analysis."), align="cccccc", nowrap="--nnnn",
+        caption=numbering.caption("Semi-quantitative phase analysis."), align="llrrrl", nowrap="--nnnn",
     ))
-    parts.append(f'<p class="note"><b>{escape(NOT_VERIFIED)}.</b> A Rietveld refinement of these phases verifies them.</p>')
+    parts.append(f'<div class="callout"><p><b>{escape(NOT_VERIFIED)}.</b> A Rietveld refinement of these phases verifies them.</p></div>')
+    rir_note = "RIR weight fractions are normalised to the identified phases." if rir_complete else escape(rir_missing)
     parts.append(
-        '<p class="note">RIR weight fractions are normalised to the identified phases. Crystallite size: '
-        "median of the Scherrer sizes of the assigned peaks (their number in brackets), "
-        f"{escape(scherrer_text)}. A dash means the quantity could not be determined.</p>"
+        f'<p class="note">{rir_note + " " if rir_note else ""}Crystallite size: '
+        "median of the Scherrer sizes of the assigned peaks (their number in brackets). "
+        "A dash means the quantity could not be determined.</p>"
     )
     parts.extend(
         f'<p class="note">{escape(short_name(phase))}: {escape(str(entry["note"]))}</p>'
@@ -1615,29 +1657,23 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
                 ]
                 for row in unexplained
             ],
-            caption=numbering.caption("Unassigned observed peaks."), align="cccc", nowrap="nnnn", compact=True,
+            caption=numbering.caption("Unassigned observed peaks."), align="rrrl", nowrap="nnnn", compact=True,
         ))
     else:
         parts.append("<p>Every observed peak is assigned to a reflection of the identified phases.</p>")
 
     # ---- 5 limitations ------------------------------------------------------------------
     parts.append(numbering.h2("Limitations"))
-    limits = [str(item) for item in rir.get("assumptions") or []]
-    limits.append(f"Crystallite sizes are Scherrer estimates from single peaks, {scherrer_text}; "
-                  "strain broadening is not separated.")
+    limits = [str(item) for item in rir.get("assumptions") or [] if item]
+    limits.append("Crystallite sizes are single-peak Scherrer estimates; strain broadening is not separated.")
     if unexplained:
         limits.append(
             f"{len(unexplained)} observed peak{'s are' if len(unexplained) != 1 else ' is'} not assigned: "
             "a phase may be missing, and the fractions of the identified phases are then too high."
         )
-    if not rir.get("complete", True):
-        limits.append("Not every phase could be quantified; the fractions shown are relative to the quantified phases.")
-    parts.append("<ul>" + "".join(f"<li>{escape(item)}</li>" for item in limits) + "</ul>")
+    parts.append("<ul>" + "".join(f"<li>{escape(item)}</li>" for item in dict.fromkeys(limits)) + "</ul>")
 
-    # ---- 6 user notes and references ----------------------------------------------------
-    notes = (review.get("notes") or "").strip()
-    if notes:
-        parts.append(numbering.h2("User review notes") + f'<div class="notes">{escape(notes)}</div>')
+    # ---- 6 references -------------------------------------------------------------------
     parts.append(
         numbering.h2("References") + citations.render_html().replace("<ol>", '<ol class="refs">', 1)
     )

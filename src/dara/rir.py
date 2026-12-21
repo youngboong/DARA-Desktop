@@ -17,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
+from dara.miller import hkl_text
+
 CORUNDUM_CIF = Path(__file__).parent / "data" / "standards" / "Al2O3_1000032.cif"  # COD 1000032
 CORUNDUM_LINE = (1, 1, 3)  # the I/Ic reference line (hexagonal setting)
 LINE_MERGE_DEG = 0.1  # reflections closer than about one lab Kα1 FWHM are one line, as on calculated cards
@@ -216,7 +218,7 @@ def phase_line_intensity(phase: str, calc: dict, observed: list[dict], reflectio
             reason = "no calculated line"
         entry = {"row": row, "calculated": calculated, "has_strongest": bool(inside[strongest])}
         if reason:
-            rejected.append(f"{row.get('hkl') or two_theta}: {reason}")
+            rejected.append(f"{hkl_text(row['hkl'].split()) if row.get('hkl') else two_theta}: {reason}")
         elif best is None or calculated > best["calculated"]:
             best = entry
     if best is None:
@@ -227,7 +229,7 @@ def phase_line_intensity(phase: str, calc: dict, observed: list[dict], reflectio
         "line_hkl": row.get("hkl"), "line_two_theta": row["two_theta_deg"], "line_intensity": row["area"],
         "scaled_from_strongest": not best["has_strongest"],
         "note": None if best["has_strongest"] else
-        f"strongest line {' '.join(map(str, lines['hkl'][strongest]))} not usable; scaled by calculated relative intensity",
+        f"strongest line {hkl_text(lines['hkl'][strongest])} not usable; scaled by calculated relative intensity",
     }
 
 
@@ -241,9 +243,9 @@ def rir_quantification(structures: dict, observed: list[dict], reflections: list
                        rietveld: dict | None = None, labels: dict | None = None) -> dict:
     """RIR weight fractions of the phases of ``structures`` (``{phase: Structure or error text}``).
 
-    Returns ``{"phases": [rows of RIR_COLUMNS + strongest_line_intensity], "complete", "assumptions"}``;
-    a phase without I/Ic or usable line gets no fraction and makes the result incomplete (the
-    others are then normalised among themselves).
+    Returns ``{"phases": [rows of RIR_COLUMNS + strongest_line_intensity], "complete", "missing",
+    "assumptions"}``. Chung's normalisation needs every phase: when a phase has no I/Ic or no usable
+    line, the result is incomplete, no phase gets a fraction and ``missing`` names those phases.
     """
     labels = labels or {}
     label = lambda name: labels.get(name, name)  # noqa: E731
@@ -273,13 +275,16 @@ def rir_quantification(structures: dict, observed: list[dict], reflections: list
                    line_intensity=round(measured["line_intensity"], 3),
                    scaled_from_strongest=measured["scaled_from_strongest"],
                    strongest_line_intensity=measured["intensity"])
+    missing = [row["phase"] for row in rows if not row["strongest_line_intensity"]]
     total = sum(row["strongest_line_intensity"] / row["rir"] for row in rows if row["strongest_line_intensity"])
     for row in rows:
-        if row["strongest_line_intensity"] and total > 0:
-            row["weight_percent_rir"] = round(float(100 * row["strongest_line_intensity"] / row["rir"] / total), 2)
+        if row["strongest_line_intensity"]:
+            if not missing and total > 0:  # fractions of a part of the phases would read as the sample's
+                row["weight_percent_rir"] = round(float(100 * row["strongest_line_intensity"] / row["rir"] / total), 2)
             row["strongest_line_intensity"] = round(float(row["strongest_line_intensity"]), 3)
     return {
         "phases": rows,
         "complete": bool(rows) and all(row["weight_percent_rir"] is not None for row in rows),
+        "missing": missing,
         "assumptions": list(ASSUMPTIONS),
     }

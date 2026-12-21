@@ -92,8 +92,10 @@ def test_identification_task_and_its_result_tools(server):
         for phase in payload["phases"]:
             assert phase["matched"] == phase["expected"] > 0 and phase["lattice_scale"] == pytest.approx(1.0, abs=0.003)
             assert phase["weight_percent"] is None and phase["observed_peaks"] > 0
+            assert abs(phase["shift"]) < 0.3 and phase["shift_at_limit"] is False  # the 2θ shift, inside its window
         assert zno["rir_weight_percent"] == pytest.approx(30, abs=4)
         assert rutile["rir_weight_percent"] == pytest.approx(70, abs=4)
+        assert payload["rir_complete"] is True and payload["rir_missing"] == []
         assert payload["peak_counts"]["unexplained"] == 0 and payload["explained"] > 0.5
         assert payload["instrument_corrected"] is False
         assert set(payload["scherrer_by_phase"]) == {zno["name"], rutile["name"]}
@@ -104,11 +106,20 @@ def test_identification_task_and_its_result_tools(server):
         plot = json.loads((await api_router.plot(task_id, None, None)).body)
         assert [trace["name"] for trace in plot["data"][:2]] == ["Observed", "Background"]
         assert plot["data"][0]["mode"] == "lines"  # the measured pattern as a line
-        # one strip per phase under the pattern (axis y2), then the observed peaks' strip
+        # one strip per phase under the pattern (axis y2), then the observed peaks' strip, then legend proxies (F27)
         assert [(trace.get("meta"), trace.get("yaxis")) for trace in plot["data"][2:]] == [
-            ("reference-sticks", "y2")] * 2 + [("observed-peaks", "y2")]
+            ("reference-sticks", "y2")] * 2 + [("observed-peaks", "y2")] + [("reference-legend", None)] * 2
+        assert plot["data"][2]["showlegend"] is False and plot["data"][3]["showlegend"] is False
+        proxies = [trace for trace in plot["data"] if trace.get("meta") == "reference-legend"]
+        assert [p["mode"] for p in proxies] == ["markers", "markers"]
+        assert [p["marker"]["symbol"] for p in proxies] == [142, 142]
+        assert [p["legendgroup"] for p in proxies] == [plot["data"][2]["legendgroup"], plot["data"][3]["legendgroup"]]
+        assert [p["marker"]["color"] for p in proxies] == [plot["data"][2]["line"]["color"], plot["data"][3]["line"]["color"]]
         assert plot["data"][2]["name"] == "ZnO, <i>P</i>6<sub>3</sub><i>mc</i>, COD 9004178"  # as the table
         assert " · " not in plot["data"][3]["name"] and "P42" not in plot["data"][3]["name"]
+        sticks = plot["data"][2]  # Miller indices in the hover as the app writes them, one text per point
+        assert "hkl %{text}" in sticks["hovertemplate"] and len(sticks["text"]) == len(sticks["customdata"])
+        assert "(101)" in sticks["text"] and not any("-" in text for text in sticks["text"])
         assert plot["layout"]["xaxis2"]["matches"] == "x" and plot["layout"]["yaxis2"]["domain"][1] < plot["layout"]["yaxis"]["domain"][0]
         assert not any(trace["name"] in ("Calculated", "Difference") for trace in plot["data"])
         # an unexplained peak is marked under the pattern and in the accent colour of the peak strip
@@ -156,7 +167,20 @@ def test_identification_task_and_its_result_tools(server):
         assert settings["analysis_mode"] == "known_mixture" and settings["reference_ids"] == IDS
         assert settings["identified_from"] == task_id
         assert (await api_router.result(handed["wf_id"]))["identified_from"] == task_id
-        assert (await api_router.result(task_id))["refined_as"] == [handed["wf_id"]]
+        assert (await api_router.result(task_id))["refined_as"] == [{"task_id": handed["wf_id"], "status": "READY"}]
+        # each refinement with its status: a cancelled one is said as such, a deleted one is MISSING
+        with get_worker_store() as store:
+            new["status"] = "CANCELLED"
+            store.update(new)
+            old["refined_as"] = [handed["wf_id"], 9999]
+            store.update(old)
+        assert (await api_router.result(task_id))["refined_as"] == [
+            {"task_id": handed["wf_id"], "status": "CANCELLED"}, {"task_id": 9999, "status": "MISSING"}]
+        with get_worker_store() as store:
+            new["status"] = "READY"
+            store.update(new)
+            old["refined_as"] = [handed["wf_id"]]
+            store.update(old)
         with pytest.raises(HTTPException) as info:
             await identification_router.refine_identification(handed["wf_id"])
         assert info.value.status_code == 409
@@ -195,6 +219,42 @@ def test_identification_task_and_its_result_tools(server):
     with pytest.raises(HTTPException) as info:
         asyncio.run(api_router.result(task_id))
     assert info.value.status_code == 404
+
+
+def test_identification_payload_names_the_phases_without_a_usable_rir_line(monkeypatch):
+    from types import SimpleNamespace
+
+    from dara.server import api_router, identification_router
+
+    spinel, oxide = "Mn9.544Cr14.456O32_227_(cod_9005291)", "MnO2_164_(cod_9009111)"
+    rir = {"complete": False, "missing": [oxide], "phases": [
+        {"phase": spinel, "rir": 4.769, "weight_percent_rir": None},
+        {"phase": oxide, "rir": 4.425, "weight_percent_rir": None}]}
+
+    async def peak_rows(task_id, sel):
+        return None
+
+    async def measured(task_id, sel, *args, peak_rows=None):
+        return None, [], None, None, None, None, {}
+
+    async def rir_of(task_id, sel, *, observed=None, peak_rows=None):
+        return None, None, None, rir
+
+    monkeypatch.setattr(api_router, "_peak_rows_of", peak_rows)
+    monkeypatch.setattr(api_router, "_measured_peak_rows_of", measured)
+    monkeypatch.setattr(api_router, "_rir_of", rir_of)
+    job = {"index": 8, "status": "COMPLETED", "job": {"name": "mix.xy", "metadata": {}}}
+    document = SimpleNamespace(
+        phases=[{"name": name, "spacegroup": number, "reflections": {"two_theta": [35.5]}}
+                for name, number in ((spinel, 227), (oxide, 164))],
+        explained=0.9, precursors=[], elements=["Cr", "Mn", "O"], search_kwargs={}, input_cifs=[],
+        unexplained_peaks=[],
+    )
+    payload = asyncio.run(identification_router.identification_payload(job, document))
+    assert payload["rir_complete"] is False
+    assert payload["rir_missing"] == ["MnO2"] == [payload["phases"][1]["label"]]  # named as the phase table
+    rir.pop("missing")  # a result cached before the list existed
+    assert asyncio.run(identification_router.identification_payload(job, document))["rir_missing"] == []
 
 
 def test_identification_rejects_bad_input(server):
@@ -366,11 +426,26 @@ def test_peak_candidates_endpoint_lists_the_candidates_with_a_line_at_the_peak(m
     row = body["candidates"][0]
     assert row["line"]["rel"] == 1.0 and abs(row["line"]["two_theta"] - peak) <= qr.CONFIG.window_hw_deg
     assert row["score"] > 0 and "spacegroup_symbol" in row and row["sticks"]
+    assert body["explained_by"] == []  # no selected line there
+    # a peak the selection explains is answered with the selected line that explains it
+    a_peak = float(2 * np.degrees(np.arcsin(1.540598 / (2 * A_D[0]))))
+    explained = asyncio.run(router_module.quick_ranking_peak_candidates(
+        "job2", router_module.PeakCandidatesRequest(two_theta=a_peak, selected=["cod:1"])))
+    assert explained["candidates"] == []
+    line = explained["explained_by"][0]
+    assert (line["source"], line["formula"], line["hkl"], line["intensity"]) == ("cod:1", "Aa", None, 100.0)
+    assert abs(line["two_theta"] - a_peak) < 0.05
     # after the residual of the same selection the lookup reuses its scoring, with the same answer
     asyncio.run(router_module.quick_ranking_residual("job2", router_module.ResidualRequest(selected=["cod:1"])))
     assert router_module._JOBS["job2"]["scored"]["selected"] == ("cod:1",)
     again = asyncio.run(router_module.quick_ranking_peak_candidates("job2", request))
     assert again["candidates"] == body["candidates"]
+    # a scoring made before a structure was added is not reused: the new one is looked up too
+    candidates = router_module._JOBS["job2"]["candidates"]
+    candidates.append(_cand("cod:4", "Dd", B_D, B_I, sg=2))
+    more = asyncio.run(router_module.quick_ranking_peak_candidates("job2", request))
+    assert {row["source"] for row in more["candidates"]} == {"cod:2", "cod:4"}
+    candidates.pop()
     # nothing has a line at 75 deg
     empty = asyncio.run(router_module.quick_ranking_peak_candidates(
         "job2", router_module.PeakCandidatesRequest(two_theta=75.0, selected=["cod:1"])))
@@ -387,6 +462,50 @@ def test_peak_candidates_endpoint_lists_the_candidates_with_a_line_at_the_peak(m
     with pytest.raises(HTTPException) as info:
         asyncio.run(router_module.quick_ranking_peak_candidates("job2", request))
     assert info.value.status_code == 404
+
+
+def test_next_best_match_leaves_out_the_alternatives_of_the_selection():
+    import threading
+    import time
+
+    from dara.server import quick_rank_router as router_module
+
+    x, y = _pattern([(A_D, A_I, 2000, 1.0), (B_D, B_I, 1200, 1.0)])
+    params = {"angles": list(x), "intensities": list(y), "wavelength": "Cu", "wmin": None, "wmax": None,
+              "excluded_ranges": None}
+    ranking = [{"source": "cod:1", "alternatives": []}]
+    router_module._JOBS["job3"] = {"status": "done", "result": {"ranking": ranking}, "cancel": threading.Event(),
+                                   "params": params, "candidates": CANDIDATES(), "finished": time.monotonic()}
+    request = router_module.ResidualRequest(selected=["cod:1"])
+    assert asyncio.run(router_module.quick_ranking_residual("job3", request))["next"][0]["source"] == "cod:2"
+    # listed as an alternative of the selected phase (the same strong peaks): not offered again as a next match
+    ranking[0]["alternatives"] = ["cod:2"]
+    body = asyncio.run(router_module.quick_ranking_residual("job3", request))
+    assert body["next"] and "cod:2" not in [row["source"] for row in body["next"]]
+    del router_module._JOBS["job3"]
+
+
+def test_peak_lookup_names_the_selected_line_with_its_hkl():
+    from dara.search.prefilter import _merge_reflections
+
+    text, _ = _mixture_xy()
+    x, y = np.loadtxt(text.decode().splitlines(), unpack=True)
+    cands = []
+    for source, formula, path in (("cod:9004178", "ZnO", ZNO), ("cod:9007432", "TiO2", RUTILE)):
+        two_theta, intensity, d = qr.simulate_reflections(path, 1.540598, (14.0, 96.0))
+        cands.append(qr.Candidate(source=source, formula=formula, spacegroup=None, path=Path(path),
+                                  sticks=_merge_reflections(two_theta, intensity, d, qr.CONFIG.merge_deg)))
+    zno = qr.peak_candidates(x, y, cands, ["cod:9004178"], 36.25)  # ZnO (1 0 1), its strongest line
+    line = zno["explained_by"][0]
+    assert (line["source"], line["formula"], line["hkl"], line["intensity"]) == ("cod:9004178", "ZnO", [1, 0, 1], 100.0)
+    drawn = qr.rank(x, y, cands)["ranking"]  # at the position its stick is drawn at
+    sticks = next(row["sticks"] for row in drawn if row["source"] == "cod:9004178")
+    assert min(abs(t - line["two_theta"]) for t, _ in sticks) < 1e-6
+    # rutile (1 1 0) is no line of the selection: nothing explains it, rutile is the candidate
+    rutile = qr.peak_candidates(x, y, cands, ["cod:9004178"], 27.45)
+    assert rutile["explained_by"] == [] and [row["source"] for row in rutile["candidates"]] == ["cod:9007432"]
+    both = qr.peak_candidates(x, y, cands, ["cod:9004178", "cod:9007432"], 27.45)["explained_by"]
+    assert [(item["source"], item["hkl"]) for item in both] == [("cod:9007432", [1, 1, 0])]
 
 
 def test_identification_report_figure_and_bundle(server):
@@ -528,6 +647,56 @@ def test_automatic_identification_takes_the_suggestion_and_joins_its_series(serv
     asyncio.run(scenario())
 
 
+def test_identification_stores_the_required_elements_it_used(server, monkeypatch):
+    """A saved identification keeps its required elements for a clone; an automatic one keeps the
+    list its search-match really applied (none after the automatic fallback), in its stored ranking too."""
+    from dara.server import api_router
+    from dara.server import quick_rank_router as router_module
+    from dara.server.utils import get_worker_store
+
+    combination = [{"source": IDS[0], "weak": False}, {"source": IDS[1], "weak": False}]
+    calls = []
+
+    def fake_run(params):
+        calls.append(params)
+        return {"ranking": [], "combination": combination, "caveats": [],
+                "must_elements": [] if len(calls) == 1 else ["O", "Ti", "Zn"], "must_relaxed": len(calls) == 1,
+                "_candidates": [qr.Candidate(source=ref, formula="", spacegroup=None, path=qr.reference_path(ref))
+                                for ref in IDS]}
+
+    monkeypatch.setattr(router_module, "_run", fake_run)
+
+    async def done(index):
+        for _ in range(400):
+            with get_worker_store() as store:
+                record = store.query_one({"index": index})
+            if record["status"] != "RUNNING":
+                return record
+            await asyncio.sleep(0.05)
+        raise AssertionError("still running")
+
+    async def scenario():
+        manual = await _create(server, must_elements='["Zn", "O"]')
+        assert (await api_router.rerun_settings(manual["wf_id"]))["settings"]["must_elements"] == ["O", "Zn"]
+        # no elements entered: they are the formulas' ones; the required one does not stand in for them
+        derived = await _create(server, elements="[]", precursor_formulas='["ZnO", "TiO2"]', must_elements='["Zn"]')
+        settings = (await api_router.rerun_settings(derived["wf_id"]))["settings"]
+        assert settings["elements"] == ["O", "Ti", "Zn"] and settings["must_elements"] == ["Zn"]
+        relaxed = await _create(server, reference_ids="[]", automatic=True, use_mp=False,
+                                must_elements='["Zn","Ti","O"]', must_auto=True)
+        record = await done(relaxed["wf_id"])
+        assert calls[0]["must_auto"] is True and calls[0]["must_elements"] == ["O", "Ti", "Zn"]
+        assert "must_elements" not in record["job"]["metadata"]["submission_settings"]
+        stored = json.loads(router_module._ranking_path(record["uuid"]).read_text(encoding="utf-8"))
+        assert stored["inputs"]["must_elements"] == [] and "must_auto" not in stored["inputs"]
+        kept = await _create(server, reference_ids="[]", automatic=True, use_mp=False,
+                             must_elements='["Zn","Ti","O"]', must_auto=True)
+        record = await done(kept["wf_id"])
+        assert record["job"]["metadata"]["submission_settings"]["must_elements"] == ["O", "Ti", "Zn"]
+
+    asyncio.run(scenario())
+
+
 def test_alternatives_are_stored_refined_together_and_phase_sets_compared(server):
     """"Tell apart with Rietveld": the stored alternatives join the refinement hand-off; the
     phase-agreement view compares an identification with its refinements by the same-phase rule."""
@@ -641,3 +810,21 @@ def test_quick_refine_single_flight_deduplicates_concurrent_cache_misses(tmp_pat
         ))
     assert len(calls) == 1
     assert all(r == results[0] for r in results)
+
+
+def test_create_identification_defaults_blank_user(server, monkeypatch):
+    from dara.server import utils
+
+    monkeypatch.setattr(utils.getpass, "getuser", lambda: "alice_os")
+    assert utils.default_user() == "alice_os"
+    assert utils.resolve_user("") == "alice_os"
+    assert utils.resolve_user("  bob  ") == "bob"
+
+    async def scenario():
+        created = await _create(server, user="   ")
+        assert created["status"] == "COMPLETED"
+        with utils.get_worker_store() as store:
+            doc = store.query_one({"index": created["wf_id"]}, ["user"])
+        assert doc["user"] == "alice_os"
+
+    asyncio.run(scenario())

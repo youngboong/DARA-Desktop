@@ -1,11 +1,12 @@
 import React from 'react';
-import { Alert, Button, Input, message, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { navigate } from 'gatsby';
+import { Alert, Button, Input, message, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { EditOutlined, SaveOutlined } from '@ant-design/icons';
 import { readRemembered, runAfterSuccess } from './submitHelpers.mjs';
 import { API, NOT_AVAILABLE, postJson, requestJson } from './QuickRefineProgress';
-import { DEFAULT_CONTROLS, RefinementControlsEditor } from './PracticalControls';
 import { selectionQuery, withHkl } from './confidence.mjs';
-import { controlsLabel, selectOptionGroups, selectionLabel, selectedPhasesRequest } from './versions.mjs';
+import { databaseIdOf, displayFormula, failureText, retryChangeLines, selectedPhasesRequest } from './versions.mjs';
+import { setLeaveGuard } from './leaveGuard.mjs';
 
 async function responseJson(response) {
   const body = await response.json();
@@ -13,6 +14,11 @@ async function responseJson(response) {
   return body;
 }
 
+/**
+ * The task's review: the adopted fit (`selection`) and the lab notes. `save(choice, {notes, done})`
+ * stores `choice` with `notes` (default: the notes as typed) and toasts `done`; `saveNotes()` stores
+ * the typed notes and keeps the adoption.
+ */
 export function useTaskReview(taskId) {
   const [saved, setSaved] = React.useState({ selection: null, notes: '' });
   const [selection, setSelection] = React.useState(null);
@@ -26,36 +32,38 @@ export function useTaskReview(taskId) {
     fetch(`${API}/task/${taskId}/review`, { signal: controller.signal })
       .then(responseJson).then(body => {
         setSaved(body); setSelection(body.selection); setNotes(body.notes); setError('');
-      }).catch(e => { if (e.name !== 'AbortError') setError(e.message); })
+      }).catch(e => { if (e.name !== 'AbortError') setError(`Could not load the lab notes: ${failureText(e)}`); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [taskId]);
-  const save = async (choice = selection) => {
+  const save = async (choice = selection, { notes: text = notes, done = null } = {}) => {
     setSaving(true);
     try {
       const body = await responseJson(await fetch(`${API}/task/${taskId}/review`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         // The adopter is the user name remembered by the Submit form (the one "My tasks" uses), if any.
-        body: JSON.stringify({ selection: choice, notes, adopted_by: String(readRemembered(window.localStorage)?.fields?.user || '').trim() || null }),
+        body: JSON.stringify({ selection: choice, notes: text, adopted_by: String(readRemembered(window.localStorage)?.fields?.user || '').trim() || null }),
       }));
       // Already saved on the server; UI follow-up problems must not look like a failed save.
       runAfterSuccess([
         () => setSaved(body), () => setSelection(body.selection), () => setError(''),
-        () => message.success('Review saved.'),
+        () => message.success(done || ((choice ?? null) === (saved.selection ?? null) ? 'Lab notes saved.' : 'Review saved.')),
       ]);
       return true;
-    } catch (e) { message.error(e.message); return false; }
+    } catch (e) { message.error(`Not saved: ${failureText(e)}`); return false; }
     finally { setSaving(false); }
   };
+  const saveNotes = () => save(saved.selection ?? null, { done: 'Lab notes saved.' });
   const dirty = selection !== saved.selection || notes !== saved.notes;
-  // Unsaved notes or choice: the browser asks before the page is left.
+  // Unsaved notes: the browser asks before the page is reloaded or closed, the app before an in-app link leaves it.
   React.useEffect(() => {
     if (!dirty) return undefined;
     const warn = event => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
+    const unguard = setLeaveGuard(() => 'Lab notes are not saved.');
+    return () => { window.removeEventListener('beforeunload', warn); unguard(); };
   }, [dirty]);
-  return { saved, selection, setSelection, notes, setNotes, loading, saving, error, save, dirty };
+  return { saved, selection, setSelection, notes, setNotes, loading, saving, error, save, saveNotes, dirty };
 }
 
 /** Download the printable HTML report of `selection` (undefined = the saved adopted choice). */
@@ -80,63 +88,53 @@ export async function downloadReport(taskId, selection, format = 'bundle', hkl =
     setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
     hide();
     message.success(bundle ? 'Report downloaded (PDF + DOCX ZIP).' : 'HTML report downloaded.');
-  } catch (e) { hide(); message.error(e.message || 'Report download failed.'); }
+  } catch (e) { hide(); message.error(`Could not download the report: ${failureText(e)}`); }
 }
 
-export function ReviewPanel({ data, review, versions = [], style = null }) {
-  // Quick checks are approximate fits: they are never offered for adoption.
-  const groups = selectOptionGroups(data.all_results, versions, { adoptable: true, current: review.selection });
-  const saved = review.saved.selection;
-  const savedLabel = saved == null ? 'Not adopted yet' : selectionLabel(saved, { all_results: data.all_results, versions }) || String(saved);
-  return <section aria-label="Result review" className="dara-panel" style={style || undefined}>
+/** The lab notes of a result, saved on their own; the adopted fit is set where the fits are shown. */
+export function ReviewPanel({ review, style = null }) {
+  return <section aria-label="Lab notes" className="dara-panel" style={style || undefined}>
     <div className="dara-review-head">
-      <h3>Adopted fit &amp; notes</h3>
-      <div className="dara-review-select-group">
-        {/* The select shows the choice; the saved one is named only while they differ. */}
-        {(review.selection ?? null) !== (saved ?? null) ? <Tag>{`Saved: ${savedLabel}`}</Tag> : null}
-        <Select aria-label="Adopted fit" className="dara-review-select"
-          disabled={review.loading || !!review.error || review.saving}
-          value={review.selection ?? 'unselected'}
-          onChange={value => review.setSelection(value === 'unselected' ? null : value)}
-          options={[{ value: 'unselected', label: 'No adopted result' }, ...groups]} />
-      </div>
+      <h2>Lab notes</h2>
     </div>
     {review.error ? <Alert type="error" showIcon message={review.error} style={{ marginBottom: 10 }} /> : null}
-    <Input.TextArea aria-label="Lab notes" value={review.notes} maxLength={10000} showCount rows={3}
+    <Input.TextArea aria-label="Lab notes" value={review.notes} maxLength={10000}
+      showCount={{ formatter: ({ count, maxLength }) => (count >= 9000 ? `${count} / ${maxLength}` : '') }} rows={3}
       disabled={review.loading || !!review.error || review.saving} onChange={event => review.setNotes(event.target.value)}
       placeholder="Sample treatment, interpretation, reasons for choosing a fit, remaining unexplained peaks…" />
     <div className="dara-review-actions">
-      <Tooltip title="Applied to report and exports">
-        <Button type="primary" icon={<SaveOutlined />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty} onClick={() => review.save()}>Save review</Button>
+      <Tooltip title="Included in downloaded reports">
+        <Button type="primary" icon={<SaveOutlined aria-hidden="true" />} loading={review.saving} disabled={review.loading || !!review.error || !review.dirty}
+          onClick={() => review.saveNotes()}>Save notes</Button>
       </Tooltip>
-      {review.dirty ? <Typography.Text type="warning">Unsaved changes</Typography.Text> : null}
+      {review.dirty ? <Typography.Text style={{ color: 'var(--dara-review)' }}>Unsaved changes</Typography.Text> : null}
     </div>
   </section>;
 }
 
 /**
- * "Select phases…" button and checklist modal. The checked phases are submitted through the quick
- * re-refinement path (`onSubmit(request)`), which stores a new version of the same task.
+ * "Select phases…" button and the "Choose reference phases" checklist. The checked phases are
+ * submitted through the quick re-refinement path (`onSubmit(request)`), which stores a new version
+ * of the same task. Refinement controls are not set here: the workspace's Parameters panel is
+ * their one editor.
  */
 /** `openSignal` (a counter) opens the dialog from elsewhere, e.g. a menu; `hideButton` drops the own button. */
-export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], symbolOf, renderPhase, busy = false, onSubmit, disabledReason = null, openSignal = 0, hideButton = false, ...props }) {
+export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], symbolOf, renderPhase, searchText = null, busy = false, onSubmit, disabledReason = null, openSignal = 0, hideButton = false, ...props }) {
   const [visible, setVisible] = React.useState(false);
   const [available, setAvailable] = React.useState([]);
   const [selected, setSelected] = React.useState([]);
   const [filter, setFilter] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
-  const [controls, setControls] = React.useState(DEFAULT_CONTROLS);
   const open = async () => {
     setVisible(true); setLoading(true); setFilter(''); setError(''); setAvailable([]); setSelected([]);
-    setControls(DEFAULT_CONTROLS);
     try {
       const body = await responseJson(await fetch(`${API}/task/${taskId}/phase-options`));
       // Phases added in versions (not stored with the task) are offered too.
       const offered = [...new Set([...body.phases, ...extraPhases.map(item => item.ref)])];
       setAvailable(offered);
       setSelected(phases.filter(phase => offered.includes(phase)));
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(failureText(e)); }
     finally { setLoading(false); }
   };
   // Only a change after mounting opens the dialog (the counter outlives this button).
@@ -147,7 +145,7 @@ export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], sy
     open();
   }, [openSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   const sources = Object.fromEntries(extraPhases.map(item => [item.ref, item.source]));
-  const request = selectedPhasesRequest({ current: phases, selected, available, controls, defaultControls: DEFAULT_CONTROLS, sources, symbolOf });
+  const request = selectedPhasesRequest({ current: phases, selected, available, sources, symbolOf });
   const submit = () => {
     if (!request) return;
     setVisible(false);
@@ -155,22 +153,30 @@ export function PhaseSelectionButton({ taskId, phases = [], extraPhases = [], sy
   };
   return <>
     {hideButton ? null : <Tooltip title={disabledReason || 'Select phases to refine as a new version'}>
-      <span><Button {...props} icon={<EditOutlined />} disabled={busy || props.disabled || Boolean(disabledReason)} onClick={open}>Select phases…</Button></span>
+      <span><Button {...props} icon={<EditOutlined aria-hidden="true" />} disabled={busy || props.disabled || Boolean(disabledReason)} onClick={open}>Select phases…</Button></span>
     </Tooltip>}
-    <Modal title="Select phases" open={visible} width={850}
-      onCancel={() => setVisible(false)} onOk={submit} okText="Refine and compare"
+    <Modal title="Choose reference phases" open={visible} width={850}
+      onCancel={() => setVisible(false)} onOk={submit} okText="Refine as new version"
       okButtonProps={{ disabled: loading || !request || selected.length > 20 }}>
       <Typography.Paragraph type="secondary">Select one CIF per phase.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} /> : null}
       <Input.Search aria-label="Filter phase references" placeholder="Filter formula or COD / MP reference" value={filter} onChange={e => setFilter(e.target.value)} />
       <p style={{ marginTop: 8 }}>{`${selected.length} / 20`}</p>
       <Table size="small" loading={loading} rowKey="reference" pagination={{ pageSize: 8 }}
-        rowSelection={{ selectedRowKeys: selected, preserveSelectedRowKeys: true, onChange: values => { setSelected(values); setError(''); } }}
-        dataSource={available.filter(name => name.toLowerCase().includes(filter.toLowerCase())).map(reference => ({ reference }))}
+        rowSelection={{
+          selectedRowKeys: selected, preserveSelectedRowKeys: true,
+          onChange: values => { setSelected(values); setError(''); },
+          getCheckboxProps: row => ({ 'aria-label': `Select ${displayFormula(row.reference)}, ${databaseIdOf(row.reference) || row.reference}` }),
+        }}
+        dataSource={available.filter(name => {
+          const query = filter.trim().toLowerCase();
+          if (!query) return true;
+          return [name, displayFormula(name), databaseIdOf(name), searchText?.(name)]
+            .filter(Boolean).some(part => String(part).toLowerCase().includes(query));
+        }).map(reference => ({ reference }))}
         columns={[{ title: 'Reference phase', dataIndex: 'reference', render: ref => renderPhase ? renderPhase(ref) : ref },
-          { title: 'Reference ID', dataIndex: 'reference', render: ref => <Typography.Text style={{ overflowWrap: 'anywhere' }} type="secondary">{ref}</Typography.Text> },
+          { title: 'Reference ID', dataIndex: 'reference', render: ref => <Typography.Text style={{ overflowWrap: 'anywhere' }} type="secondary">{databaseIdOf(ref) || ref}</Typography.Text> },
           { title: 'In this fit', dataIndex: 'reference', render: ref => phases.includes(ref) ? <Tag>Included</Tag> : null }]} />
-      <RefinementControlsEditor value={controls} onChange={setControls} />
     </Modal>
   </>;
 }
@@ -181,68 +187,57 @@ export async function retryTask(taskId, applyRemedy) {
     const body = await postJson(`/task/${taskId}/retry`, { apply_remedy: Boolean(applyRemedy) });
     if (body?.wf_id == null) throw new Error('Server did not return a task ID.');
     message.success(`Retry queued as task ${body.wf_id}.`);
-    window.location.href = `/task/?id=${body.wf_id}`;
+    navigate(`/task/?id=${body.wf_id}`);
   } catch (e) {
-    message.error(e.missing ? NOT_AVAILABLE : e.message);
+    message.error(e.missing ? NOT_AVAILABLE : `Not retried: ${failureText(e)}`);
   }
 }
 
-const changeText = value => (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value));
-
 /**
- * "Refinement controls…" of the Refine menu: lattice window, preferred orientation and peak
- * broadening for the phases of the displayed fit, refined as a new version (HighScore's
- * refinement-control settings; the fit itself is kept).
+ * The confirmation of a failed task's suggested fix, the same on the task page and in the Results row
+ * menu: the task and the fix ("Retry task 15 with COD enabled?"), the changes the new task is queued with.
  */
-export function RefinementControlsDialog({ open, onCancel, onSubmit, busy = false }) {
-  const [controls, setControls] = React.useState(DEFAULT_CONTROLS);
-  React.useEffect(() => { if (open) setControls(DEFAULT_CONTROLS); }, [open]);
-  const label = controlsLabel(controls);
-  return <Modal title="Refinement controls" open={open} width={720} onCancel={onCancel}
-    okText="Refine as new version" okButtonProps={{ disabled: busy || !label }}
-    onOk={() => onSubmit({ phases: [], remove: [], origin: 'manual', label, controls })}>
-    <Typography.Paragraph type="secondary">Applied to all phases in the displayed fit.</Typography.Paragraph>
-    <RefinementControlsEditor value={controls} onChange={setControls} />
-  </Modal>;
+export function confirmRetryFix(taskId, label, changes) {
+  Modal.confirm({
+    title: `${label.replace(/^Retry/, `Retry task ${taskId}`)}?`,
+    width: 520,
+    content: <div>
+      <p>A new task is queued with these changes:</p>
+      <ul>{retryChangeLines(changes).map(line => <li key={line}>{line}</li>)}</ul>
+    </div>,
+    okText: 'Retry',
+    cancelText: 'Cancel',
+    onOk: () => retryTask(taskId, true),
+  });
 }
 
-/** Retry buttons of a failed task: suggested fix (after a confirmation of the changes) and a copy of the conditions. */
+/**
+ * Retry buttons of a failed task: the suggested fix (after a confirmation of the changes) and a copy of
+ * the conditions. The fix is offered only when the server's retry plan changes a setting: the summary
+ * names a remedy for the kind of failure (older servers even when this task already has the setting).
+ */
 export function RetryActions({ taskId, errorSummary }) {
-  const [busy, setBusy] = React.useState(false);
   const [retrying, setRetrying] = React.useState(false);
-  const remedy = errorSummary?.remedy;
+  const [plan, setPlan] = React.useState(null); // the retry plan, when it changes something
+  const remedyLabel = errorSummary?.remedy?.label || null;
+  React.useEffect(() => {
+    setPlan(null);
+    if (!remedyLabel) return undefined;
+    let cancelled = false;
+    requestJson(`/task/${taskId}/retry-plan`)
+      .then(body => { if (!cancelled && body?.supported !== false && retryChangeLines(body?.changes).length) setPlan(body); })
+      .catch(() => { /* no plan: no fix offered; Rerun stays */ });
+    return () => { cancelled = true; };
+  }, [taskId, remedyLabel]);
   // A failure that a retry with the same settings usually clears (Ray memory or start-up): one click.
   const temporary = errorSummary?.temporary === true;
   const retrySame = async () => { setRetrying(true); await retryTask(taskId, false); setRetrying(false); };
-  const retryWithFix = async () => {
-    setBusy(true);
-    try {
-      const plan = await requestJson(`/task/${taskId}/retry-plan`);
-      if (plan.supported === false || !plan.changes) {
-        message.info(plan.reason || 'No automatic fix available; use Rerun.');
-        return;
-      }
-      Modal.confirm({
-        title: `${plan.label || remedy?.label || 'Retry with suggested fix'}?`,
-        width: 520,
-        content: <div>
-          <p>A new task is queued with these changes.</p>
-          <ul>{Object.entries(plan.changes).map(([key, value]) => <li key={key}><code>{key}</code>{' → '}<code>{changeText(value)}</code></li>)}</ul>
-        </div>,
-        okText: 'Retry with fix',
-        cancelText: 'Cancel',
-        onOk: () => retryTask(taskId, true),
-      });
-    } catch (e) {
-      message.error(e.missing ? NOT_AVAILABLE : e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const fixLabel = plan ? plan.label || remedyLabel : null;
+  const retryWithFix = () => confirmRetryFix(taskId, fixLabel, plan.changes);
   return <Space wrap>
     {temporary ? <Button type="primary" loading={retrying} onClick={retrySame}>Retry (same settings)</Button> : null}
-    <Button type={temporary ? 'default' : 'primary'} href={`/?clone_task=${taskId}`}>{temporary ? 'Rerun with edited settings…' : 'Rerun'}</Button>
-    {remedy?.label ? <Button loading={busy} onClick={retryWithFix}>{`Retry with fix (${remedy.label})`}</Button> : null}
+    <Button type={temporary ? 'default' : 'primary'} href={`/?clone_task=${taskId}`}>Rerun…</Button>
+    {fixLabel ? <Button onClick={retryWithFix}>{fixLabel}</Button> : null}
   </Space>;
 }
 
@@ -252,7 +247,8 @@ export function TaskFailurePanel({ taskId, errorSummary, errorTb }) {
   const cause = String(errorSummary?.detail || '').split('\n')[0].trim();
   // The exception text and local paths are for whoever debugs it: only under "Technical details".
   return <section className="dara-failure" role="alert" aria-label="Analysis failed">
-    <h3>{errorSummary?.title || 'Analysis failed'}</h3>
+    {/* h2 under the page's title (tokens.css `.dara-failure h2`) */}
+    <h2>{errorSummary?.title || 'Analysis failed'}</h2>
     <p>{errorSummary?.temporary ? 'Transient error; inputs and settings are unaffected. ' : ''}
       {errorSummary?.hint || 'No cause recorded. Check Technical details or rerun.'}</p>
     <RetryActions taskId={taskId} errorSummary={errorSummary} />

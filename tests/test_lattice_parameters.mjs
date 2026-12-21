@@ -71,6 +71,23 @@ const hexagonalAxes = latticeParameterRows({
 }, 167);
 assert.deepEqual(hexagonalAxes.map(row => row.label), ['a = b', 'c', 'α = β', 'γ']);
 assert.equal(formatParameterWithEsd(hexagonalAxes[3].parameter), '120°');
+// a "cubic" cell with 60° angles is the primitive cell of the F lattice (task 7 v6, MP mp-28226):
+// the six stored values, marked, not a = b = c with 90°
+const primitive = latticeParameterRows({
+  a: { value: 5.97821723, esd: null, unit: 'Å', state: 'fixed_reference' },
+  b: { value: 5.97821521, esd: null, unit: 'Å', state: 'fixed_reference' },
+  c: { value: 5.97823435, esd: null, unit: 'Å', state: 'fixed_reference' },
+  alpha: { value: 60.00031439, esd: null, unit: 'deg', state: 'fixed_reference' },
+  beta: { value: 60.00032483, esd: null, unit: 'deg', state: 'fixed_reference' },
+  gamma: { value: 60.000297470000014, esd: null, unit: 'deg', state: 'fixed_reference' },
+}, 227);
+assert.deepEqual(primitive.map(row => row.label), ['a', 'b', 'c', 'α', 'β', 'γ']);
+assert.equal(primitive.every(row => row.primitive && !row.constrained), true);
+assert.deepEqual(primitive.map(row => formatParameterWithEsd(row.parameter)).slice(0, 4), ['5.97822 Å', '5.97822 Å', '5.97823 Å', '60.00031°']);
+assert.equal(cubic.some(row => row.primitive), false, 'a conventional cell is not marked');
+// a monoclinic cell with α = γ = 90° stays conventional
+assert.equal(latticeParameterRows({ a: { value: 6.3, unit: 'Å' }, alpha: { value: 90, unit: 'deg' }, beta: { value: 107.8, unit: 'deg' }, gamma: { value: 90.0001, unit: 'deg' } }, 14)
+  .some(row => row.primitive), false);
 // a non-R trigonal group never switches to rhombohedral axes
 assert.deepEqual(latticeParameterRows({ a: { value: 3.1, esd: 0.001, unit: 'Å' }, c: { value: 4.7, esd: 0.001, unit: 'Å' } }, 164)
   .map(row => row.label), ['a = b', 'c', 'α = β', 'γ']);

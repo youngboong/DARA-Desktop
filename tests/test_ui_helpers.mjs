@@ -94,8 +94,22 @@ assert.equal(validationText(undefined), '');
 assert.equal(mpKeyTag(null), null);
 assert.equal(mpKeyTag({ configured: false }).color, 'orange');
 assert.equal(mpKeyTag({ configured: false }).text, 'MP key not configured');
-assert.deepEqual(mpKeyTag({ configured: true, valid: true, checked_at: null }), { text: 'MP key valid', color: 'green', tooltip: null });
-assert.deepEqual(mpKeyTag({ configured: true, valid: false, error: 'HTTP 403' }), { text: 'MP key rejected', color: 'red', tooltip: 'HTTP 403' });
+// how an analyst enters a key: Settings link hint fallback, or server-supplied key_hint
+const sourceHint = 'Set your API key in Settings › Materials Project API key…';
+const installedHint = 'Close DARA, then run "C:\\Users\\a\\AppData\\Local\\Programs\\DARA\\DARA.exe" --set-api-key in Windows Run (Win+R).';
+assert.equal(mpKeyTag({ configured: false }).tooltip, sourceHint);
+assert.equal(mpKeyTag({ configured: false, key_hint: installedHint }).tooltip, installedHint);
+assert.deepEqual(mpKeyTag({ configured: true, valid: true, checked_at: null, key_hint: installedHint }), { text: 'MP key valid', color: 'green', tooltip: null });
+// rejected key appends key_hint; unreachable network keeps its own sentence without key_hint
+assert.deepEqual(mpKeyTag({ configured: true, valid: false, error: 'The Materials Project rejected this API key.', key_hint: sourceHint }),
+  { text: 'MP key rejected', color: 'red', tooltip: `The Materials Project rejected this API key. ${sourceHint}` });
+assert.deepEqual(mpKeyTag({ configured: true, valid: false, error: 'The Materials Project rejected this API key.', key_hint: installedHint }),
+  { text: 'MP key rejected', color: 'red', tooltip: `The Materials Project rejected this API key. ${installedHint}` });
+assert.deepEqual(mpKeyTag({ configured: true, valid: false, error: 'The Materials Project rejected this API key.' }),
+  { text: 'MP key rejected', color: 'red', tooltip: `The Materials Project rejected this API key. ${sourceHint}` });
+const unreachable = 'Could not reach the Materials Project. Check the internet connection, then press Re-check.';
+assert.deepEqual(mpKeyTag({ configured: true, valid: null, error: unreachable, key_hint: installedHint }),
+  { text: 'MP key not verified', color: 'default', tooltip: unreachable });
 assert.equal(mpKeyTag({ configured: true, valid: null, error: null }).text, 'MP key not verified');
 assert.equal(mpKeyTag({ configured: true, valid: null, error: null }).tooltip, 'The key could not be checked (offline?).');
 const fakeResponse = (status, body) => ({ status, json: async () => { if (body === undefined) throw new Error('no json'); return body; } });
@@ -103,15 +117,20 @@ assert.equal(await responseDetailText(fakeResponse(409, { detail: { message: 'Al
 assert.equal(await responseDetailText(fakeResponse(413, { detail: 'File too large' })), 'File too large');
 assert.equal(await responseDetailText(fakeResponse(500)), 'Request failed (HTTP 500)');
 
-// The banner already states unexplained peaks and the mass balance; Cautions keeps the rest.
+// A caution is left out beside the banner only when one of the banner's reasons states it.
 const bannerCautions = [
   { code: 'mass_balance', severity: 'info', message: 'Mass balance' },
   { code: 'minor_unexplained_peaks', severity: 'info', message: 'Minor peaks' },
   { code: 'poor_fit', severity: 'warning', message: 'Poor fit' },
 ];
-assert.deepEqual(cautionsBesideBanner(bannerCautions).map(item => item.code), ['poor_fit']);
+const bannerReasons = ['Mass balance: Phase fractions imply Bi:V = 0.05:0.95, but ….', '2 minor unexplained peaks (up to 1.9% of the strongest peak) do not affect the verdict.'];
+assert.deepEqual(cautionsBesideBanner(bannerCautions, true, bannerReasons).map(item => item.code), ['poor_fit']);
 assert.equal(cautionsBesideBanner(bannerCautions, false).length, 3);
-assert.deepEqual(cautionsBesideBanner(bannerCautions, true, ['GOF is 7.20.']), [], 'the banner already states the residuals');
+assert.deepEqual(cautionsBesideBanner(bannerCautions, true, [...bannerReasons, 'GOF is 7.20.']), [], 'the banner already states the residuals');
+// Reasons cut by the server's cap of four are not stated: those cautions stay in the list.
+assert.deepEqual(cautionsBesideBanner(bannerCautions, true, ['Weak evidence for X.', '3 reference structure(s) timed out during screening.']).length, 3);
+assert.deepEqual(cautionsBesideBanner([{ code: 'missing_peaks_remain' }, { code: 'instrument_lines' }], true,
+  ['1 significant unexplained peak at 26.50° (5.4% of the strongest peak).', '1 weak peak matches a Cu Kβ line of a strong reflection.']), []);
 
 assert.equal(stateLabel('READY'), 'Queued');
 assert.equal(stateLabel('FIZZLED'), 'Failed');
@@ -137,4 +156,29 @@ test('results list: identification tasks are left out of fit-only actions', asyn
   assert.equal(isIdentificationEntry(tasks[0]), true);
   assert.equal(isIdentificationEntry(tasks[1]), false);
   assert.deepEqual(fitTaskIds([120, 121, 99], tasks), { ids: [120, 99], skipped: [121] });
+});
+
+test('uploadLibraryCifs handles multi-upload, 409 reuse, and errors', async () => {
+  const { uploadLibraryCifs } = await import('../src/dara/server/ui/src/components/libraryHelpers.mjs');
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, form: init.body });
+    const f = init.body.get('file');
+    if (f.name === 'new.cif') return { ok: true, status: 200, json: async () => ({ id: 'id-new' }) };
+    if (f.name === 'dup.cif') return { ok: false, status: 409, json: async () => ({ detail: { id: 'id-dup', message: 'Duplicate' } }) };
+    return { ok: false, status: 400, json: async () => ({ detail: 'Invalid CIF' }) };
+  };
+  const files = [new File(['a'], 'new.cif'), new File(['b'], 'dup.cif'), new File(['c'], 'bad.cif')];
+  const res = await uploadLibraryCifs(files, { api: '/api', fetchImpl: fakeFetch });
+  assert.equal(calls.length, 3);
+  assert.deepEqual(res.ids, ['id-new', 'id-dup']);
+  assert.deepEqual(res.added.map(x => x.id), ['id-new']);
+  assert.deepEqual(res.reused.map(x => x.id), ['id-dup']);
+  assert.deepEqual(res.errors, [{ filename: 'bad.cif', message: 'Invalid CIF' }]);
+});
+
+test('structureLibrary parseElements uses exact symbol rules (CO is rejected)', async () => {
+  const { parseElements } = await import('../src/dara/server/ui/src/components/structureLibrary.mjs');
+  assert.deepEqual(parseElements('Fe, O'), ['Fe', 'O']);
+  assert.deepEqual(parseElements('CO'), []);
 });

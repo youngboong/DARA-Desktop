@@ -29,14 +29,17 @@ export function evidenceLines(evidence) {
   if (!evidence || typeof evidence !== 'object') return [];
   const lines = [];
   if (finite(evidence.presence_fraction)) {
-    lines.push(`Present in ${Math.round(Number(evidence.presence_fraction) * 100)}% of candidates`);
+    lines.push(`Present in ${Math.round(Number(evidence.presence_fraction) * 100)} % of fits`);
   }
-  if (finite(evidence.weight_sigma)) lines.push(`wt%/σ = ${fixed(evidence.weight_sigma, 1)}`);
+  if (finite(evidence.weight_sigma)) {
+    const ratio = Number(evidence.weight_sigma);
+    lines.push(`The amount is ${ratio >= 10 ? Math.round(ratio) : fixed(ratio, 1)} times its uncertainty`);
+  }
   const alt = evidence.alternative;
   if (alt && finite(alt.rwp)) {
     const delta = finite(alt.delta_rwp) ? ` (+${fixed(Math.abs(Number(alt.delta_rwp)), 2)})` : '';
-    const number = finite(alt.candidate_number) ? `C${alt.candidate_number}` : 'A candidate';
-    lines.push(`${number} without this phase: Rwp ${fixed(alt.rwp, 2)}%${delta}`);
+    const number = finite(alt.candidate_number) ? `C${alt.candidate_number}` : 'Another fit';
+    lines.push(`${number} without this phase: Rwp ${fixed(alt.rwp, 2)} %${delta}`);
   }
   const hamilton = evidence.hamilton;
   if (hamilton && finite(hamilton.ratio) && finite(hamilton.critical)) {
@@ -46,27 +49,51 @@ export function evidenceLines(evidence) {
   if (evidence.computed_structure) lines.push('Computed (MP) reference structure');
   if (evidence.lattice_at_bound) lines.push('Lattice parameter at refinement limit');
   if (finite(evidence.lattice_change_pct)) {
-    lines.push(`Lattice changed by ${signed(evidence.lattice_change_pct, 2)}% from the reference`);
+    lines.push(`Lattice changed by ${signed(evidence.lattice_change_pct, 2)} % from the reference`);
   }
   return lines;
 }
 
-/** Tag text, colour and tooltip for the sample-displacement estimate, or ``null``. */
-export function displacementTag(sd) {
+/**
+ * Chip of the specimen-displacement estimate, or ``null``: `{label, value, text, color, review, tooltip}`.
+ * With the goniometer radius it is the displacement in mm; without it the peak shift it causes at
+ * 30° 2θ (`two_theta_shift_deg_at_30`); neither: no chip. Neutral; the review tone only when the
+ * fit's own `cautions` flag the displacement (code `sample_displacement`). The tooltip is the
+ * server's sentence and sign convention; an older server's name engine variables (EPS2), so then
+ * the page says why it is flagged, or nothing.
+ */
+export function displacementTag(sd, cautions = []) {
   if (!sd || typeof sd !== 'object') return null;
-  let text = null;
-  if (finite(sd.radius_mm) && finite(sd.displacement_mm)) {
-    text = `Specimen displacement ${signed(sd.displacement_mm, 2)} mm`;
-  } else if (finite(sd.eps2)) {
-    text = `EPS2 ${fixed(sd.eps2, 5)}`;
-  }
-  if (!text) return null;
-  const color = { info: 'blue', warning: 'orange', severe: 'red' }[sd.level] || 'default';
-  const tooltip = [sd.message, sd.convention].filter(Boolean).join('\n') || null;
-  return { text, color, tooltip };
+  const radius = finite(sd.radius_mm) && finite(sd.displacement_mm);
+  if (!radius && !finite(sd.two_theta_shift_deg_at_30)) return null;
+  const label = radius ? 'Specimen displacement' : 'Peak shift';
+  const value = radius ? `${signed(sd.displacement_mm, 2)} mm` : `${signed(sd.two_theta_shift_deg_at_30, 2)}° at 30° 2θ`;
+  const review = (Array.isArray(cautions) ? cautions : []).some(item => item?.code === 'sample_displacement');
+  const server = [sd.message, sd.convention].filter(line => typeof line === 'string' && line && !/EPS2/.test(line));
+  const tooltip = server.length ? server.join('\n') : !review ? null : sd.level === 'severe'
+    ? 'Too large: peak positions and lattice parameters are unreliable. Check the specimen height and the instrument profile.'
+    : 'Large: check the specimen height and the instrument profile.';
+  return { label, value, text: `${label} ${value}`, color: review ? 'gold' : 'default', review, tooltip };
 }
 
 const reasonText = reason => (typeof reason === 'string' ? reason : reason?.message || reason?.code || '');
+
+/**
+ * Run-details line of an evaluated mass balance, `null` when the check did not run: the grade with
+ * the numbers behind it, `Within tolerance (largest difference 0.091, limit 0.107): expected Bi:V =
+ * 0.50:0.50, refined …`. The limit is the server's `tolerance`; stored results without it: the ok
+ * threshold widened by twice the deviation's uncertainty, as the server grades. Three decimals: the
+ * server grades on them. Without the ratios, the server's own sentence (`message`) as it comes.
+ */
+export function massBalanceText(block) {
+  if (block?.status !== 'evaluated') return null;
+  if (!block.expected_ratio) return typeof block.message === 'string' && block.message ? block.message : null;
+  const limit = finite(block.tolerance) ? Number(block.tolerance)
+    : finite(block.thresholds?.ok_max) ? Number(block.thresholds.ok_max) + 2 * (finite(block.deviation_sigma) ? Number(block.deviation_sigma) : 0) : null;
+  const numbers = finite(block.max_deviation) && limit !== null
+    ? ` (largest difference ${fixed(block.max_deviation, 3)}, limit ${fixed(limit, 3)})` : '';
+  return `${block.level === 'ok' ? 'Within' : 'Outside'} tolerance${numbers}: expected ${block.expected_ratio}, refined ${block.observed_ratio}`;
+}
 
 /** Tags describing what candidate screening removed or widened (F2). */
 export function screeningTags(candidateSummary) {
@@ -101,7 +128,7 @@ export function screeningTags(candidateSummary) {
       ? window.range.map(Number) : null;
     // Ranges are relative fractions (0.05 = 5 %); accept values already given in percent.
     const percent = range ? range.map(value => (Math.abs(range[1]) <= 1 ? value * 100 : value)) : null;
-    const span = percent ? ` (${fixed(percent[0], 1)}%…${fixed(percent[1], 1)}%)` : '';
+    const span = percent ? ` (${fixed(percent[0], 1)} %…${fixed(percent[1], 1)} %)` : '';
     tags.push({
       key: 'mp_window',
       color: 'default',
@@ -157,9 +184,10 @@ export function reasonsText(confidenceItem) {
 const fixed2 = value => Number(value).toFixed(2);
 
 /**
- * "(Rwp 2.6% vs 2.6%)" from the server's one-decimal sentence, written with the two decimals of the
- * tables from the evidence it was made from (`alternative` / `structure_model_alternative`: the
- * other fit's `rwp` and `delta_rwp` = its Rwp minus this fit's).
+ * "(Rwp 2.65 % vs 2.64 %)", the page's Rwp format, from the server's sentence (an older server wrote
+ * one decimal and no space: "(Rwp 2.6% vs 2.6%)"), with the two decimals of the tables from the
+ * evidence it was made from (`alternative` / `structure_model_alternative`: the other fit's `rwp`
+ * and `delta_rwp` = its Rwp minus this fit's).
  */
 export function preciseRwp(text, evidence) {
   const value = String(text ?? '');
@@ -168,7 +196,7 @@ export function preciseRwp(text, evidence) {
   const rwp = Number(other?.rwp);
   const delta = Number(other?.delta_rwp);
   if (!Number.isFinite(rwp) || !Number.isFinite(delta)) return value;
-  return value.replace(/\(Rwp [\d.]+% vs [\d.]+%\)/, `(Rwp ${fixed2(rwp)}% vs ${fixed2(rwp - delta)}%)`);
+  return value.replace(/\(Rwp [\d.]+ ?% vs [\d.]+ ?%\)/, `(Rwp ${fixed2(rwp)} % vs ${fixed2(rwp - delta)} %)`);
 }
 
 export const EXPORT_FORMATS = [
@@ -186,6 +214,13 @@ export function selectionQuery(selection) {
   if (selection === 'best' || selection === null) return '?best=true';
   if (typeof selection === 'string' && /^version:[1-9]\d{0,5}$/.test(selection)) return `?sel=${selection}`;
   return Number.isInteger(selection) && selection >= 0 ? `?idx=${selection}` : '';
+}
+
+/** Body fields matching `selectionQuery(selection)` for JSON POST figure endpoints. */
+export function selectionParams(selection) {
+  if (selection === 'best' || selection === null) return { best: true };
+  if (typeof selection === 'string' && /^version:[1-9]\d{0,5}$/.test(selection)) return { sel: selection };
+  return Number.isInteger(selection) && selection >= 0 ? { idx: selection } : {};
 }
 
 /** `query` plus the option that writes Miller indices on the figure. */
@@ -247,10 +282,10 @@ export function patternHref(api, taskId, path, selection) {
   return `${api}/task/${taskId}/${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`;
 }
 
-const OVERALL_LABEL = { high: 'High confidence', check: 'Review needed', expert: 'Expert review' };
+const OVERALL_LABEL = { high: 'High confidence', check: 'Check recommended', expert: 'Expert review recommended' };
 export const overallLabel = level => OVERALL_LABEL[level] || null;
-// One word for table cells; the full label goes in the tooltip.
-const OVERALL_SHORT = { high: 'High', check: 'Check', expert: 'Expert' };
+// Short form for table cells; the full label goes in the tooltip.
+const OVERALL_SHORT = { high: 'High', check: 'Check', expert: 'Expert review' };
 export const overallShortLabel = level => OVERALL_SHORT[level] || null;
 
 // --- unexplained (missing) peaks, classified by size and signal-to-noise ratio ---------------
@@ -273,16 +308,22 @@ export function unexplainedSummary(diagnostics) {
   return { significant, minor, instrument, noise, total, text, color: significant ? 'volcano' : 'default' }; // minor peaks alone do not change the verdict: no warning colour
 }
 
-/** Tooltip lines (one per non-noise peak, by 2θ) plus a noise summary; ``[]`` for old payloads. */
-export function unexplainedTooltipLines(diagnostics) {
+/**
+ * Tooltip lines: the `max` largest non-noise peaks (listed by 2θ), then `and N more: see the Peaks tab`
+ * when there are more, else a noise summary; ``[]`` for old payloads.
+ */
+export function unexplainedTooltipLines(diagnostics, { max = 8 } = {}) {
   const summary = unexplainedSummary(diagnostics);
   if (!summary) return [];
-  const entries = Array.isArray(diagnostics.missing_classified) ? diagnostics.missing_classified : [];
-  const lines = entries
-    .filter(entry => entry && entry.class !== 'noise' && finite(entry.two_theta))
+  const entries = (Array.isArray(diagnostics.missing_classified) ? diagnostics.missing_classified : [])
+    .filter(entry => entry && entry.class !== 'noise' && finite(entry.two_theta));
+  const more = Math.max(0, entries.length - max);
+  const lines = [...entries]
+    .sort((a, b) => (Number(b.rel_height) || 0) - (Number(a.rel_height) || 0))
+    .slice(0, max)
     .sort((a, b) => Number(a.two_theta) - Number(b.two_theta))
     .map(entry => {
-      let line = `${fixed(entry.two_theta, 2)}°, ${fixed(Number(entry.rel_height) * 100, 1)}%, S/N ${fixed(entry.snr, 1)}, ${entry.class}`;
+      let line = `${fixed(entry.two_theta, 2)}°, ${fixed(Number(entry.rel_height) * 100, 1)} %, S/N ${fixed(entry.snr, 1)}, ${entry.class}`;
       const hint = entry.hint;
       if (hint && hint.formula) {
         // "trace" only for minor peaks: a significant peak is not a trace amount
@@ -294,7 +335,8 @@ export function unexplainedTooltipLines(diagnostics) {
       }
       return line;
     });
-  if (summary.noise > 0) lines.push(`${summary.noise} weak feature${summary.noise === 1 ? '' : 's'} within noise`);
+  if (more) lines.push(`and ${more} more: see the Peaks tab`);
+  else if (summary.noise > 0) lines.push(`${summary.noise} weak feature${summary.noise === 1 ? '' : 's'} within noise`);
   return lines;
 }
 

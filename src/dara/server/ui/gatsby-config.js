@@ -30,7 +30,8 @@ module.exports = {
             resolve: 'gatsby-remark-emoji',
             options: {
               emojiConversion: 'shortnameToUnicode',
-              ascii: true,
+              // Shortnames (:warning:) only: ASCII smileys would turn text such as ":)" or ";)" into emoji.
+              ascii: false,
             }
           },
         ],

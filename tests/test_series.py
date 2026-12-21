@@ -87,6 +87,18 @@ def test_hyphen_separated_tokens_are_parsed():
     assert parsed["unit"] == "h" and [item["value"] for item in parsed["variables"]] == [1, 2]
 
 
+def test_minus_sign_directly_before_the_number_is_kept():
+    names = ["x_-20C.xy", "x_25C.xy", "x_-5C.xy"]
+    parsed = parse_series_variables(names)
+    assert parsed["unit"] == "°C" and parsed["slot"] == 1
+    assert [item["value"] for item in parsed["variables"]] == [-20, 25, -5]
+    assert series_order(names, parsed["variables"]) == [0, 2, 1]
+    assert [item["value"] for item in parse_series_variables(["-0p5V_a", "0p5V_a"])["variables"]] == [-0.5, 0.5]
+    # between two tokens a hyphen stays a separator, also a doubled one
+    assert [item["value"] for item in parse_series_variables(["a--8min", "a--2min"])["variables"]] == [8, 2]
+    assert [item["value"] for item in parse_series_variables(["a - 8min", "a - 2min"])["variables"]] == [8, 2]
+
+
 def test_hyphenated_formulas_still_never_parse():
     for names in (
         ["Bi2O3-2MoO3-a", "Bi2O3-2MoO3-b"],

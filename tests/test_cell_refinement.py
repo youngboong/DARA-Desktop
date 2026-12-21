@@ -83,8 +83,22 @@ def test_too_few_peaks_and_singular_cases_are_refused():
     with pytest.raises(CellRefinementError, match="at least 4"):
         refine_cell(hkls, observed, None, LAM, "hexagonal", cell)
     hk0 = np.array([(1, 0, 0), (1, 1, 0), (2, 0, 0), (2, 1, 0), (3, 0, 0), (2, 2, 0)])
-    with pytest.raises(CellRefinementError, match="do not determine c"):
+    with pytest.raises(CellRefinementError, match="do not determine parameter c$"):
         refine_cell(hk0, bragg_two_theta(hk0, cell, LAM), None, LAM, "hexagonal", cell)
+    # the parameters are named as the cell table writes them, without solver terms
+    monoclinic = _cell(5.10, b=4.80, c=6.30, beta=101.5)
+    hkls, observed = _peaks(monoclinic, limit=5)
+    with pytest.raises(CellRefinementError) as error:
+        refine_cell(hkls, observed, None, LAM, "monoclinic", monoclinic, refine_zero=True, refine_displacement=True)
+    assert str(error.value) == ("5 usable peaks for 6 parameters (a, b, c, β, zero shift, specimen displacement); "
+                                "at least 8 are needed")
+
+
+def test_a_cell_that_puts_peaks_beyond_180_degrees_is_refused():
+    silicon = _cell(5.431144)
+    hkls, observed = _peaks(silicon, zero=0.02, noise=0.0)
+    with pytest.raises(CellRefinementError, match="beyond 2θ = 180°"):  # scipy would raise a ValueError
+        fit_two_theta_correction(hkls, observed, None, LAM, _cell(1.2))
 
 
 def test_one_outlier_pass():
@@ -140,7 +154,7 @@ def test_peak_selection():
             row(30.05, 30.06)]
     picked = select_peaks(rows, reflections, "A")
     assert [p["used"] for p in picked] == [True, False, False, False, False]
-    assert "different d" in picked[1]["reason"] and "overlaps B" in picked[2]["reason"]
+    assert picked[1]["reason"].endswith("different d: (200), (210)") and picked[2]["reason"] == "overlaps B (100)"
     assert picked[3]["reason"] == "profile fit: too weak" and "closer" in picked[4]["reason"]
     assert picked[0]["hkl"] == [1, 1, 1] and picked[0]["two_theta_obs"] == 30.005
 
@@ -236,3 +250,109 @@ def test_two_theta_correction_endpoint(task):
     with pytest.raises(HTTPException) as error:
         asyncio.run(router.task_two_theta_correction(7, None, "nope", "unit"))
     assert error.value.status_code == 404
+
+
+def test_non_finite_numbers_leave_the_router_as_null(task, monkeypatch):
+    import asyncio
+    import json
+
+    from dara.server import cell_refinement_router as router
+
+    real = router.cr.fit_two_theta_correction
+
+    def underdetermined(*args, **kwargs):  # e.g. a standard whose few peaks leave no degree of freedom
+        model = real(*args, **kwargs)
+        model["zero_deg"]["esd"], model["rms_deg"] = float("nan"), float("inf")
+        return model
+
+    monkeypatch.setattr(router.cr, "fit_two_theta_correction", underdetermined)
+    body = asyncio.run(router.task_cell_refinement(7, None, None, 0, 0, STANDARD, "unit"))
+    json.dumps(body, allow_nan=False)
+    assert body["correction"]["model"]["zero_deg"]["esd"] is None and body["correction"]["rms_deg"] is None
+    assert body["phases"][0]["parameters"]["a"]["value"] > 0
+    body = asyncio.run(router.task_two_theta_correction(7, None, None, "unit"))
+    json.dumps(body, allow_nan=False)
+    assert body["model"]["zero_deg"]["esd"] is None
+
+
+def test_cell_view_messages_name_phases_as_the_phases_table(task, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from pymatgen.core import Lattice, Structure
+
+    from dara.server import api_router
+    from dara.server import cell_refinement_router as router
+
+    cells = task[0]
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(router.task_cell_refinement(7, None, None, 0, 0, SAMPLE, "unit"))
+    assert error.value.detail == "No certified or reference cell for ZnO"
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(router.task_cell_refinement(7, None, "TiO2_136_(cod_3)", 0, 0, None, "unit"))
+    assert error.value.detail == "Phase TiO2 is not in this fit"
+    zno = Lattice.from_parameters(*(cells[SAMPLE][k] for k in ("a", "b", "c", "alpha", "beta", "gamma")))
+    reference = SimpleNamespace(filename=f"{SAMPLE}.cif",
+                                to_structure=lambda: Structure(zno, ["Zn", "O"], [[0, 0, 0], [1 / 3, 2 / 3, 0.38]]))
+    fixture_rows = api_router._peak_rows_of
+
+    async def with_reference(task_id, sel):
+        *head, meta = await fixture_rows(task_id, sel)
+        return (*head, {**meta, "cifs": [reference]})
+
+    monkeypatch.setattr(api_router, "_peak_rows_of", with_reference)
+    body = asyncio.run(router.task_cell_refinement(7, None, None, 0, 0, SAMPLE, "unit"))
+    assert body["correction"]["certified_cell_source"] == "database reference CIF of ZnO (COD 1), not a certified value"
+
+
+def test_a_standard_whose_reference_cell_is_in_another_setting_is_refused(task, monkeypatch):
+    """A reference cell that no relabelling of its axes brings onto the fitted cell would pair the
+    fit's hkl with other reflections (VBiO4 of COD 9013437 against its C2/c fit: zero −21.8°)."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from pymatgen.core import Lattice, Structure
+
+    from dara.server import api_router
+    from dara.server import cell_refinement_router as router
+
+    orthogonal = Lattice.from_parameters(3.2498, 5.6288, 5.2066, 90, 90, 90)  # ZnO fitted as hexagonal
+    reference = SimpleNamespace(filename=f"{SAMPLE}.cif",
+                                to_structure=lambda: Structure(orthogonal, ["Zn", "O"], [[0, 0, 0], [0.5, 0.5, 0.38]]))
+    fixture_rows = api_router._peak_rows_of
+
+    async def with_reference(task_id, sel):
+        *head, meta = await fixture_rows(task_id, sel)
+        return (*head, {**meta, "cifs": [reference]})
+
+    monkeypatch.setattr(api_router, "_peak_rows_of", with_reference)
+    expected = "The reference cell of ZnO (COD 1) is in another setting than the fitted cell; choose another standard."
+    for call in (lambda: router.task_cell_refinement(7, None, None, 0, 0, SAMPLE, "unit"),
+                 lambda: router.task_two_theta_correction(7, None, SAMPLE, "unit")):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(call())
+        assert (error.value.status_code, error.value.detail) == (400, expected)
+    # the certified standard of the same fit still corrects
+    assert asyncio.run(router.task_cell_refinement(7, None, None, 0, 0, STANDARD, "unit"))["correction"] is not None
+
+
+def test_a_reference_cell_in_another_setting_is_put_on_the_refined_axes():
+    from dara.server.cell_refinement_router import _on_refined_axes
+
+    def rounded(cell):
+        return None if cell is None else [round(cell[k], 4) for k in ("a", "b", "c", "alpha", "beta", "gamma")]
+
+    v2o5 = _cell(11.512, 3.564, 4.368)  # COD setting of Pmmn; the refinement puts the long axis on b
+    assert rounded(_on_refined_axes(v2o5, _cell(3.6096, 11.51272, 4.37))) == [3.564, 11.512, 4.368, 90, 90, 90]
+    assert rounded(_on_refined_axes(_cell(5.0, 7.0, 9.0), _cell(9.02, 5.01, 7.03)))[:3] == [9.0, 5.0, 7.0]
+    monoclinic = _cell(7.247, 11.697, 5.090, beta=134.226)
+    assert rounded(_on_refined_axes(monoclinic, _cell(5.10, 11.70, 7.25, beta=134.3))) == [5.09, 11.697, 7.247, 90, 134.226, 90]
+    # a reference within the tolerance as it is stays as it is: same setting, cubic, pseudo-symmetric
+    # axes (5.00 and 5.10 Å) and a monoclinic cell whose other cell choices also lie within it
+    assert _on_refined_axes(v2o5, _cell(11.50, 3.57, 4.37)) is None
+    assert _on_refined_axes(_cell(5.4312), _cell(5.44)) is None
+    assert _on_refined_axes(_cell(5.00, 5.10, 7.0), _cell(5.11, 5.01, 7.0)) is None
+    assert _on_refined_axes(monoclinic, _cell(7.276, 11.72, 5.116, beta=134.63)) is None
+    assert _on_refined_axes(v2o5, _cell(4.0, 6.0, 8.0)) is None and _on_refined_axes(v2o5, None) is None

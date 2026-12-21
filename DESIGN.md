@@ -99,4 +99,4 @@ Flat. Hairline borders separate regions; only popups (menus, selects, modals) ca
 - Do keep navigation and controls standard antd; the world lends only palette, density, the tray bar and the readout.
 - Do use drawn icons (`@ant-design/icons`), never unicode glyphs.
 - Don't add wood, felt or paper textures; flat colour only.
-- Don't use red for anything but the adopted mark and errors.
+- Don't use red for anything but the adopted mark and errors (the Calculated curve's `#d4380d` in fit plots is the one XRD field-convention exception).

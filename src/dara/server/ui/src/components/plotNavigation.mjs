@@ -19,16 +19,19 @@ const D_TEXT = 'd %{customdata:.4f} Å';
 
 // Return copies of scatter traces whose hover also shows the d-spacing.
 // Traces with per-point customdata arrays (e.g. hkl) get d appended; others get
-// d as their customdata. Traces with hoverinfo 'none'/'skip' are left alone.
+// d as their customdata. Traces with hoverinfo 'none'/'skip' are left alone, and so are Bragg
+// ticks whose rows already carry the lattice d ([h, k, l, intensity, d]) with their own hover.
 export function addDSpacingHover(traces, wavelength) {
   if (!(wavelength > 0)) return traces;
   return traces.map(trace => {
     if (trace.hoverinfo === 'none' || trace.hoverinfo === 'skip') return trace;
     const xs = toArray(trace.x);
     if (!xs || !xs.length) return trace;
+    const existing = toArray(trace.customdata);
+    // The 2θ of a tick is shifted by the sample displacement; d from it would not be the reflection's.
+    if (trace.meta === 'reflection' && Array.isArray(existing?.[0]) && existing[0].length >= 5) return trace;
     const d = xs.map(x => dSpacing(x, wavelength));
     const name = trace.name || '';
-    const existing = toArray(trace.customdata);
     let customdata;
     let dField;
     if (existing && Array.isArray(existing[0])) {
@@ -123,6 +126,24 @@ export function panRange(range, delta, full) {
   const current = finiteRange(range);
   if (!current) return null;
   return clampRange([current[0] + delta, current[1] + delta], full);
+}
+
+/** 2θ window `factor` times as wide about its centre (0.5 zooms in, 2 out), clamped; `range` null is the whole of `full`. */
+export function zoomRangeBy(range, factor, full) {
+  const current = finiteRange(range) || finiteRange(full);
+  const scale = Number(factor);
+  if (!current || !(scale > 0)) return current;
+  const centre = (current[0] + current[1]) / 2;
+  const half = ((current[1] - current[0]) * scale) / 2;
+  return clampRange([centre - half, centre + half], full);
+}
+
+/** 2θ window shifted by `fraction` of its width (negative: to lower 2θ), clamped; `range` null is the whole of `full`. */
+export function panRangeBy(range, fraction, full) {
+  const current = finiteRange(range) || finiteRange(full);
+  const shift = Number(fraction);
+  if (!current || !Number.isFinite(shift)) return current;
+  return panRange(current, shift * (current[1] - current[0]), full);
 }
 
 /** Relayout payload that sets the 2θ window of the main panel and (when present) the residual panel. */

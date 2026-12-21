@@ -217,7 +217,7 @@ def html_to_docx(html: str, figure_png: bytes | None = None) -> bytes:
             style["sub"] = True
         elif node.tag == "sup":
             style["sup"] = True
-        if node.classes & {"nw", "fn"}:
+        if "nw" in node.classes:
             style["nobreak"] = True
         if "sub" in node.classes or "note" in node.classes:
             style["size"] = 9

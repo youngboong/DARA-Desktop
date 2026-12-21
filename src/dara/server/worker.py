@@ -2,6 +2,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -66,13 +67,17 @@ def worker_process(stop_event=None, settings=None):
     if stop_event is not None:
         _watch_server()
     mark_running_jobs_as_fizzled()
+    with get_worker_store() as worker_store:  # a store older than the counter: its numbers count as issued
+        _record_issued(worker_store, _issued_index(worker_store))
 
     while not _should_stop(stop_event):
-        for job_uuid in get_all_pending_jobs():
-            logger.debug(f"Job {job_uuid} has started...")
-            if _should_stop(stop_event):
-                break
-            run_job(job_uuid, stop_event)
+        # Read again for every job: a member set READY again by an automatic retry runs before
+        # the next member of its series, which is seeded from it.
+        pending = get_all_pending_jobs(sort_by_submitted_time=True)
+        if pending:
+            logger.debug(f"Job {pending[0]} has started...")
+            run_job(pending[0], stop_event)
+            continue
         if stop_event is not None:
             stop_event.wait(3)
         else:
@@ -177,6 +182,7 @@ def _maybe_schedule_auto_retry(uuid: str, directory: Path | None = None, stop_ev
 
 
 def run_job(uuid, stop_event=None):
+    from dara.server.mp_router import sync_worker_mp_key
     from dara.server.task_control_router import task_directory
 
     with get_worker_store() as store:
@@ -188,6 +194,7 @@ def run_job(uuid, stop_event=None):
     directory = task_directory(uuid)
     directory.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    sync_worker_mp_key(env)
     env["DARA_TASK_PROGRESS_DIR"] = str(directory)
     process = None
     cancelled = False
@@ -337,8 +344,40 @@ def _apply_sequential_handoff(job_record: dict, job_obj, worker_store, tmp_dir: 
         kwargs = getattr(job_obj, "function_kwargs", None)
         if not isinstance(kwargs, dict):
             return False
+        if kwargs.get("analysis_mode") == "known_mixture":
+            # Known-phase refinement: the previous fit never shortens the analyst's phase list.
+            fixed = list(kwargs.get("fixed_phase_cifs") or [])
+            if fixed:  # phase set: a refined structure replaces its own entry, the rest stays as submitted
+                refined = {cif.filename: cif for cif in seed_cifs}
+                seeded = [refined.get(cif.filename or cif.name, cif) for cif in fixed]
+                carried = sum(new is not old for new, old in zip(seeded, fixed))
+                if carried:
+                    kwargs["fixed_phase_cifs"] = seeded
+                logger.info(
+                    "Sequential handoff for %s: %d of %d listed structure(s) start from %s.",
+                    job_record.get("uuid"), carried, len(fixed), prev_uuid,
+                )
+                return bool(carried)
+            # formula list: seeded only when the previous fit holds every listed phase
+            listed = {known_phases.reduced_formula(formula) for formula in kwargs.get("precursors") or []}
+            fitted = {known_phases.reduced_formula(formula) for formula in known_phases.formulas_of_cifs(seed_cifs)}
+            if not listed <= fitted:
+                logger.info(
+                    "Sequential handoff skipped for %s: a listed phase is not in the fit of %s; "
+                    "using original settings.", job_record.get("uuid"), prev_uuid,
+                )
+                return False
         kwargs["analysis_mode"] = "known_mixture"
         kwargs["fixed_phase_cifs"] = seed_cifs
+        uploads = list(kwargs.get("additional_cifs") or [])
+        if uploads:  # an upload fitted before arrives refined in the seed; its copy would be refined twice
+            from dara.cif_names import unique_stems
+
+            seed_names = {cif.filename for cif in seed_cifs}
+            # the job names uploads by structure (``cif.name``), as the previous fit lists them
+            kwargs["additional_cifs"] = [
+                cif for cif, stem in zip(uploads, unique_stems([cif.name for cif in uploads])) if stem not in seed_names
+            ]
         kwargs["precursors"] = known_phases.formulas_of_cifs(seed_cifs)
         kwargs["cif_dbs"] = []
         search_kwargs = dict(kwargs.get("search_kwargs") or {})
@@ -438,7 +477,7 @@ def execute_job(uuid):
     from dara.server.automation_summary import should_fallback_sequential
     from dara.task_progress import report_progress
 
-    report_progress("Starting isolated refinement worker")
+    report_progress("Starting the refinement")
     with get_worker_store() as worker_store:
         job = worker_store.query_one(criteria={"uuid": uuid})
         try:
@@ -520,6 +559,13 @@ def execute_job(uuid):
                         raise seeded_error
 
             job = worker_store.query_one(criteria={"uuid": uuid})
+            if series_meta.get("sequential") and series_meta.get("prev_uuid"):
+                # What the hand-over did for this member (shown on the series and task pages).
+                series = job.setdefault("job", {}).setdefault("metadata", {}).setdefault("series", {})
+                series["handoff"] = "fallback" if fallback_used else "seeded" if handed_off else "skipped"
+                if handed_off:
+                    seed = worker_store.query_one(criteria={"uuid": series_meta["prev_uuid"]}, properties=["index"])
+                    series["seed_task"] = (seed or {}).get("index")
             if fallback_used:
                 job.setdefault("job", {}).setdefault("metadata", {}).setdefault("series", {})
                 job["job"]["metadata"]["series"]["fallback_from_sequential"] = True
@@ -554,6 +600,28 @@ def execute_job(uuid):
             ray.shutdown()
 
 
+_TASK_COUNTER = {"_id": "task_index"}
+_TASK_RECORD_LOCK = threading.Lock()
+
+
+def _issued_index(worker_store) -> int:
+    """Highest task number ever issued: the counter kept beside the tasks, or the newest task of
+    a store written before the counter existed."""
+    newest = next(
+        iter(worker_store.query(properties=["index"], sort={"index": -1}, limit=1)),
+        None,
+    )
+    counter = worker_store._collection.database["counters"].find_one(_TASK_COUNTER) or {}
+    return max(counter.get("value", 0), newest["index"] if newest else 0)
+
+
+def _record_issued(worker_store, index: int) -> None:
+    """Raise the counter to ``index``; it only grows, so deleting a task never frees its number."""
+    worker_store._collection.database["counters"].update_one(
+        _TASK_COUNTER, {"$max": {"value": index}}, upsert=True
+    )
+
+
 def add_task_record(record: dict) -> int:
     """Store a new task record under the next task id; returns the id."""
     settings = ((record.get("job") or {}).get("metadata") or {}).get("submission_settings") or {}
@@ -564,14 +632,11 @@ def add_task_record(record: dict) -> int:
     idem = record.get("idempotency_key") or settings.get("idempotency_key")
     if isinstance(idem, str) and idem.strip():
         extra["idempotency_key"] = idem.strip()[:160]
-    with get_worker_store() as worker_store:
-        newest = next(
-            iter(worker_store.query(properties=["index"], sort={"index": -1}, limit=1)),
-            None,
-        )
-        next_index = (newest["index"] if newest else 0) + 1
+    with _TASK_RECORD_LOCK, get_worker_store() as worker_store:
+        next_index = _issued_index(worker_store) + 1
+        _record_issued(worker_store, next_index)  # before the record: a failed write skips a number at worst
         worker_store.update({**record, **extra, "index": next_index})
-    return next_index  # task IDs remain unique even after older tasks are deleted
+    return next_index  # never issued twice: the counter remembers the numbers of deleted tasks
 
 
 def add_job_to_queue(job, user):

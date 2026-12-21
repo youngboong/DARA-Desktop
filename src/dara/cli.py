@@ -1,9 +1,10 @@
-"""DARA command-line interface (`dara server`, `identify`, `run`, `batch`, `status`)."""
+"""DARA command-line interface (`xrd` / `dara`)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -31,16 +32,65 @@ class DaraCli(BaseModel):
         CliApp.run_subcommand(self)
 
 
+DEFAULT_CLI_SERVER_URL = "http://127.0.0.1:8898"
+FAILED_STATUSES = frozenset({"FIZZLED", "CANCELLED", "FAILED", "ERROR"})
+IN_PROGRESS_STATUSES = frozenset({"READY", "QUEUED", "RUNNING", "CANCELLING"})
+
+
+def _cli_prog() -> str:
+    stem = Path(sys.argv[0]).stem.lower() if sys.argv else ""
+    return stem if stem in {"xrd", "dara"} else "xrd"
+
+
 def _parse_csv_list(raw: str | None) -> list[str] | None:
     if raw is None:
         return None
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _parse_excluded_ranges(raw: str | None) -> list[list[float]] | None:
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text:
+        return []
+    ranges: list[list[float]] = []
+    for chunk in text.split(","):
+        part = chunk.strip()
+        if not part:
+            continue
+        if "-" not in part:
+            raise ValueError(f"Invalid excluded range '{part}': expected 'min-max' (e.g. '28-29.5,43-45').")
+        lo_str, hi_str = part.split("-", 1)
+        lo, hi = float(lo_str.strip()), float(hi_str.strip())
+        if lo >= hi:
+            raise ValueError(f"Invalid excluded range '{part}': lower bound must be less than upper bound.")
+        ranges.append([lo, hi])
+    return ranges
+
+
+def _parse_internal_standard(raw: str | None) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if ":" not in text:
+        raise ValueError(f"Invalid internal standard '{text}': expected 'Formula:wt%' (e.g. 'Al2O3:10').")
+    formula, wt_str = text.rsplit(":", 1)
+    formula = formula.strip()
+    weight = float(wt_str.strip())
+    if not formula or not (0.0 < weight < 100.0):
+        raise ValueError(f"Invalid internal standard '{text}': formula required and wt% must be between 0 and 100.")
+    return {"formula": formula, "wt_percent": weight}
+
+
 def _single_exit_code(item: dict[str, Any]) -> int:
     status = str(item.get("status") or "").upper()
-    if status in {"FIZZLED", "CANCELLED", "FAILED", "ERROR"}:
+    if status in FAILED_STATUSES:
         return 1
+    if status in IN_PROGRESS_STATUSES:
+        return 3
     if status == "COMPLETED":
         return 2 if bool(item.get("needs_human_review")) else 0
     if item.get("error"):
@@ -57,6 +107,8 @@ def _exit_code_for_result(result: dict[str, Any] | list[dict[str, Any]], *, wait
         codes = [_single_exit_code(item) for item in result]
         if 1 in codes:
             return 1
+        if 3 in codes:
+            return 3
         if 2 in codes:
             return 2
         return 0
@@ -74,7 +126,9 @@ def _emit_output(result: Any, *, out: str | None, quiet: bool) -> None:
 
 
 def _add_common_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--server", default=None, help="DARA server URL (default: $DARA_SERVER_URL or http://127.0.0.1:8000).")
+    parser.add_argument("--server", default=None, help="DARA server URL (default: $DARA_SERVER_URL or http://127.0.0.1:8898).")
+    parser.add_argument("--token", default=None, help="API token for remote LAN servers (default: $DARA_API_TOKEN).")
+    parser.add_argument("--timeout", type=float, default=None, help="HTTP request timeout in seconds (default: 60).")
     parser.add_argument("--out", default=None, help="Write JSON output to this file path.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
 
@@ -89,19 +143,40 @@ def _add_analysis_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--auto-adopt", dest="auto_adopt_high", action="store_true", default=None, help="Auto-adopt high-confidence results.")
     parser.add_argument("--user", default=None, help="Submitting user name (default: recipe user or 'cli').")
     parser.add_argument("--profile", dest="instrument_profile", default=None, help="Instrument profile name.")
-    parser.add_argument("--wavelength", default=None, help="X-ray wavelength (e.g. Cu, Co, or numeric nm).")
+    parser.add_argument("--wavelength", default=None, help="X-ray wavelength (Cu, Co, Cr, Fe, Mo, or numeric nm).")
     parser.add_argument("--confirm-wavelength", action="store_true", default=False, help="Proceed even if pattern wavelength differs.")
+    parser.add_argument("--no-mp", "--cod-only", dest="use_mp", action="store_false", default=None, help="Disable Materials Project lookup (use COD only).")
+    parser.add_argument("--no-cod", dest="use_cod", action="store_false", default=None, help="Disable COD lookup.")
+    parser.add_argument("--excluded", default=None, help="Excluded 2-theta ranges (e.g. '28-29.5,43-45').")
+    parser.add_argument("--max-wait", type=float, default=None, help="Maximum polling wait time in seconds.")
+    parser.add_argument("--poll-interval", type=float, default=None, help="Polling interval in seconds.")
     parser.add_argument("--no-wait", action="store_true", default=False, help="Submit and return immediately without polling.")
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
+    prog = prog or _cli_prog()
     parser = argparse.ArgumentParser(
-        prog="dara",
+        prog=prog,
         description="DARA command-line interface for server launch and headless XRD automation.",
     )
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("server", help="Run the DARA web server (run 'dara server --help' for server options).")
+    sub.add_parser("server", help=f"Run the DARA web server (run '{prog} server --help' for server options).")
+    sub.add_parser("library", help=f"Manage the offline structure library (run '{prog} library --help').")
+
+    p_health = sub.add_parser("health", help="Check DARA server readiness (GET /api/health).")
+    _add_common_flags(p_health)
+
+    p_inspect = sub.add_parser("inspect", help="Validate a pattern file and read metadata/profile suggestion.")
+    p_inspect.add_argument("pattern", help="Path to XRD pattern file.")
+    _add_common_flags(p_inspect)
+
+    p_profiles = sub.add_parser("profiles", help="List available instrument profiles.")
+    _add_common_flags(p_profiles)
+
+    p_cancel = sub.add_parser("cancel", help="Cancel a queued or running task.")
+    p_cancel.add_argument("task_id", type=int, help="Numeric DARA task ID.")
+    _add_common_flags(p_cancel)
 
     p_ident = sub.add_parser("identify", help="Submit an automatic phase identification task.")
     p_ident.add_argument("pattern", help="Path to XRD pattern file.")
@@ -119,6 +194,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("pattern", help="Path to XRD pattern file.")
     p_run.add_argument("--mode", choices=["elemental", "reaction", "known_mixture"], default=None, help="Analysis mode.")
     _add_analysis_flags(p_run)
+    p_run.add_argument("--cif", dest="additional_cifs", action="append", default=None, help="Additional reference CIF file (repeatable).")
+    p_run.add_argument("--internal-standard", default=None, help="Internal standard as 'Formula:wt%%' (e.g. 'Al2O3:10').")
+    p_run.add_argument("--temperature", type=float, default=None, help="Reaction temperature (C).")
+    p_run.add_argument("--atmosphere", default=None, help="Reaction atmosphere (e.g. air, Ar, N2).")
     p_run.add_argument("--external-id", default=None, help="External correlation ID.")
     p_run.add_argument("--idempotency-key", default=None, help="Idempotency key to avoid duplicate submissions.")
     p_run.add_argument("--sample", default=None, help="Sample label.")
@@ -135,34 +214,94 @@ def _build_parser() -> argparse.ArgumentParser:
     p_batch.add_argument("--sequential", action="store_true", default=None, help="Run as a sequential Rietveld series.")
     p_batch.add_argument("--no-sequential-fallback", dest="sequential_fallback", action="store_false", default=None, help="Disable fallback to full search during sequential series.")
     p_batch.add_argument("--series-name", default=None, help="Name for a sequential series.")
+    p_batch.add_argument("--per-file-chemistry", action="store_true", default=False, help="Infer elements/formulas from each filename.")
+    p_batch.add_argument("--external-id", default=None, help="External correlation ID.")
+    p_batch.add_argument("--idempotency-key", default=None, help="Base idempotency key (per-file suffix added for multi-file batches).")
+    p_batch.add_argument("--two-theta-min", type=float, default=None, help="Minimum 2-theta angle.")
+    p_batch.add_argument("--two-theta-max", type=float, default=None, help="Maximum 2-theta angle.")
+    p_batch.add_argument("--temperature", type=float, default=None, help="Reaction temperature (C).")
+    p_batch.add_argument("--atmosphere", default=None, help="Reaction atmosphere.")
     p_batch.add_argument("--export", dest="export_csv", default=None, help="Export flat CSV summary to this path.")
     p_batch.add_argument("--out-dir", default=None, help="Write per-pattern <stem>.summary.json files to this directory.")
     _add_common_flags(p_batch)
+
+    p_watch = sub.add_parser("watch", help="Watch a drop folder and submit stable XRD files automatically.")
+    p_watch.add_argument("directory", help="Directory to watch for XRD pattern files.")
+    p_watch.add_argument("--mode", choices=["identification", "elemental", "reaction", "known_mixture"], default=None, help="Analysis mode (default: recipe mode or 'elemental').")
+    _add_analysis_flags(p_watch)
+    p_watch.add_argument("--glob", dest="glob_pattern", default=None, help="Optional filename glob filter (e.g. '*.xrdml').")
+    p_watch.add_argument("--recursive", action="store_true", default=False, help="Scan subdirectories recursively.")
+    p_watch.add_argument("--settle", dest="settle_seconds", type=float, default=3.0, help="Seconds file size/mtime must stay unchanged before submitting.")
+    p_watch.add_argument("--scan-interval", type=float, default=1.0, help="Polling interval between folder scans in seconds.")
+    p_watch.add_argument("--include-existing", action="store_true", default=False, help="Submit files already present at startup.")
+    p_watch.add_argument("--state-file", default=None, help="State JSON path (default: <directory>/.xrd-watch-state.json).")
+    p_watch.add_argument("--out-dir", default=None, help="Write per-pattern <stem>.summary.json files here.")
+    p_watch.add_argument("--export", dest="export_csv", default=None, help="Append summary rows to this CSV file.")
+    p_watch.add_argument("--archive-dir", default=None, help="Move processed files into this folder.")
+    p_watch.add_argument("--error-dir", default=None, help="Move failed/errored files into this folder.")
+    p_watch.add_argument("--once", action="store_true", default=False, help="Process currently ready files once and exit.")
+    p_watch.add_argument("--per-file-chemistry", action="store_true", default=False, help="Infer elements/formulas from each filename.")
+    p_watch.add_argument("--escalate", dest="escalate_to_rietveld", action="store_true", default=None, help="Escalate identification tasks to Rietveld.")
+    p_watch.add_argument("--follow-escalation", action="store_true", default=False, help="Wait for escalated Rietveld tasks.")
+    p_watch.add_argument("--external-id", default=None, help="Prefix for generated external IDs.")
+    p_watch.add_argument("--two-theta-min", type=float, default=None, help="Minimum 2-theta angle.")
+    p_watch.add_argument("--two-theta-max", type=float, default=None, help="Maximum 2-theta angle.")
+    p_watch.add_argument("--cif", dest="additional_cifs", action="append", default=None, help="Additional reference CIF file (repeatable).")
+    p_watch.add_argument("--internal-standard", default=None, help="Internal standard as 'Formula:wt%%' (e.g. 'Al2O3:10').")
+    p_watch.add_argument("--temperature", type=float, default=None, help="Reaction temperature (C).")
+    p_watch.add_argument("--atmosphere", default=None, help="Reaction atmosphere.")
+    _add_common_flags(p_watch)
 
     p_status = sub.add_parser("status", help="Inspect or wait on an existing task.")
     p_status.add_argument("task_id", nargs="?", type=int, default=None, help="Numeric DARA task ID.")
     p_status.add_argument("--external-id", default=None, help="Look up task(s) by external ID.")
     p_status.add_argument("--wait", action="store_true", default=False, help="Poll until task finishes.")
     p_status.add_argument("--follow-escalation", action="store_true", default=False, help="Follow Rietveld escalation when waiting.")
+    p_status.add_argument("--max-wait", type=float, default=None, help="Maximum polling wait time in seconds.")
+    p_status.add_argument("--poll-interval", type=float, default=None, help="Polling interval in seconds.")
     _add_common_flags(p_status)
 
     return parser
 
 
-def _make_client(server_url: str | None, recipe_data: dict[str, Any] | None = None) -> DaraClient:
-    effective_url = server_url if server_url is not None else (recipe_data or {}).get("server_url")
-    return DaraClient(base_url=effective_url)
+def _make_client(
+    server_url: str | None,
+    recipe_data: dict[str, Any] | None = None,
+    *,
+    timeout: float | None = None,
+    api_token: str | None = None,
+) -> DaraClient:
+    effective_url = (
+        server_url
+        if server_url is not None
+        else (recipe_data or {}).get("server_url") or os.environ.get("DARA_SERVER_URL") or DEFAULT_CLI_SERVER_URL
+    )
+    client_kwargs: dict[str, Any] = {}
+    if timeout is not None:
+        client_kwargs["timeout"] = timeout
+    if api_token is not None:
+        client_kwargs["api_token"] = api_token
+    return DaraClient(base_url=effective_url, **client_kwargs)
+
+
+def _optional_kwargs(mapping: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in mapping.items() if value is not None}
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint for `dara`."""
+    """CLI entrypoint for `xrd` / `dara`."""
     args_list = list(sys.argv[1:] if argv is None else argv)
 
     if args_list and args_list[0] == "server":
         CliApp.run(Server, cli_args=args_list[1:])
         return 0
 
-    parser = _build_parser()
+    if args_list and args_list[0] == "library":
+        from dara.structure_library import main as library_main
+
+        return library_main(args_list[1:], prog=f"{_cli_prog()} library")
+
+    parser = _build_parser(prog=_cli_prog())
     args = parser.parse_args(args_list)
 
     if args.command is None:
@@ -171,10 +310,44 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         recipe_data = load_recipe(args.recipe) if getattr(args, "recipe", None) else None
-        client = _make_client(args.server, recipe_data)
+        client = _make_client(
+            args.server,
+            recipe_data,
+            timeout=getattr(args, "timeout", None),
+            api_token=getattr(args, "token", None),
+        )
+
+        if args.command == "health":
+            result = client.health()
+            _emit_output(result, out=args.out, quiet=args.quiet)
+            return 0 if str(result.get("status") or "").lower() == "ok" else 1
+
+        if args.command == "inspect":
+            result = client.inspect(args.pattern)
+            _emit_output(result, out=args.out, quiet=args.quiet)
+            return 0
+
+        if args.command == "profiles":
+            result = client.profiles()
+            _emit_output(result, out=args.out, quiet=args.quiet)
+            return 0
+
+        if args.command == "cancel":
+            result = client.cancel(args.task_id)
+            _emit_output(result, out=args.out, quiet=args.quiet)
+            return 0
 
         if args.command == "identify":
             wait = not args.no_wait
+            extra = _optional_kwargs(
+                {
+                    "excluded_ranges": _parse_excluded_ranges(args.excluded),
+                    "use_cod": args.use_cod,
+                    "use_mp": args.use_mp,
+                    "poll_interval": args.poll_interval,
+                    "max_wait": args.max_wait,
+                }
+            )
             result = client.identify(
                 args.pattern,
                 elements=_parse_csv_list(args.elements),
@@ -196,12 +369,26 @@ def main(argv: list[str] | None = None) -> int:
                 confirm_wavelength=args.confirm_wavelength,
                 wait=wait,
                 follow_escalation=args.follow_escalation,
+                **extra,
             )
             _emit_output(result, out=args.out, quiet=args.quiet)
             return _exit_code_for_result(result, waited=wait)
 
         if args.command == "run":
             wait = not args.no_wait
+            extra = _optional_kwargs(
+                {
+                    "excluded_ranges": _parse_excluded_ranges(args.excluded),
+                    "use_cod": args.use_cod,
+                    "use_mp": args.use_mp,
+                    "additional_cifs": args.additional_cifs,
+                    "internal_standard": _parse_internal_standard(args.internal_standard),
+                    "temperature": args.temperature,
+                    "atmosphere": args.atmosphere,
+                    "poll_interval": args.poll_interval,
+                    "max_wait": args.max_wait,
+                }
+            )
             result = client.submit(
                 args.pattern,
                 mode=args.mode,
@@ -222,26 +409,38 @@ def main(argv: list[str] | None = None) -> int:
                 idempotency_key=args.idempotency_key,
                 confirm_wavelength=args.confirm_wavelength,
                 wait=wait,
+                **extra,
             )
             _emit_output(result, out=args.out, quiet=args.quiet)
             return _exit_code_for_result(result, waited=wait)
 
         if args.command == "batch":
             wait = not args.no_wait
-            extra_kwargs: dict[str, Any] = {}
-            for key in (
-                "target_phase",
-                "target_purity_pct",
-                "auto_adopt_high",
-                "escalate_to_rietveld",
-                "instrument_profile",
-                "wavelength",
-            ):
-                val = getattr(args, key, None)
-                if val is not None:
-                    extra_kwargs[key] = val
+            extra_kwargs = _optional_kwargs(
+                {
+                    "target_phase": args.target_phase,
+                    "target_purity_pct": args.target_purity_pct,
+                    "auto_adopt_high": args.auto_adopt_high,
+                    "escalate_to_rietveld": args.escalate_to_rietveld,
+                    "instrument_profile": args.instrument_profile,
+                    "wavelength": args.wavelength,
+                    "two_theta_min": args.two_theta_min,
+                    "two_theta_max": args.two_theta_max,
+                    "excluded_ranges": _parse_excluded_ranges(args.excluded),
+                    "use_cod": args.use_cod,
+                    "use_mp": args.use_mp,
+                    "external_id": args.external_id,
+                    "idempotency_key": args.idempotency_key,
+                    "temperature": args.temperature,
+                    "atmosphere": args.atmosphere,
+                    "poll_interval": args.poll_interval,
+                    "max_wait": args.max_wait,
+                }
+            )
             if args.confirm_wavelength:
                 extra_kwargs["confirm_wavelength"] = True
+            if args.per_file_chemistry:
+                extra_kwargs["per_file_chemistry"] = True
 
             result = client.batch(
                 args.patterns,
@@ -263,13 +462,71 @@ def main(argv: list[str] | None = None) -> int:
             _emit_output(result, out=args.out, quiet=args.quiet)
             return _exit_code_for_result(result, waited=wait)
 
+        if args.command == "watch":
+            from dara.watch import watch_folder
+
+            watch_kwargs = _optional_kwargs(
+                {
+                    "elements": _parse_csv_list(args.elements),
+                    "must_elements": _parse_csv_list(args.must_elements),
+                    "precursors": _parse_csv_list(args.precursors),
+                    "user": args.user,
+                    "instrument_profile": args.instrument_profile,
+                    "wavelength": args.wavelength,
+                    "two_theta_min": args.two_theta_min,
+                    "two_theta_max": args.two_theta_max,
+                    "excluded_ranges": _parse_excluded_ranges(args.excluded),
+                    "target_phase": args.target_phase,
+                    "target_purity_pct": args.target_purity_pct,
+                    "auto_adopt_high": args.auto_adopt_high,
+                    "use_cod": args.use_cod,
+                    "use_mp": args.use_mp,
+                    "additional_cifs": args.additional_cifs,
+                    "internal_standard": _parse_internal_standard(args.internal_standard),
+                    "temperature": args.temperature,
+                    "atmosphere": args.atmosphere,
+                }
+            )
+            if args.confirm_wavelength:
+                watch_kwargs["confirm_wavelength"] = True
+
+            return watch_folder(
+                client,
+                args.directory,
+                mode=args.mode,
+                recipe=recipe_data,
+                glob_pattern=args.glob_pattern,
+                recursive=args.recursive,
+                settle_seconds=args.settle_seconds,
+                scan_interval=args.scan_interval,
+                include_existing=args.include_existing,
+                state_file=args.state_file,
+                out_dir=args.out_dir,
+                export_csv=args.export_csv,
+                archive_dir=args.archive_dir,
+                error_dir=args.error_dir,
+                once=args.once,
+                per_file_chemistry=args.per_file_chemistry,
+                escalate_to_rietveld=args.escalate_to_rietveld,
+                follow_escalation=args.follow_escalation,
+                external_id_prefix=args.external_id,
+                wait=not args.no_wait,
+                poll_interval=args.poll_interval,
+                max_wait=args.max_wait,
+                quiet=args.quiet,
+                **watch_kwargs,
+            )
+
         if args.command == "status":
             if args.task_id is None and not args.external_id:
                 print("Error: provide a task_id or --external-id.", file=sys.stderr)
                 return 1
+            wait_kwargs = _optional_kwargs(
+                {"poll_interval": args.poll_interval, "max_wait": args.max_wait}
+            )
             if args.task_id is not None:
                 result = (
-                    client.wait(args.task_id, follow_escalation=args.follow_escalation)
+                    client.wait(args.task_id, follow_escalation=args.follow_escalation, **wait_kwargs)
                     if args.wait
                     else client.summary(args.task_id)
                 )
@@ -280,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
                         client.wait(
                             int(t.get("task_id") or t.get("wf_id")),
                             follow_escalation=args.follow_escalation,
+                            **wait_kwargs,
                         )
                         for t in tasks
                     ]

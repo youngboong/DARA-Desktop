@@ -109,13 +109,39 @@ def _search_cutoff(data: dict) -> float:
     return float(data.get("e_hull_cutoff", 0.05))
 
 
-def cod_selection(elements, e_hull_cutoff: float, database=None) -> list[dict]:
+def _is_essential_chemsys(names: list[str]) -> bool:
+    """True for pure elements, binary oxides, hydroxides (M-O-H) and carbonates (M-O-C)."""
+    el_set = set(names)
+    return (
+        len(names) == 1
+        or (len(names) == 2 and "O" in el_set)
+        or (len(names) == 3 and ({"O", "H"} <= el_set or {"O", "C"} <= el_set))
+    )
+
+
+def _pack_options(pack_ids=(), elements=(), data: dict | None = None) -> tuple[bool, bool]:
+    """Return ``(essentials_only, cod_only)`` for the selected packs (False, False with custom elements)."""
+    if not pack_ids or elements:
+        return False, False
+    data = data or load_packs()
+    by_id = {pack["id"]: pack for pack in data["packs"]}
+    chosen_packs = [by_id[pid] for pid in pack_ids if pid in by_id]
+    if not chosen_packs:
+        return False, False
+    return (
+        all(p.get("filter") == "essentials" for p in chosen_packs),
+        all(p.get("sources") == ["cod"] for p in chosen_packs),
+    )
+
+
+def cod_selection(elements, e_hull_cutoff: float, database=None, *, essentials_only: bool = False) -> list[dict]:
     """COD index rows a search could use whose elements all lie in ``elements``, best first.
 
     Same filters as ``structure_db.cod_candidate_rows`` (common gases, e-hull cutoff,
-    molecular organics); order: fewest elements, then most common chemical system, then id.
+    molecular organics); order: fewest elements, binary oxides before other binaries,
+    then most common chemical system, then id.
     """
-    from dara.structure_db import COMMON_GASES, is_molecular_organic, shared_cod_database
+    from dara.structure_db import COMMON_GASES, is_gas_element, is_molecular_organic, shared_cod_database
 
     info = (database or shared_cod_database()).preparsed_info
     allowed = set(elements)
@@ -124,15 +150,23 @@ def cod_selection(elements, e_hull_cutoff: float, database=None) -> list[dict]:
         names = chemsys.split("-")
         if not set(names) <= allowed:
             continue
+        if essentials_only and not _is_essential_chemsys(names):
+            continue
         for formula, code, sg, e_hull in entries:
-            if formula in COMMON_GASES or (e_hull is not None and e_hull > e_hull_cutoff):
+            if formula in COMMON_GASES or is_gas_element(formula) or (e_hull is not None and e_hull > e_hull_cutoff):
                 continue
             if is_molecular_organic(formula) or str(code) in seen:
                 continue
             seen.add(str(code))
             rows.append({"id": str(code), "formula": formula, "spacegroup": sg, "chemsys": chemsys,
                          "n_elements": len(names), "popularity": len(entries)})
-    rows.sort(key=lambda r: (r["n_elements"], -r["popularity"], r["chemsys"], r["id"]))
+    rows.sort(key=lambda r: (
+        r["n_elements"],
+        0 if (r["n_elements"] == 2 and "O" in r["chemsys"].split("-")) else 1,
+        -r["popularity"],
+        r["chemsys"],
+        r["id"],
+    ))
     return rows
 
 
@@ -200,11 +234,18 @@ def estimate(pack_ids=(), elements=(), data: dict | None = None) -> dict:
     """
     data = data or load_packs()
     chosen = element_set(pack_ids, elements, data)
+    essentials_only, cod_only = _pack_options(pack_ids, elements, data)
     cutoff = _search_cutoff(data)
     m = data["measured"]
-    cod = len(cod_selection(chosen, cutoff))
-    exact = next((p for p in data["packs"] if sorted(p["elements"]) == chosen), None)
-    if exact is not None and exact.get("counts", {}).get("mp") is not None:
+    cod = len(cod_selection(chosen, cutoff, essentials_only=essentials_only))
+    exact = None
+    if len(pack_ids or ()) == 1 and not elements:
+        exact = next((p for p in data["packs"] if p["id"] == pack_ids[0]), None)
+    if exact is None and not essentials_only:
+        exact = next((p for p in data["packs"] if p.get("filter") != "essentials" and sorted(p["elements"]) == chosen), None)
+    if cod_only:
+        mp, mp_estimated = 0, False
+    elif exact is not None and exact.get("counts", {}).get("mp") is not None:
         mp, mp_estimated = int(exact["counts"]["mp"]), False
     else:
         ref = next((p for p in data["packs"] if p["id"] == "recommended"), data["packs"][0])
@@ -271,11 +312,12 @@ def status(pack_ids=(), elements=(), data: dict | None = None) -> dict:
 
     data = data or load_packs()
     chosen = element_set(pack_ids, elements, data)
+    essentials_only, cod_only = _pack_options(pack_ids, elements, data)
     cutoff = _search_cutoff(data)
-    cod_ids = [r["id"] for r in cod_selection(chosen, cutoff)]
+    cod_ids = [r["id"] for r in cod_selection(chosen, cutoff, essentials_only=essentials_only)]
     cod_have = _listing(cod_cache_dir(), ".cif")
     unavailable = _read_unavailable()
-    mp_rows = mp_selection(chosen, cutoff, offline=True)
+    mp_rows = [] if cod_only else mp_selection(chosen, cutoff, offline=True)
     mp_have = _listing(mp_cache_dir(), ".cif")
     lam1, _ = wavelength_lines(STICK_WAVELENGTH)
     stick_dir = stick_path("cod:0", lam1).parent
@@ -290,8 +332,8 @@ def status(pack_ids=(), elements=(), data: dict | None = None) -> dict:
         "elements": chosen,
         "cod": {"total": len(cod_ids), "cached": cod_cached,
                 "unavailable": sum(1 for i in cod_ids if i in unavailable)},
-        "mp": {"total": len(mp_ids) if mp_ids is not None else None,
-               "cached": sum(1 for i in mp_ids if i in mp_have) if mp_ids is not None else None},
+        "mp": {"total": 0 if cod_only else (len(mp_ids) if mp_ids is not None else None),
+               "cached": 0 if cod_only else (sum(1 for i in mp_ids if i in mp_have) if mp_ids is not None else None)},
         "sticks": {"cached": sticks_cached, "todo": {
             source: sum(1 for source_id, _ in todo if source_id.startswith(f"{source}:")) for source in ("cod", "mp")
         }},
@@ -573,6 +615,9 @@ def download(pack_ids=(), elements=(), sources=("cod", "mp"), *, sticks=True, wo
     except (ValueError, KeyError) as exc:
         progress.emit("error", 0, 0, 0, str(exc))
         return EXIT_ERROR
+    essentials_only, cod_only = _pack_options(pack_ids, elements, data)
+    if cod_only:
+        sources = [s for s in sources if s == "cod"]
     cutoff = _search_cutoff(data)
     workers = workers or stick_workers()
     partial = False
@@ -581,7 +626,7 @@ def download(pack_ids=(), elements=(), sources=("cod", "mp"), *, sticks=True, wo
     try:
         progress.emit("select", 0, 1, 0, f"Selecting structures of {len(chosen)} elements")
         if "cod" in sources:
-            cod_ids = [r["id"] for r in cod_selection(chosen, cutoff)]
+            cod_ids = [r["id"] for r in cod_selection(chosen, cutoff, essentials_only=essentials_only)]
         mp_rows = []
         if "mp" in sources:
             from dara import known_phases
@@ -632,8 +677,8 @@ def _split(values) -> list[str]:
     return [v for item in values or [] for v in str(item).replace(",", " ").split() if v]
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m dara.structure_library", description=__doc__.splitlines()[0])
+def main(argv=None, prog: str = "python -m dara.structure_library") -> int:
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("packs", "estimate", "download", "status"):
         command = sub.add_parser(name)

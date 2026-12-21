@@ -452,7 +452,8 @@ def cached_candidates(records, wavelength, two_theta_range) -> list[Candidate] |
 
 
 def _normalize_elements(elements: Sequence[str] | None) -> list[str]:
-    """Normalize element symbols (strip, canonical casing for valid elements), sorted & unique."""
+    """Normalize element symbols (strip, canonical casing for valid elements), sorted & unique.
+    ``ValueError`` for a token that is no element symbol."""
     if not elements:
         return []
     from pymatgen.core import Element
@@ -466,8 +467,8 @@ def _normalize_elements(elements: Sequence[str] | None) -> list[str]:
             out.add(token)
         elif token.islower() and Element.is_valid_symbol(token.capitalize()):
             out.add(token.capitalize())
-        else:
-            out.add(token)
+        else:  # passed on, it would match no formula: an empty ranking and no reason given
+            raise ValueError(f"Unknown element symbol: {token}")
     return sorted(out)
 
 
@@ -506,7 +507,8 @@ def build_pool(
     ``extra`` are the user's own structures (``lib:<id>`` reference-library CIFs), ranked with
     the database candidates whatever their elements.
     ``must_elements``: when non-empty, keep only candidates whose composition contains every
-    listed element (auto-merged into allowed ``elements`` if omitted).
+    listed element (auto-merged into allowed ``elements`` if omitted); a named formula
+    (``precursors``) is kept whatever its elements.
     """
     from dara import known_phases
     from dara.structure_db import cod_cache_dir, cod_candidate_rows, mp_cache_dir
@@ -515,6 +517,11 @@ def build_pool(
     report("listing", 0, 0)
     pool = Pool()
     must_set = set(_normalize_elements(must_elements))
+    named = {_reduced(f) for f in precursors or ()}
+
+    def keep(formula) -> bool:
+        return _reduced(formula) in named or _has_must_elements(formula, must_set)
+
     merged_elements = sorted({*_normalize_elements(elements), *must_set}) if must_set else list(elements or [])
     entries: list[Candidate] = []
     cod_rows: list[tuple] = []
@@ -522,7 +529,7 @@ def build_pool(
     if use_cod:
         cod_rows = cod_candidate_rows(list(merged_elements), list(precursors or []), e_hull_cutoff)
         if must_set:
-            cod_rows = [row for row in cod_rows if _has_must_elements(row[0], must_set)]
+            cod_rows = [row for row in cod_rows if keep(row[0])]
     if use_mp:
         if not known_phases.mp_configured():
             pool.caveats.append("Materials Project is not configured (no MP_API_KEY): COD only.")
@@ -539,13 +546,13 @@ def build_pool(
                 )
                 listed = []
             if must_set:
-                listed = [r for r in listed if _has_must_elements(r["formula"], must_set)]
+                listed = [r for r in listed if keep(r["formula"])]
             mp_rows = [r for r in listed if include_theoretical or not r.get("theoretical")]
             hidden = len(listed) - len(mp_rows)
             if hidden:
                 pool.caveats.append(
                     f"{hidden} computed-only (theoretical) Materials Project structures are hidden; "
-                    "tick 'Include theoretical (computed) structures' to rank them."
+                    "tick 'Include computed structures' to rank them."
                 )
     cod_folder, mp_folder = cod_cache_dir(), mp_cache_dir()
     missing = [f"cod:{code}" for _, code, _, _ in cod_rows if not (cod_folder / f"{code}.cif").is_file()]
@@ -640,6 +647,7 @@ def _removed_cod() -> set[str]:
 #: Energy above hull (eV/atom) up to which Materials Project is asked for a stand-in structure.
 STAND_IN_E_HULL = 0.5
 STAND_IN_TRIES = 3  # MP structures tried per compound before it is listed without a structure
+_NO_STAND_IN: dict[str, float] = {}  # formula -> when Materials Project last had no stand-in for it
 
 
 def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, include_theoretical, query) -> None:
@@ -674,15 +682,18 @@ def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, i
         return found
 
     found = options()
-    absent = sorted(wanted - set(found))
+    now = time.monotonic()  # a formula MP had no stand-in for is not asked again for MP_MEMO_TTL_S (as the pool rows)
+    absent = sorted(f for f in wanted - set(found) if now - _NO_STAND_IN.get(f, -math.inf) >= MP_MEMO_TTL_S)
     if absent and query:
         from dara import known_phases
 
         if known_phases.mp_configured():
             try:
-                MaterialsProjectDatabase()._query(formulas=absent, e_hull_filter=STAND_IN_E_HULL,
-                                                  max_structures=20 * len(absent))
+                db = MaterialsProjectDatabase()
+                db._query(formulas=absent, e_hull_filter=STAND_IN_E_HULL, max_structures=20 * len(absent))
                 found = options()
+                if not db.offline_cache_used:  # an offline answer is not kept (as mp_pool_rows)
+                    _NO_STAND_IN.update({f: now for f in absent if f not in found})
             except Exception:  # noqa: BLE001 - offline or a bad key: the compounds are listed instead
                 logger.warning("Quick ranking: Materials Project stand-in query failed", exc_info=True)
     for row in todo:
@@ -1025,6 +1036,12 @@ def _sticks_for_display(cand: Candidate, result: dict, lam1: float, lo: float, h
     return [[round(float(pos[i]), 3), round(float(result["amplitude"] * rel[i]), 2)] for i in keep]
 
 
+def shift_at_limit(shift: float) -> bool:
+    """Whether a fitted 2θ shift (``shift`` of a row, degrees) sits on the edge of the window the fit
+    may use (+-``CONFIG.shift_max_deg``): the pattern may be displaced by more than the fit could follow."""
+    return bool(abs(shift) >= CONFIG.shift_max_deg - CONFIG.shift_step_deg / 2)  # the outermost grid point
+
+
 def _row_payload(rank: int, row: dict, lam1: float, lo: float, hi: float) -> dict:
     cand, result = row["candidate"], row["best"]
     sources = [m[0].source for m in row["members"]]
@@ -1041,6 +1058,7 @@ def _row_payload(rank: int, row: dict, lam1: float, lo: float, hi: float) -> dic
         "expected": result["expected"],
         "lattice_scale": round(result["scale"], 4),
         "shift": round(result["shift"], 3),
+        "shift_at_limit": shift_at_limit(result["shift"]),
         "amplitude": round(result["amplitude"], 3),
         "flags": list(row["flags"]),
         "duplicates": len(row["members"]) - 1,
@@ -1087,13 +1105,14 @@ def rank(
 ) -> dict:
     """Rank candidates and combine the best ones; see the module docstring.
 
-    Returns ``{ranking, combination, fwhm, profile, background, caveats}``. ``profile`` is the
+    Returns ``{ranking, combination, fwhm, profile, background, unexplained, caveats}``
+    (``unexplained``: significant peaks the combination leaves, :func:`residual_maxima`). ``profile`` is the
     net (background-removed) pattern, decimated, for an overlay of the sticks; ``background`` the
     curve that was removed (:func:`background_view`). ``background``: settings for
     ``prefilter.background_settings`` (``None``: the default method). ``named``: formulas the user
     entered (precursors); a doped entry of the same structure gives way to one of them
     (:func:`_named_instead`). ``must_elements``: when non-empty, keep only candidates whose
-    formula contains every listed element.
+    formula contains every listed element (a named formula is kept anyway).
     """
     settings = background_settings(background)
     ctx, caveat = _context(angles, intensities, wavelength=wavelength, wmin=wmin, wmax=wmax,
@@ -1103,8 +1122,9 @@ def rank(
                 "background": {"settings": settings}, "caveats": [caveat]}
     profile, x, lam1, fwhm = ctx.profile, ctx.x, ctx.lam1, ctx.fwhm
     must_set = set(_normalize_elements(must_elements))
+    named = {_reduced(f) for f in named}
     usable = [c for c in candidates if c.sticks is not None
-              and (not must_set or c.kind == "lib" or _has_must_elements(c.formula, must_set))]
+              and (not must_set or c.kind == "lib" or c.formula in named or _has_must_elements(c.formula, must_set))]
 
     def score_all(excluded_keys, flags=True):
         return _score_rows(ctx, usable, excluded_keys, flags)
@@ -1116,7 +1136,6 @@ def rank(
     # a residual step may regroup to another member; report the ranking row's representative
     representative = {row["key"]: row["candidate"] for row in rows}
     stage_rows = rows
-    named = {_reduced(f) for f in named}
     for step in range(MAX_EXTRA_STEPS + 1):
         if step:
             stage_rows = _score_rows(_masked(ctx, np.concatenate(masks)), usable, picked, flags=False)
@@ -1168,6 +1187,7 @@ def rank(
         "fwhm": round(fwhm, 3),
         "profile": _decimated(x, np.maximum(profile.net, 0.0)),
         "background": background_view(profile, settings),
+        "unexplained": len(residual_maxima(ctx, np.concatenate(lines) if lines else ())),
         "caveats": [],
     }
 
@@ -1290,7 +1310,6 @@ def residual_maxima(ctx: _Context, lines=()) -> list[list[float]]:
     ``PROMINENCE_FWHM`` FWHM) passes the same significance (8 sigma and 2 %), so a noise bump or a
     shoulder on the tail of a strong peak is not a peak. ``height`` is the observed apex height. A
     misfit lobe on the flank of an explained peak is not a peak of the pattern and is never reported."""
-    from dara.export.peak_list import ASSIGN_TOLERANCE_DEG
     from dara.server.peak_significance import SIGNIFICANT_REL, SIGNIFICANT_SNR
 
     profile = ctx.profile
@@ -1307,13 +1326,20 @@ def residual_maxima(ctx: _Context, lines=()) -> list[list[float]]:
         index = index[prominence >= max(SIGNIFICANT_SNR * profile.sigma, SIGNIFICANT_REL * profile.net_max)]
     lines = np.asarray(lines, dtype=float)
     if lines.size:
-        tolerance = max(ASSIGN_TOLERANCE_DEG, ctx.fwhm)
+        tolerance = _line_tolerance(ctx.fwhm)
         index = [i for i in index if np.min(np.abs(lines - ctx.x[i])) > tolerance]
     return [[round(float(ctx.x[i]), 3), round(float(net[i]), 2)] for i in index]
 
 
+def _line_tolerance(fwhm: float) -> float:
+    """How far from an accepted phase's line an observed peak is still explained by it: max(0.1°, model FWHM)."""
+    from dara.export.peak_list import ASSIGN_TOLERANCE_DEG
+
+    return max(ASSIGN_TOLERANCE_DEG, fwhm)
+
+
 def residual_step(angles, intensities, candidates, selected, *, wavelength="Cu", wmin=None, wmax=None,
-                  excluded_ranges=None, max_rows: int = MAX_ROWS, background=None) -> dict:
+                  excluded_ranges=None, max_rows: int = MAX_ROWS, background=None, exclude=()) -> dict:
     """One more step of the greedy combination (:func:`rank`) for any selection.
 
     The models of the ``selected`` sources are subtracted from the net pattern as the combination
@@ -1321,24 +1347,30 @@ def residual_step(angles, intensities, candidates, selected, *, wavelength="Cu",
     selection explains together), ``steps`` (``source``, ``gain`` of each), ``profile`` (the
     residual, decimated like the ranking's), ``unexplained_peaks`` (:func:`residual_maxima`) and
     ``next``: ranking rows scored against the residual without the selection's (formula, space
-    group) groups. Raises ``KeyError(source)`` for a source that is not a scored candidate.
+    group) groups and those of the ``exclude`` sources (the selection's alternatives: the same peaks,
+    so no next match). Raises ``KeyError(source)`` for a source that is not a scored candidate.
     """
     settings = background_settings(background)
-    ctx, by_source, steps, lines, caveat = _after_selection(
+    ctx, by_source, steps, lines, caveat, drawn = _after_selection(
         angles, intensities, candidates, selected, wavelength=wavelength, wmin=wmin, wmax=wmax,
         excluded_ranges=excluded_ranges, background=settings)
     if ctx is None:
         return {"explained": None, "steps": [], "profile": None, "unexplained_peaks": [], "next": [],
                 "background": {"settings": settings}, "caveats": [caveat]}
-    keys = {(by_source[s].formula, by_source[s].spacegroup) for s in selected}
+    keys = {(by_source[s].formula, by_source[s].spacegroup) for s in [*selected, *exclude] if s in by_source}
     scored = _score_all(ctx, list(by_source.values()), keys)
     rows = group_rows(scored)
     lo, hi = ctx.profile.lo, ctx.profile.hi
+
+    def kept(result):  # without the model curve
+        return {k: v for k, v in result.items() if k != "model"}
+
     return {
-        # the candidates fitted to this residual, without their model curves (not JSON): the
-        # router keeps it so a peak lookup on the same selection is not scored again
-        "_scored": {"selected": tuple(selected), "lo": lo, "hi": hi, "lam1": ctx.lam1,
-                    "pairs": [(c, {k: v for k, v in r.items() if k != "model"}) for c, r in scored]},
+        # the candidates fitted to this residual and the selection's drawn fits, without their model
+        # curves (not JSON): the router keeps it so a peak lookup on the same selection is not scored again
+        "_scored": {"selected": tuple(selected), "count": len(by_source), "keys": keys, "lo": lo, "hi": hi,
+                    "lam1": ctx.lam1, "fwhm": ctx.fwhm,
+                    "pairs": [(c, kept(r)) for c, r in scored], "drawn": [(c, kept(r)) for c, r in drawn]},
         "explained": round(1.0 - float(ctx.residual.sum()) / ctx.total, 4),
         "steps": steps,
         "profile": _decimated(ctx.x, ctx.residual),
@@ -1357,9 +1389,12 @@ def _d_spacing(two_theta: float, lam: float) -> float:
 
 def _after_selection(angles, intensities, candidates, selected, *, wavelength, wmin, wmax, excluded_ranges,
                      background):
-    """``(ctx, by_source, steps, lines, caveat)``: the scoring context with the ``selected`` sources'
+    """``(ctx, by_source, steps, lines, caveat, drawn)``: the scoring context with the ``selected`` sources'
     models subtracted (as the combination subtracts its picks); ``ctx`` is ``None`` with a caveat
     when the pattern cannot be ranked. Raises ``KeyError(source)`` for an unknown source.
+    ``lines``: the subtracted phases' line positions (:func:`_line_positions`); ``drawn``:
+    ``(candidate, score)`` of each selected phase fitted to the whole net pattern, as its ranking row
+    (the positions its sticks are drawn at).
 
     The subtraction order is fixed by the sources, not by the order they were ticked: the one
     that explains most of the whole pattern first (the combination's order), ties by source id.
@@ -1373,8 +1408,9 @@ def _after_selection(angles, intensities, candidates, selected, *, wavelength, w
                            excluded_ranges=excluded_ranges, background=background)
     steps, lines = {}, []
     if ctx is None:
-        return None, by_source, [], lines, caveat
+        return None, by_source, [], lines, caveat, []
     first = {source: _score(ctx, by_source[source]) for source in dict.fromkeys(selected)}
+    drawn = [(by_source[s], first[s]) for s in first if first[s] is not None and first[s]["model"] is not None]
     order = sorted(first, key=lambda s: (-(first[s]["score"] if first[s] else -1.0), s))
     for index, source in enumerate(order):
         result = first[source] if index == 0 else _score(ctx, by_source[source])
@@ -1383,7 +1419,7 @@ def _after_selection(angles, intensities, candidates, selected, *, wavelength, w
         if model is not None:
             lines.append(_line_positions(ctx, by_source[source], result))
             _subtract(ctx, model)
-    return ctx, by_source, [steps[source] for source in selected], lines, None
+    return ctx, by_source, [steps[source] for source in selected], lines, None, drawn
 
 
 PEAK_CANDIDATES = 6
@@ -1402,23 +1438,28 @@ def peak_candidates(angles, intensities, candidates, selected, two_theta: float,
     ``exclude`` sources (their alternatives) are left out. Rows are grouped as the ranking groups
     them and ordered by what they explain of the residual, then by the line's relative intensity;
     each row is a ranking row plus ``line`` ``{two_theta, d, rel}``. Returns ``{two_theta, d,
-    candidates, total, caveats}`` (``total``: rows before the ``limit``). ``scored``: the
-    ``_scored`` of :func:`residual_step` for the same ``selected`` (nothing is scored again).
+    candidates, total, explained_by, caveats}`` (``total``: rows before the ``limit``;
+    ``explained_by``: the selected phases' lines at this 2θ, :func:`_explained_by`). ``scored``: the
+    ``_scored`` of :func:`residual_step` for the same ``selected`` and as many candidates (nothing
+    is scored again).
     """
-    lam1, _ = wavelength_lines(wavelength)
+    lam1, lam2 = wavelength_lines(wavelength)
     head = {"two_theta": round(float(two_theta), 3), "d": round(_d_spacing(float(two_theta), lam1), 4)}
     by_source = {c.source: c for c in candidates if c.sticks is not None}
     keys = {(by_source[s].formula, by_source[s].spacegroup) for s in [*selected, *exclude] if s in by_source}
     hw = CONFIG.window_hw_deg
-    if scored is not None and sorted(scored["selected"]) == sorted(selected):  # the order is fixed by the set
-        lo, hi, pairs = scored["lo"], scored["hi"], scored["pairs"]
+    # the order is fixed by the set; the count tells a scoring made before a structure was added, the
+    # keys one that left out more groups than this lookup does
+    if (scored is not None and sorted(scored["selected"]) == sorted(selected)
+            and scored.get("count") == len(by_source) and scored["keys"] <= keys):
+        lo, hi, pairs, drawn, fwhm = scored["lo"], scored["hi"], scored["pairs"], scored["drawn"], scored["fwhm"]
     else:
-        ctx, by_source, _, _, caveat = _after_selection(
+        ctx, by_source, _, _, caveat, drawn = _after_selection(
             angles, intensities, candidates, selected, wavelength=wavelength, wmin=wmin, wmax=wmax,
             excluded_ranges=excluded_ranges, background=background_settings(background))
         if ctx is None:
-            return {**head, "candidates": [], "total": 0, "caveats": [caveat]}
-        lo, hi = ctx.profile.lo, ctx.profile.hi
+            return {**head, "candidates": [], "total": 0, "explained_by": [], "caveats": [caveat]}
+        lo, hi, fwhm = ctx.profile.lo, ctx.profile.hi, ctx.fwhm
         s_lo, s_hi = CONFIG.scale_range
         near = []
         for cand in by_source.values():
@@ -1449,7 +1490,65 @@ def peak_candidates(angles, intensities, candidates, selected, two_theta: float,
     rows.sort(key=lambda row: (-row["best"]["score"], -row["best"]["line"]["rel"]))
     payload = [{**_row_payload(i + 1, row, lam1, lo, hi), "line": row["best"]["line"]}
                for i, row in enumerate(rows[:limit])]
-    return {**head, "candidates": payload, "total": len(rows), "caveats": []}
+    return {**head, "candidates": payload, "total": len(rows),
+            "explained_by": _explained_by(drawn, float(two_theta), lam1, lam2, _line_tolerance(fwhm), hi), "caveats": []}
+
+
+EXPLAINED_BY = 3
+
+
+def _explained_by(drawn, two_theta: float, lam1: float, lam2: float | None, tolerance: float, hi: float) -> list[dict]:
+    """``{source, formula, hkl, two_theta, intensity}`` of the selected phases' lines at a peak at
+    ``two_theta``, at the positions their sticks are drawn at (``drawn`` of :func:`_after_selection`):
+    lines of at least 1 % whose K-alpha1 or K-alpha2 position lies within ``tolerance``, the rule of
+    :func:`residual_maxima`. The highest line first (the phase that puts most intensity there), at
+    most ``EXPLAINED_BY``. ``two_theta`` is the line's K-alpha1 position, ``intensity`` relative to
+    its phase's strongest line in range (0-100), ``hkl`` ``None`` when the structure cannot be read."""
+    found = []
+    for cand, result in drawn:
+        tt, _, d = cand.sticks
+        pos, near = _positions(d, result["scale"], result["shift"], lam1)
+        near = near & (np.abs(pos - two_theta) <= tolerance)
+        if lam2:
+            pos2, ok2 = _positions(d, result["scale"], result["shift"], lam2)
+            near |= ok2 & (np.abs(pos2 - two_theta) <= tolerance)
+        for i in np.flatnonzero(near & (result["rel"] >= 0.01)):
+            found.append((result["amplitude"] * result["rel"][i], cand, tt[i], pos[i], result["rel"][i]))
+    found.sort(key=lambda item: -item[0])
+    return [{"source": cand.source, "formula": cand.formula,
+             "hkl": _hkl_at(cand.path, lam1, min(179.0, hi + 5.0), float(unshifted)),
+             "two_theta": round(float(fitted), 3), "intensity": min(100.0, round(100.0 * float(rel), 1))}
+            for _, cand, unshifted, fitted, rel in found[:EXPLAINED_BY]]
+
+
+def _hkl_at(path, lam1: float, two_theta_max: float, two_theta: float) -> list[int] | None:
+    """hkl of the strongest calculated reflection within the stick merge window of a stick's
+    unshifted position ``two_theta``; ``None`` without a readable structure or a reflection there."""
+    lines = _calculated_lines(path, lam1, two_theta_max)
+    if lines is None:
+        return None
+    positions, intensity, hkl = lines
+    near = np.flatnonzero(np.abs(positions - two_theta) <= CONFIG.merge_deg)
+    return list(hkl[near[np.argmax(intensity[near])]]) if len(near) else None
+
+
+@lru_cache(maxsize=64)
+def _calculated_lines(path: Path, lam1: float, two_theta_max: float):
+    """``(two_theta, intensity, hkl)`` of a CIF's reflections as an identification lists them
+    (``identification.identify``), at the unshifted positions; ``None`` when it cannot be read."""
+    from dara.cif import Cif
+    from dara.identification import REFLECTION_MERGE_DEG
+    from dara.rir import reflection_lines
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            lines = reflection_lines(Cif.from_file(path).to_structure(), lam1, two_theta_max=two_theta_max,
+                                     merge_deg=REFLECTION_MERGE_DEG)
+    except Exception:  # noqa: BLE001 - the line is reported without its hkl
+        logger.debug("Reflections of %s unavailable", path, exc_info=True)
+        return None
+    return lines["two_theta"], lines["intensity"], lines["hkl"]
 
 
 @lru_cache(maxsize=4096)
@@ -1488,11 +1587,18 @@ def quick_ranking(
     extra_candidates=(),
     background=None,
     must_elements: Sequence[str] | None = None,
+    must_auto: bool = False,
 ) -> dict:
     """Pool (missing CIFs downloaded) + ranking in the response shape of ``/api/quick-ranking``.
 
     ``progress(phase, done, total)`` as in :func:`build_pool`, then ``"ranking"``. Raises
     ``structure_library.Cancelled`` when ``should_stop()`` turns true before the ranking.
+    ``must_auto``: with ``must_elements`` the pattern is always ranked a second time without the
+    filter. That pass is the result when it leaves fewer unexplained peaks or explains at least
+    ``STOP_GAIN`` more of the pattern; otherwise the filtered pass is. Without ``must_auto`` the
+    filter is hard (one pass). ``must_elements`` of the result is the filter really applied;
+    ``must_relaxed`` tells that it was dropped. ``ValueError`` for a required element that is no
+    element symbol.
     """
     from dara.structure_library import Cancelled
 
@@ -1510,36 +1616,64 @@ def quick_ranking(
                 "profile": None, "background": {"settings": settings},
                 "elapsed_s": round(time.perf_counter() - started, 3), "pool_s": 0.0, "caveats": [caveat],
                 "unranked": [], "_candidates": []}
-    pool = build_pool(
-        elements, precursors, lam1, two_theta_range, e_hull_cutoff=e_hull_cutoff,
-        use_cod=use_cod, use_mp=use_mp, mp_limit=mp_limit, include_theoretical=include_theoretical,
-        fetch=True, should_stop=should_stop, progress=progress, extra=list(extra_candidates),
-        must_elements=must_elements,
-    )
-    if stopped():
-        raise Cancelled()
-    if progress is not None:
-        progress("ranking", 0, 0)
-    pool_s = time.perf_counter() - started
-    candidates = pool.candidates
-    for _ in range(4):
-        result = rank(
-            angles, intensities, candidates, wavelength=wavelength, wmin=wmin, wmax=wmax,
-            excluded_ranges=excluded_ranges, background=background, named=precursors,
-            must_elements=must_elements,
+    def run(must):
+        """Pool and ranking with the ``must`` filter: ``(pool, candidates, result, pool seconds)``."""
+        begun = time.perf_counter()
+        pool = build_pool(
+            elements, precursors, lam1, two_theta_range, e_hull_cutoff=e_hull_cutoff,
+            use_cod=use_cod, use_mp=use_mp, mp_limit=mp_limit, include_theoretical=include_theoretical,
+            fetch=True, should_stop=should_stop, progress=progress, extra=list(extra_candidates),
+            must_elements=must,
         )
-        # a suggested structure with an impossible density makes the refinement of the whole
-        # selection fail: drop it and rank again
-        picks = {step["source"] for step in result["combination"]}  # only these: a CIF read each
-        bad = {c.source for c in candidates
-               if c.source in picks and c.path is not None and _unphysical_density(c.path)}
-        if not bad:
-            break
-        candidates = [c for c in candidates if c.source not in bad]
+        if stopped():
+            raise Cancelled()
+        if progress is not None:
+            progress("ranking", 0, 0)
+        pool_s = time.perf_counter() - begun
+        candidates = pool.candidates
+        for _ in range(4):
+            result = rank(
+                angles, intensities, candidates, wavelength=wavelength, wmin=wmin, wmax=wmax,
+                excluded_ranges=excluded_ranges, background=background, named=precursors,
+                must_elements=must,
+            )
+            # a suggested structure with an impossible density makes the refinement of the whole
+            # selection fail: drop it and rank again
+            picks = {step["source"] for step in result["combination"]}  # only these: a CIF read each
+            bad = {c.source for c in candidates
+                   if c.source in picks and c.path is not None and _unphysical_density(c.path)}
+            if not bad:
+                break
+            candidates = [c for c in candidates if c.source not in bad]
+            pool.caveats.append(
+                f"{len(bad)} structure{'s' if len(bad) != 1 else ''} with an unphysical density "
+                f"({', '.join(sorted(bad))}) left out of the ranking."
+            )
+        return pool, candidates, result, pool_s
+
+    must = _normalize_elements(must_elements)
+    if must:  # the pass without the filter still lists the required elements
+        elements = sorted({*_normalize_elements(elements), *must})
+    pool, candidates, result, pool_s = run(must)
+    relaxed = False
+    if must_auto and must:
+        # named elements are required by default; a mixture of phases that each lack one of them
+        # (unreacted precursors) is found only without the filter
+        # both passes always: unexplained peaks cannot show an intensity misfit (Bi2O3-Nb2O5_500C, Fe2O3-Nb2O5_900C)
+        free = run([])
+
+        def total(r):
+            return r["combination"][-1]["explained_total"] if r["combination"] else 0.0
+
+        if (free[2].get("unexplained", 0) < result.get("unexplained", 0)
+                or total(free[2]) >= total(result) + STOP_GAIN):
+            relaxed = True
+            pool, candidates, result = free[:3]
+        pool_s += free[3]
+    if relaxed:
+        # the UI finds this caveat by its start, "Required elements off": keep it
         pool.caveats.append(
-            f"{len(bad)} structure{'s' if len(bad) != 1 else ''} with an unphysical density "
-            f"({', '.join(sorted(bad))}) left out of the ranking."
-        )
+            f"Required elements off: phases without all of {', '.join(must)} explain more of the pattern.")
     return {
         "status": "done",
         "pool": pool.summary(),
@@ -1552,6 +1686,8 @@ def quick_ranking(
         "pool_s": round(pool_s, 3),
         "caveats": list(dict.fromkeys(pool.caveats + result["caveats"])),  # a retried download says it once
         "unranked": pool.unranked,  # compounds without a usable structure, listed under the ranking
+        "must_elements": [] if relaxed else must,
+        "must_relaxed": relaxed,
         "_candidates": candidates,  # the ranked pool, kept by the router for residual steps; not JSON
     }
 
@@ -1801,7 +1937,7 @@ def _cached_cif_stems(folder: Path) -> set[str]:
 
 
 def _parse_query_reduced_formula(query: str) -> str | None:
-    """Lower-cased reduced formula of ``query`` when it parses as a valid chemical formula."""
+    """Reduced formula of ``query`` when it parses as a valid chemical formula."""
     import re
 
     if not re.search(r"[A-Za-z]", query) or ":" in query or "-" in query:
@@ -1812,9 +1948,15 @@ def _parse_query_reduced_formula(query: str) -> str | None:
         comp = Composition(query)
         if not comp.elements or not all(Element.is_valid_symbol(e.symbol) for e in comp.elements):
             return None
-        return comp.reduced_formula.lower()
+        return comp.reduced_formula
     except Exception:  # noqa: BLE001
         return None
+
+
+@lru_cache(maxsize=65536)
+def _reduced_text(formula: str) -> str:
+    """:func:`_reduced`, remembered: a formula search compares every cached catalog row."""
+    return _reduced(formula)
 
 
 def direct_search(
@@ -1823,15 +1965,27 @@ def direct_search(
     wavelength="Cu",
     two_theta_range=(5.0, 120.0),
     limit: int = 25,
-) -> list[dict]:
-    """Search locally cached COD and Materials Project structures by ID or formula.
+    elements=(),
+) -> tuple[list[dict], int]:
+    """Search locally cached COD and Materials Project structures by ID or formula: ``(results,
+    not_downloaded)``.
 
     Priority tiers:
-    1. Exact source ID (``cod:9012546``, ``9012546``, ``mp:mp-23262``, ``mp-23262``).
-    2. Exact reduced/chemical formula match (case-insensitive).
-    3. Substring formula match (case-insensitive).
+    1. Exact source ID, written as the tables print it or as stored: ``COD 9012546``,
+       ``cod:9012546``, ``9012546``, ``MP mp-23262``, ``mp:mp-23262``, ``mp-23262`` (any case).
+    2. Exact reduced/chemical formula match, or a COD ID that starts with the digits typed.
+    3. Substring formula match.
+    Within a tier, hits whose elements all belong to ``elements`` (the sample's) come first.
 
-    Only locally cached CIFs are included (zero network I/O).
+    A query that reads as a formula the way it is typed is matched with its case and on element
+    boundaries: ``Co`` is cobalt and never the ``CO`` of a carbonate, ``CO`` never cobalt metal.
+    Any other query (all lower case, or capitals that are no formula: ``FE2O3``) is matched without
+    case (``co`` finds both). Digits alone are a COD ID or its start, never part of a formula; a
+    query with no letter that is no ID matches nothing.
+
+    Only locally cached CIFs are included (zero network I/O); ``not_downloaded`` counts the index
+    entries (COD catalog, Materials Project index) that match but whose structure is not on this
+    computer.
     """
     import re
 
@@ -1839,106 +1993,121 @@ def direct_search(
 
     q = str(query or "").strip()
     if not q or limit <= 0:
-        return []
+        return [], 0
     q_lower = q.lower()
 
-    cod_match = re.fullmatch(r"(?:cod:)?(\d{5,9})", q_lower)
-    mp_match = re.fullmatch(r"(?:mp:)?((?:mp|mvc)-\d+)", q_lower)
-    cod_exact = cod_match.group(1) if cod_match else None
+    # the prefix as the Source column prints it ("COD 9012546", "MP mp-23262") or as stored ("cod:")
+    cod_match = re.fullmatch(r"(?:cod(?:\s*:\s*|\s+))?(\d+)", q_lower)
+    mp_match = re.fullmatch(r"(?:mp(?:\s*:\s*|\s+))?((?:mp|mvc)-\d+)", q_lower)
+    cod_digits = cod_match.group(1) if cod_match else None
     mp_exact = mp_match.group(1) if mp_match else None
-    reduced_q = None if (cod_exact or mp_exact) else _parse_query_reduced_formula(q)
+    if cod_digits is None and mp_exact is None and not re.search(r"[A-Za-z]", q):
+        return [], 0  # "(", "1 2": no formula and no ID
+    reduced_q = None if (cod_digits or mp_exact) else _parse_query_reduced_formula(q)
+    # the text as typed or as a reduced formula, not ending inside a two-letter symbol
+    parts = [re.compile(re.escape(text) + r"(?![a-z])") for text in {q, reduced_q or q}]
 
     cod_folder, mp_folder = cod_cache_dir(), mp_cache_dir()
     cached_cod = _cached_cif_stems(cod_folder)
     cached_mp = _cached_cif_stems(mp_folder)
+    sample = set(elements or ())
 
-    # (tier, kind_rank, e_hull_sort, source, formula, sg, e_hull, theoretical, path)
+    # (tier, outside the sample's elements, kind_rank, e_hull_sort, source, formula, sg, e_hull, theoretical, path)
     matches: list[tuple] = []
     seen_sources: set[str] = set()
+    not_downloaded = 0
+
+    def _outside(formula_str: str) -> bool:
+        return bool(sample) and not set(re.findall(r"[A-Z][a-z]?", formula_str)) <= sample
 
     def _classify_formula(formula_str: str) -> int | None:
-        fl = formula_str.lower()
-        if fl == q_lower or (reduced_q is not None and fl == reduced_q):
+        if cod_digits is not None or mp_exact is not None:  # an ID is never part of a formula
+            return None
+        if reduced_q is not None:  # a formula as typed: its capitals say where each element starts
+            if _reduced_text(formula_str) == reduced_q:
+                return 1
+            return 2 if any(part.search(formula_str) for part in parts) else None
+        fl = formula_str.lower()  # no formula as typed (all lower case, FE2O3): no element boundary to keep
+        if fl == q_lower:
             return 1
-        if q_lower in fl or (reduced_q is not None and reduced_q in fl):
-            return 2
-        return None
+        return 2 if q_lower in fl else None
 
-    # 1) Local COD catalog
-    if cached_cod:
-        try:
-            cod_info = shared_cod_database().preparsed_info
-        except Exception:  # noqa: BLE001
-            cod_info = {}
-        for rows in cod_info.values():
-            for formula, code, sg, e_hull in rows:
-                cid = str(code)
-                if cid not in cached_cod:
-                    continue
-                source = f"cod:{cid}"
-                if source in seen_sources:
-                    continue
-                if cod_exact is not None and cid == cod_exact:
-                    tier = 0
-                else:
-                    tier = _classify_formula(str(formula))
-                if tier is None:
-                    continue
-                seen_sources.add(source)
-                sg_int = int(sg) if sg is not None else None
-                eh_sort = float(e_hull) if e_hull is not None else float("inf")
-                matches.append((tier, 0, eh_sort, source, _reduced(formula), sg_int, e_hull, False,
-                                cod_folder / f"{cid}.cif"))
-        if cod_exact and cod_exact in cached_cod and f"cod:{cod_exact}" not in seen_sources:
-            path = cod_folder / f"{cod_exact}.cif"
-            try:
-                formula, sg_int = _cif_formula_and_sg(path)
-            except Exception:  # noqa: BLE001
-                formula, sg_int = cod_exact, None
-            seen_sources.add(f"cod:{cod_exact}")
-            matches.append((0, 0, float("inf"), f"cod:{cod_exact}", _reduced(formula), sg_int, None, False, path))
-
-    # 2) Local MP cache
-    if cached_mp:
-        mp_rows = mp_cache_rows()
-        for mid, row in mp_rows.items():
-            mid_str = str(mid)
-            if mid_str not in cached_mp:
-                continue
-            source = f"mp:{mid_str}"
+    # 1) Local COD catalog (every row is matched: those not downloaded are counted)
+    try:
+        cod_info = shared_cod_database().preparsed_info
+    except Exception:  # noqa: BLE001
+        cod_info = {}
+    for rows in cod_info.values():
+        for formula, code, sg, e_hull in rows:
+            cid = str(code)
+            source = f"cod:{cid}"
             if source in seen_sources:
                 continue
-            formula = str(row.get("formula") or "")
-            if mp_exact is not None and mid_str.lower() == mp_exact:
-                tier = 0
+            if cod_digits is not None and cid.startswith(cod_digits):
+                tier = 0 if cid == cod_digits else 1
             else:
-                tier = _classify_formula(formula)
+                tier = _classify_formula(str(formula))
             if tier is None:
                 continue
             seen_sources.add(source)
-            sg_val = row.get("spacegroup")
-            sg_int = int(sg_val) if sg_val is not None else None
-            e_hull = row.get("e_above_hull")
+            if cid not in cached_cod:
+                not_downloaded += 1
+                continue
+            sg_int = int(sg) if sg is not None else None
             eh_sort = float(e_hull) if e_hull is not None else float("inf")
-            matches.append((tier, 1, eh_sort, source, _reduced(formula), sg_int, e_hull,
-                            bool(row.get("theoretical")), mp_folder / f"{mid_str}.cif"))
-        if mp_exact:
-            matched_stem = next((stem for stem in cached_mp if stem.lower() == mp_exact), None)
-            if matched_stem and f"mp:{matched_stem}" not in seen_sources:
-                path = mp_folder / f"{matched_stem}.cif"
-                try:
-                    formula, sg_int = _cif_formula_and_sg(path)
-                except Exception:  # noqa: BLE001
-                    formula, sg_int = matched_stem, None
-                seen_sources.add(f"mp:{matched_stem}")
-                matches.append((0, 1, float("inf"), f"mp:{matched_stem}", _reduced(formula), sg_int, None, False, path))
+            matches.append((tier, _outside(str(formula)), 0, eh_sort, source, _reduced(formula), sg_int, e_hull,
+                            False, cod_folder / f"{cid}.cif"))
+    if cod_digits and cod_digits in cached_cod and f"cod:{cod_digits}" not in seen_sources:
+        path = cod_folder / f"{cod_digits}.cif"
+        try:
+            formula, sg_int = _cif_formula_and_sg(path)
+        except Exception:  # noqa: BLE001
+            formula, sg_int = cod_digits, None
+        seen_sources.add(f"cod:{cod_digits}")
+        matches.append((0, _outside(str(formula)), 0, float("inf"), f"cod:{cod_digits}", _reduced(formula), sg_int,
+                        None, False, path))
 
-    matches.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    # 2) Local MP index (a row's CIF may not be downloaded)
+    for mid, row in mp_cache_rows().items():
+        mid_str = str(mid)
+        source = f"mp:{mid_str}"
+        if source in seen_sources:
+            continue
+        formula = str(row.get("formula") or "")
+        if mp_exact is not None and mid_str.lower() == mp_exact:
+            tier = 0
+        else:
+            tier = _classify_formula(formula)
+        if tier is None:
+            continue
+        seen_sources.add(source)
+        if mid_str not in cached_mp:
+            not_downloaded += 1
+            continue
+        sg_val = row.get("spacegroup")
+        sg_int = int(sg_val) if sg_val is not None else None
+        e_hull = row.get("e_above_hull")
+        eh_sort = float(e_hull) if e_hull is not None else float("inf")
+        matches.append((tier, _outside(formula), 1, eh_sort, source, _reduced(formula), sg_int, e_hull,
+                        bool(row.get("theoretical")), mp_folder / f"{mid_str}.cif"))
+    if mp_exact:
+        matched_stem = next((stem for stem in cached_mp if stem.lower() == mp_exact), None)
+        if matched_stem and f"mp:{matched_stem}" not in seen_sources:
+            path = mp_folder / f"{matched_stem}.cif"
+            try:
+                formula, sg_int = _cif_formula_and_sg(path)
+            except Exception:  # noqa: BLE001
+                formula, sg_int = matched_stem, None
+            seen_sources.add(f"mp:{matched_stem}")
+            matches.append((0, _outside(str(formula)), 1, float("inf"), f"mp:{matched_stem}", _reduced(formula),
+                            sg_int, None, False, path))
+
+    matches.sort(key=lambda item: item[:5])
     lam1, _ = wavelength_lines(wavelength)
     lo, hi = float(two_theta_range[0]), float(two_theta_range[1])
 
     results: list[dict] = []
-    for _, _, _, source, formula, sg_int, e_hull, theoretical, path in matches:
+    for _, _, _, _, source, formula, sg_int, e_hull, theoretical, path in matches:
         if len(results) >= limit:
             break
         raw = simulate_sticks(source, path, lam1, (lo, hi))
@@ -1969,4 +2138,4 @@ def direct_search(
                 "intensity": [round(float(v), 4) for v in rel_out],
             },
         })
-    return results
+    return results, not_downloaded

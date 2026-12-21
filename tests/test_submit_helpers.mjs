@@ -59,16 +59,18 @@ console.log('submit helpers ok');
   assert.deepEqual(advancedChanges(null), []);
   assert.deepEqual(advancedChanges({ ...ADVANCED_DEFAULTS, library_cif_ids: [], additional_phases: [], reuse_additional_cifs: true }, { ...controls }, controls), []);
   assert.deepEqual(advancedChanges({ max_analysis_minutes: undefined, screening_timeout_s: undefined }), []);
-  assert.deepEqual(advancedChanges({ screening_timeout_s: null }), ['screening limit']);
-  assert.deepEqual(advancedChanges({ use_mp: false, max_analysis_minutes: 30 }), ['MP', 'time limit']);
-  assert.deepEqual(advancedChanges({ mp_e_hull_cutoff: 0.1, candidate_prefilter: false }), ['E-hull cutoff', 'pre-filter']);
+  // a number left blank runs with its default: not a change
+  assert.deepEqual(advancedChanges({ screening_timeout_s: null, mp_e_hull_cutoff: null, max_mp_structures: null, max_analysis_minutes: null }), []);
+  assert.deepEqual(advancedChanges({ screening_timeout_s: 600 }), ['screening limit']);
+  assert.deepEqual(advancedChanges({ use_cod: false, use_mp: false, max_analysis_minutes: 30 }), ['COD off', 'MP off', 'time limit']);
+  assert.deepEqual(advancedChanges({ mp_e_hull_cutoff: 0.1, candidate_prefilter: false }), ['E-hull cutoff', 'pre-filter off']);
   assert.deepEqual(advancedChanges({}, { ...controls, orientation: 'SPHAR4' }, controls), ['refinement controls']);
   assert.deepEqual(advancedChanges({ library_cif_ids: ['a'], additional_phases: [{}], reuse_additional_cifs: false }),
     ['library CIFs', 'additional CIFs', 'saved CIFs not reused']);
   console.log('advanced changes ok');
 }
 
-import { checkElements, previewShape, previewTicks, readRecentElements, rememberElements, unrecognisedTokens } from '../src/dara/server/ui/src/components/submitHelpers.mjs';
+import { checkElements, previewShape, previewTicks, readRecentElements, rememberElements } from '../src/dara/server/ui/src/components/submitHelpers.mjs';
 
 // element entry: case normalised where the reading is unique, unknown entries named
 {
@@ -97,12 +99,6 @@ import { checkElements, previewShape, previewTicks, readRecentElements, remember
   assert.deepEqual(readRecentElements({ getItem: () => { throw new Error('denied'); } }), []);
   assert.deepEqual(readRecentElements(null), []);
 }
-
-// file-name tokens the chemistry did not use
-assert.deepEqual(unrecognisedTokens('SnO2_Pt_cat.xrdml', { formulas: ['SnO2'], elements: ['Sn', 'O'] }), ['Pt', 'cat']);
-assert.deepEqual(unrecognisedTokens('CoO-ZnO_1100C_60min.xrdml', { formulas: ['CoO', 'ZnO'] }), []);
-assert.deepEqual(unrecognisedTokens('Bi2O3-2MoO3_400C_60min.xrdml', { formulas: ['Bi2O3', 'MoO3'] }), []);
-assert.deepEqual(unrecognisedTokens('C:/data/NCM811_2h.xy', { formulas: [] }), ['NCM811']);
 
 // pattern preview geometry: line through the box, shaded range limits and excluded intervals
 {
@@ -144,6 +140,13 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.equal(batchName(['V2O5-2ZnO_300C_60min.xrdml', 'V2O5-2ZnO_400C_60min.xrdml']), 'V2O5-2ZnO');
   assert.equal(batchName(['CoO-ZnO_1100C.xrdml', 'Fe2O3-2TiO2_1000C.xrdml', 'GeO2.xy']), 'Batch of 3 files');
   assert.equal(batchName([]), '');
+  // the common start ends at a separator, never inside a number or a word
+  assert.equal(batchName(['V2O5_0p3015-TiO2_600C.xrdml', 'V2O5_0p4005-NiO_600C.xrdml']), 'V2O5');
+  assert.equal(batchName(['sample_300C.xy', 'sample_350C.xy']), 'sample');
+  assert.equal(batchName(['ZnO_1.xy', 'ZnO_10.xy']), 'ZnO');
+  assert.equal(batchName(['NCM811_a.xy', 'NCM622_b.xy']), 'Batch of 2 files');
+  assert.equal(batchName(['CuO-MnO_800C_60min.xrdml']), 'CuO-MnO_800C_60min', 'one file: its own name');
+  assert.equal(batchName(['CuO-MnO_800C_60min.xrdml', 'CuO-MnO_900C_60min.xrdml']), 'CuO-MnO');
   assert.deepEqual(batchRowView({ state: 'done', phases: ['ZnO', 'V2O5'] }), { text: 'ZnO + V2O5', tone: 'ok' });
   assert.deepEqual(batchRowView({ state: 'failed', error: 'Could not read pattern' }), { text: 'Could not read pattern', tone: 'fail' });
   assert.equal(batchRowView({ state: 'running' }).text, 'Searching');
@@ -214,4 +217,151 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.equal(newestCalibration('Legacy', details), 'Legacy'); // no passed calibration: keep the choice
   assert.equal(newestCalibration('user-e', details), 'user-b'); // a failed one moves to the newest passed one
   console.log('newest calibration ok');
+}
+
+{
+  const {
+    clonedChemistry, keptRequired, mustRequest, pickerChemistry,
+  } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  // Entered elements default to not required; explicit required marks follow edits and clones.
+  assert.deepEqual(pickerChemistry({ allowed: ['Cr', 'Mn', 'O'], required: ['Cr'] }), { elements: ['Cr', 'Mn', 'O'], required: ['Cr'] });
+  assert.deepEqual(pickerChemistry({ allowed: ['Cr', 'Mn', 'O'], required: ['Cr', 'Fe'] }), { elements: ['Cr', 'Mn', 'O'], required: ['Cr'] });
+  const req = ['Mn', 'O'];
+  assert.deepEqual(keptRequired(req, ['Cr', 'O']), ['O']);
+  assert.equal(keptRequired(req, ['Mn', 'O', 'Cr']), req);
+  // Cloned identification restores saved must_elements; empty or non-identification starts with none required.
+  const stored = { analysis_mode: 'identification', elements: ['Bi', 'Nb', 'O'] };
+  assert.deepEqual(clonedChemistry({ ...stored, must_elements: ['Bi', 'O'] }), { required: ['Bi', 'O'] });
+  assert.deepEqual(clonedChemistry(stored), { required: [] });
+  assert.deepEqual(clonedChemistry({ analysis_mode: 'known_mixture', elements: ['Bi', 'O'], must_elements: ['Bi'] }), { required: [] });
+  assert.deepEqual(clonedChemistry(undefined), { required: [] });
+  // Search-match request sends only explicitly required elements (default none, auto fallback off).
+  assert.deepEqual(mustRequest({ symbols: ['Cr', 'Mn', 'O'] }), { must: [], auto: false });
+  assert.deepEqual(mustRequest({ symbols: ['Cr', 'Mn', 'O'], required: ['Cr'] }), { must: ['Cr'], auto: false });
+  assert.deepEqual(mustRequest({ symbols: ['Cr', 'Mn', 'O'], required: ['Fe'] }), { must: [], auto: false });
+  assert.deepEqual(mustRequest({ symbols: ['O'], required: ['O'], chemistry: { elements: ['Li', 'Co', 'O'] } }), { must: [], auto: false });
+  console.log('required elements ok');
+}
+
+{
+  // Elements left blank: those of the formulas, read as the server reads them.
+  const { formulaElements, formulaSymbols } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  assert.deepEqual(formulaSymbols('La(OH)3'), ['La', 'O', 'H']);
+  assert.deepEqual(formulaSymbols('TiO2:0.2G'), ['Ti', 'O'], 'the amount is not part of the formula');
+  assert.deepEqual(formulaElements('Cr2O3, MnO'), ['Cr', 'O', 'Mn']);
+  assert.deepEqual(formulaElements('2 TiO2, BaCO3:0.5MOL'), ['Ti', 'O', 'Ba', 'C']);
+  assert.deepEqual(formulaElements('MmO, TiO2'), [], 'a symbol outside the element table: left to the server');
+  assert.deepEqual(formulaElements(''), []);
+  assert.deepEqual(formulaElements(undefined), []);
+  console.log('formula elements ok');
+}
+
+{
+  // A formula with a symbol that is not an element is named, in the server's words (formulaError)
+  const { formulaError } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  assert.equal(formulaError('MnCr2O4, MmO'), 'MmO: Mm is not an element.');
+  assert.equal(formulaError('Xx2O3'), 'Xx2O3: Xx is not an element.');
+  assert.equal(formulaError('2 TiO2, Lo2CO3:0.5g'), 'Lo2CO3: Lo is not an element.', 'without the amount');
+  assert.equal(formulaError('3*Zm2O3'), 'Zm2O3: Zm is not an element.', 'without the coefficient');
+  assert.equal(formulaError('Mno'), 'Mno: Mno is not an element.', 'a symbol runs to the next capital, as on the server');
+  assert.equal(formulaError('mno'), 'mno: mno is not an element.', 'all lower-case entry refused');
+  assert.equal(formulaError('MnCr2O4, mno'), 'mno: mno is not an element.');
+  assert.equal(formulaError('Mn2o3'), 'Mn2o3: o is not an element.', 'lower-case symbol after digit refused');
+  assert.equal(formulaError('si'), 'si: si is not an element.');
+  assert.equal(formulaError('In2O3, La(OH)3, 2 TiO2, BaCO3:0.5mol, Li1.5CoO2'), null);
+  assert.equal(formulaError('D2O, T2O'), null, 'hydrogen isotopes, as the server reads them');
+  assert.equal(formulaError(''), null);
+  assert.equal(formulaError(undefined), null);
+  console.log('formula check ok');
+}
+
+{
+  // Server error details as text: a FastAPI validation list reads "field: message", never JSON (detailMessage)
+  const { detailMessage, readFailure } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  const list = [
+    { type: 'float_parsing', loc: ['body', 'mp_e_hull_cutoff'], msg: 'Input should be a valid number, unable to parse string as a number', input: 'null' },
+    { type: 'int_parsing', loc: ['body', 'max_mp_structures'], msg: 'Input should be a valid integer', input: 'null' },
+  ];
+  assert.equal(detailMessage(list, 'fallback'),
+    'mp_e_hull_cutoff: Input should be a valid number, unable to parse string as a number; max_mp_structures: Input should be a valid integer');
+  assert.equal(detailMessage([{ loc: ['body', 'excluded_ranges', 0, 1], msg: 'too large' }]), 'excluded_ranges.0.1: too large');
+  assert.equal(detailMessage([{ loc: ['body'], msg: 'Field required' }]), 'Field required');
+  assert.equal(detailMessage([{ msg: 'no place' }, { other: 1 }, null]), 'no place');
+  assert.equal(detailMessage([], 'fallback'), 'fallback');
+  assert.equal(detailMessage([{ other: 1 }], 'fallback'), 'fallback');
+  assert.equal(detailMessage('plain', 'fallback'), 'plain');
+  assert.equal(detailMessage({ message: 'obj' }), 'obj');
+  assert.equal(detailMessage({ code: 'x' }, 'fallback'), 'fallback');
+  assert.equal(detailMessage(undefined, 'fallback'), 'fallback');
+  // An unreadable file: the reason without the words its alert already carries, capitalised
+  assert.equal(readFailure('Could not read pattern: notpattern.txt: no numeric data found.', 'notpattern.txt'), 'No numeric data found.');
+  assert.equal(readFailure('Could not read pattern: unsupported format', 'a.raw'), 'Unsupported format');
+  assert.equal(readFailure('Failed to fetch', 'a.xy'), 'Failed to fetch');
+  assert.equal(readFailure('The DARA server did not answer.', 'a.xy'), 'The DARA server did not answer.');
+  console.log('server detail text ok');
+}
+
+{
+  // Arrow keys in the periodic table: the nearest cell in the same row or column, gaps passed over.
+  const { pickerNeighbour } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  const cells = [['H', 1, 1], ['He', 1, 18], ['Li', 2, 1], ['Be', 2, 2], ['B', 2, 13], ['Na', 3, 1], ['Ba', 6, 2], ['Hf', 6, 4],
+    ['Rf', 7, 4], ['La', 8, 4], ['Ce', 8, 5], ['Ac', 9, 4]];
+  assert.equal(pickerNeighbour(cells, 'H', 'ArrowRight'), 'He');
+  assert.equal(pickerNeighbour(cells, 'He', 'ArrowLeft'), 'H');
+  assert.equal(pickerNeighbour(cells, 'Be', 'ArrowRight'), 'B');
+  assert.equal(pickerNeighbour(cells, 'H', 'ArrowDown'), 'Li');
+  assert.equal(pickerNeighbour(cells, 'Na', 'ArrowUp'), 'Li');
+  assert.equal(pickerNeighbour(cells, 'Ba', 'ArrowRight'), 'Hf', 'over the lanthanide marker');
+  assert.equal(pickerNeighbour(cells, 'Rf', 'ArrowDown'), 'La', 'into the lanthanide row');
+  assert.equal(pickerNeighbour(cells, 'Ac', 'ArrowUp'), 'La');
+  assert.equal(pickerNeighbour(cells, 'H', 'ArrowUp'), null);
+  assert.equal(pickerNeighbour(cells, 'La', 'ArrowLeft'), null);
+  assert.equal(pickerNeighbour(cells, 'Be', 'ArrowUp'), null, 'nothing above in its column');
+  assert.equal(pickerNeighbour(cells, 'H', 'Enter'), null);
+  assert.equal(pickerNeighbour(cells, 'Xx', 'ArrowDown'), null);
+  console.log('picker keys ok');
+}
+
+{
+  // Recent set key (RS16), 2θ range check and summary (RS14), Run card rule text (RS4/F1), and popup Tab exit (RG9)
+  const {
+    elementRuleNote, rangeError, rangeSummaryText, setKey, tabLeavesStops,
+  } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  assert.equal(setKey(['O', 'Cr', 'Mn']), setKey(['Cr', 'Mn', 'O']));
+  assert.notEqual(setKey(['Cu', 'O', 'Mn']), setKey(['Cr', 'O', 'Mn']));
+
+  const measured = { min: 9.9, max: 100.1, text: '9.9–100.1°' };
+  assert.equal(rangeError(null, null, measured), null);
+  assert.equal(rangeError(20, 80, measured), null);
+  assert.equal(rangeError(80, 20, measured), 'End angle must exceed start angle.');
+  assert.equal(rangeError(105, null, measured), 'Outside the measured range 9.9–100.1°.');
+  assert.equal(rangeError(150, 170, measured), 'Outside the measured range 9.9–100.1°.');
+  assert.equal(rangeError(null, 5, measured), 'Outside the measured range 9.9–100.1°.');
+  assert.equal(rangeError(null, 80, measured), null);
+  assert.equal(rangeSummaryText(null, null, measured), null);
+  assert.equal(rangeSummaryText(20, 80, measured), '2θ 20–80°');
+  assert.equal(rangeSummaryText(20, null, measured), '2θ from 20°');
+  assert.equal(rangeSummaryText(null, 80, measured), '2θ up to 80°');
+  assert.equal(rangeSummaryText(105, null, measured), null, 'outside measured range is omitted');
+  assert.equal(rangeSummaryText(150, 170, measured), null);
+  assert.equal(rangeSummaryText(80, 20, measured), null);
+
+  assert.equal(elementRuleNote({ searchOnly: true, required: [] }), '');
+  assert.equal(elementRuleNote({ searchOnly: true, required: ['Cr'] }), ' (required: Cr)');
+  assert.equal(elementRuleNote({ searchOnly: true, required: ['Cr', 'Mn'] }), ' (required: Cr, Mn)');
+  assert.equal(elementRuleNote({ searchOnly: false, required: [] }), '');
+  assert.equal(elementRuleNote({ searchOnly: false, required: ['Cr'] }), ' (required in Search-match: Cr)');
+  assert.equal(elementRuleNote({ searchOnly: false, seriesMode: true, required: ['Cr'] }), '');
+
+  const a = {}; const b = {}; const box = {};
+  assert.equal(tabLeavesStops([a, b], a, false), false);
+  assert.equal(tabLeavesStops([a, b], a, true), true);
+  assert.equal(tabLeavesStops([a, b], b, false), true);
+  assert.equal(tabLeavesStops([a, b], b, true), false);
+  assert.equal(tabLeavesStops([a], a, false), true);
+  assert.equal(tabLeavesStops([a], a, true), true);
+  assert.equal(tabLeavesStops([a], box, false), false);
+  assert.equal(tabLeavesStops([a], box, true), true);
+  assert.equal(tabLeavesStops([], box, false), true);
+  console.log('u10a submit helpers ok');
 }

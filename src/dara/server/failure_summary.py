@@ -49,23 +49,23 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             re.I | re.S,
         ),
         "Materials Project API key missing or rejected",
-        "Re-enter MP API key in START.cmd, or disable MP and use COD/uploaded CIFs.",
+        "",  # filled per install from mp_router.key_hint() in summarize_failure
     ),
     (
         "bgmn_exit",
         re.compile(r"Error in BGMN refinement.*?exit code is (-?\d+)", re.I | re.S),
-        "BGMN refinement failed (exit code {0})",
+        "Refinement failed (exit code {0})",
         "Check CIF validity, instrument profile, and wavelength.",
     ),
     (
-        # Peak detection has its own fixed limit; the screening time limit does not apply to it.
+        # Peak detection (EFLECH) has its own fixed limit; the screening time limit does not apply to it.
         "eflech_timeout",
         re.compile(
             r"^.*eflech.*timed out after.*$|^.*TimeoutExpired.*eflech.*$",
             re.I | re.M,
         ),
-        "Peak detection (EFLECH) timed out",
-        "EFLECH exceeded its fixed timeout (independent of screening limit). "
+        "Peak detection timed out",
+        "Peak detection exceeded its fixed time limit (independent of the screening limit). "
         "Narrow 2θ range or exclude noisy regions.",
     ),
     (
@@ -200,17 +200,53 @@ def remedy_changes(code: str, settings: dict) -> dict | None:
     return {"refinement_controls": {"lattice": "refine", "lattice_percent": 3}}
 
 
-def _remedy(code: str) -> dict | None:
-    label = REMEDY_LABELS.get(code)
-    return {"label": label} if label else None
+# Limits enforced by ``build_submission_job``; a remedy never asks for more than it accepts.
+SCREENING_TIMEOUT_RANGE_S = (60.0, 1200.0)
+ANALYSIS_MINUTES_RANGE = (5.0, 720.0)
+LEGACY_SCREENING_TIMEOUT_S = 1200.0  # what ``screening_timeout_s=None`` means (see dara.jobs)
 
 
-def summarize_failure(error_text: str | None) -> dict | None:
+def _clamp(changes: dict) -> dict:
+    out = dict(changes)
+    if "screening_timeout_s" in out:
+        lo, hi = SCREENING_TIMEOUT_RANGE_S
+        out["screening_timeout_s"] = float(min(hi, max(lo, out["screening_timeout_s"])))
+    if "max_analysis_minutes" in out:
+        lo, hi = ANALYSIS_MINUTES_RANGE
+        out["max_analysis_minutes"] = float(min(hi, max(lo, out["max_analysis_minutes"])))
+    return out
+
+
+def _effective(key: str, value):
+    """Value a setting has in effect: ``None`` timeout = legacy 1200 s, ``None`` minutes = no limit."""
+    if key == "screening_timeout_s":
+        return LEGACY_SCREENING_TIMEOUT_S if value is None else float(value)
+    if key == "max_analysis_minutes":
+        return None if value is None else float(value)
+    return value
+
+
+def effective_changes(code: str | None, settings: dict | None) -> dict | None:
+    """The :func:`remedy_changes` a retry applies: clamped to what a submission accepts, without
+    the ones that equal the saved setting (they would not alter the run); ``None`` if none is left."""
+    changes = remedy_changes(code, settings) if code and isinstance(settings, dict) else None
+    if not changes:
+        return None
+    changes = {
+        key: value for key, value in _clamp(changes).items()
+        if _effective(key, settings.get(key)) != _effective(key, value)
+    }
+    return changes or None
+
+
+def summarize_failure(error_text: str | None, settings: dict | None = None) -> dict | None:
     """Return ``{"code", "title", "hint", "detail", "remedy", "temporary"}`` or ``None`` for empty input.
 
-    ``remedy`` is ``{"label"}`` when :func:`remedy_changes` can propose a fix, else ``None``.
-    ``temporary``: a retry with the same settings (``POST /api/task/{id}/retry``) usually works.
-    ``detail`` is the last error line without directories (the full text is the traceback).
+    ``remedy`` is ``{"label"}`` only when ``settings`` (the task's saved settings as a retry reruns
+    them, ``retry_router.remedy_settings``) are given and :func:`effective_changes` finds a change
+    for them; else ``None``. ``temporary``: a retry with the same settings
+    (``POST /api/task/{id}/retry``) usually works. ``detail`` is the last error line without
+    directories (the full text is the traceback).
     """
     if not error_text or not str(error_text).strip():
         return None
@@ -222,10 +258,15 @@ def summarize_failure(error_text: str | None) -> dict | None:
         if match:
             if "{0}" in title:
                 title = title.format(match.group(1))
+            if code == "mp_key":
+                from dara.server.mp_router import key_hint
+
+                hint = f"{key_hint()} Or rerun without Materials Project, using COD or reference CIFs."
             temporary = code in TEMPORARY_CODES
+            remedy = {"label": REMEDY_LABELS[code]} if effective_changes(code, settings) else None
             return {
                 "code": code, "title": title, "hint": hint, "detail": detail,
-                "remedy": _remedy(code), "temporary": temporary,
+                "remedy": remedy, "temporary": temporary,
             }
     # The exception type stays in `detail`; the title is read in the Results list.
     title = "Analysis stopped by an unexpected error" if _LAST_LINE.match(last) else "Analysis failed"

@@ -259,13 +259,26 @@ def test_suggestions_exact_and_ordered(databases, stub, monkeypatch):
     monkeypatch.setattr(MaterialsProjectDatabase, "count_by_chemsys", broken)
     result = _estimate(elements=["Bi", "V", "O", "Fe", "Li"], max_mp_structures=100)
     assert result["level"] == "very_long"
-    assert result["suggestions"] == [
-        "Lower 'Maximum MP structures' (for example to 50) to reduce the number of candidates.",
+    assert result["suggestions"] == [  # no advice on the MP limit: Materials Project gave nothing
         "Restrict the element list to the elements expected in crystalline phases.",
         "Enable the candidate pre-filter to skip references whose strongest peaks are absent.",
         "Set a maximum analysis time to receive the best result found within that time.",
         "Materials Project could not be reached; the estimate counts COD only.",
     ]
+
+
+def test_mp_limit_advice_only_when_it_can_shorten_the_run(databases, stub):
+    advice = "Lower 'Maximum MP structures' (for example to 50) to reduce the number of candidates."
+    stub.expected_s = 6000
+    assert _estimate()["suggestions"][0] == advice  # 99 Materials Project structures counted
+    databases.mp = _mp_rows(50)
+    assert advice not in _estimate(fresh=True)["suggestions"]  # 50 or fewer: the limit of 50 changes nothing
+    databases.mp = _mp_rows(99)
+    for fields in ({"use_mp": False}, {"analysis_mode": "known_mixture", "precursor_formulas": ["Bi2O3"]},
+                   {"analysis_mode": "reaction", "precursor_formulas": ["Bi2O3", "V2O5"]}):
+        assert advice not in _estimate(fresh=True, **fields)["suggestions"]  # Materials Project is not counted
+    stub.expected_s = 600
+    assert advice not in _estimate(fresh=True)["suggestions"]  # a short run needs no advice
 
 
 def test_no_suggestions_when_everything_is_set(databases, stub):
@@ -277,7 +290,10 @@ def test_no_suggestions_when_everything_is_set(databases, stub):
 def test_validation_errors(databases, stub):
     for fields, detail in [
         ({"elements": ["Xx"]}, "Unknown element symbol: Xx. Enter one symbol per entry, e.g. Co, Zn, O."),
-        ({"precursor_formulas": ["notaformula!"]}, "Invalid precursor formulas"),
+        ({"precursor_formulas": ["notaformula!"]}, "notaformula!: notaformula is not an element."),
+        ({"precursor_formulas": ["TiO2("]}, "TiO2(: not a chemical formula."),
+        ({"precursor_formulas": ["Bi2O3", "MmO"]}, "MmO: Mm is not an element."),
+        ({"precursor_formulas": ["MmO:0.2g", "Bi2O3:1g"]}, "MmO: Mm is not an element."),
         ({"analysis_mode": "nonsense"}, "Invalid analysis mode"),
         ({"mp_e_hull_cutoff": 2}, "MP E-hull cutoff must be 0 to 1 eV/atom"),
         ({"max_mp_structures": 0}, "MP structure limit must be 1 to 1000"),

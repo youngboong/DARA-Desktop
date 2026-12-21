@@ -5,20 +5,51 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import re
 import shutil
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from dara.cif import Cif
 from dara.series import parse_series_variables, series_order
 from dara.server.task_summary import SUMMARY_REFRESH_GAVE_UP
 from dara.server.utils import convert_to_local_tz, get_worker_store
+try:
+    from dara.server.utils import default_user, resolve_user
+except ImportError:  # concurrent build fallback until dara.server.utils provides them
+    def default_user() -> str:
+        from dara.server import utils as _utils
+
+        fn = getattr(_utils, "default_user", None)
+        if fn is not None:
+            return fn()
+        import getpass
+
+        for key in ("USERNAME", "USER", "LOGNAME"):
+            value = (os.environ.get(key) or "").strip()
+            if value:
+                return value
+        try:
+            return (getpass.getuser() or "").strip() or "unknown"
+        except Exception:
+            return "unknown"
+
+    def resolve_user(user: str | None = "") -> str:
+        from dara.server import utils as _utils
+
+        fn = getattr(_utils, "resolve_user", None)
+        if fn is not None:
+            return fn(user)
+        cleaned = (user or "").strip()
+        return cleaned or default_user()
 from dara.xrd import load_pattern
 
 logger = logging.getLogger("dara.server.series")
@@ -103,8 +134,8 @@ def _prefixed(exc: HTTPException, filename: str) -> HTTPException:
 
 @router.post("/submit-series")
 async def submit_series(
-    user: Annotated[str, Form()],
     pattern_files: Annotated[list[UploadFile], File()],
+    user: Annotated[str, Form()] = "",
     series_name: Annotated[str, Form()] = "",
     precursor_formulas: Annotated[str, Form()] = "[]",
     elements: Annotated[str, Form()] = "[]",
@@ -246,8 +277,9 @@ async def submit_series(
         logger.warning("Series submission failed", exc_info=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    resolved_user = resolve_user(user)
     if not grouped:
-        return {"message": "submitted", "task_ids": [_queue(job, user) for job in jobs]}
+        return {"message": "submitted", "task_ids": [_queue(job, resolved_user) for job in jobs]}
 
     parsed = parse_series_variables(filenames)
     order = series_order(filenames, parsed["variables"])
@@ -268,7 +300,7 @@ async def submit_series(
             series_meta["prev_uuid"] = prev_uuid
         jobs[index].metadata["series"] = series_meta
         prev_uuid = getattr(jobs[index], "uuid", None)
-    task_ids = [_queue(jobs[index], user) for index in queued]
+    task_ids = [_queue(jobs[index], resolved_user) for index in queued]
     return {
         "message": "submitted",
         "series_id": series_id,
@@ -332,10 +364,11 @@ async def list_series():
         group = groups.setdefault(
             series["id"],
             {"series_id": series["id"], "name": series.get("name") or "", "times": [], "n_tasks": 0,
-             "n_completed": 0, "variables": []},
+             "n_completed": 0, "n_failed": 0, "variables": []},
         )
         group["n_tasks"] += 1
         group["n_completed"] += record.get("status") == "COMPLETED"
+        group["n_failed"] += record.get("status") in {"FIZZLED", "CANCELLED"}
         group["variables"].append(series.get("variable"))
         if record.get("submitted_time") is not None:
             group["times"].append(record["submitted_time"])
@@ -350,6 +383,7 @@ async def list_series():
                 "created_on": _stamp(created),
                 "n_tasks": group["n_tasks"],
                 "n_completed": group["n_completed"],
+                "n_failed": group["n_failed"],
                 "unit": _unit_of(group["variables"]),
             },
         ))
@@ -390,6 +424,9 @@ async def get_series(series_id: str):
             "name": (record.get("job") or {}).get("name"),
             "order": series.get("order", 0),
             "variable": series.get("variable"),
+            # sequential hand-over of a completed member ("seeded" | "skipped" | "fallback", else None) and its source task
+            "handoff": series.get("handoff"),
+            "seed_task": series.get("seed_task"),
             "state": record.get("status"),
             "summary": summary,
             "_time": record.get("submitted_time"),
@@ -407,6 +444,139 @@ async def get_series(series_id: str):
         "sequential": bool(first.get("sequential", False)),
         "items": entries,
     }
+
+
+class SeriesRetryRequest(BaseModel):
+    include_cancelled: bool = False
+
+
+def _series_checkpoint_dir(uuid_value: str) -> Path | None:
+    from dara.server.task_control_router import task_directory
+
+    try:
+        return task_directory(uuid_value)
+    except ValueError:
+        return None
+
+
+@router.post("/series/{series_id}/cancel")
+async def cancel_series(series_id: str):
+    """Cancel queued and running members of a series (queued first to block sequential handoff)."""
+    light = _query_series(["index", "uuid", "status", "job.metadata.series"], series_id)
+    if not light:
+        raise HTTPException(status_code=404, detail="Series not found")
+    light.sort(key=lambda record: (_series_of(record).get("order", 0), record["index"]))
+
+    ready_ids = [record["index"] for record in light if record.get("status") == "READY"]
+    running_ids = [record["index"] for record in light if record.get("status") in {"RUNNING", "CANCELLING"}]
+    cancelled: list[int] = []
+    stopping: list[int] = []
+
+    def touch_cancel(uuid_value: str) -> None:
+        directory = _series_checkpoint_dir(uuid_value)
+        if directory is None:
+            return
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "cancel.requested").touch()
+
+    with get_worker_store() as store:
+        # Mark READY -> CANCELLED first so the sequential worker cannot start task N+1 mid-cancel.
+        for task_id in ready_ids:
+            record = store.query_one({"index": task_id})
+            if not record or record.get("status") != "READY":
+                continue
+            touch_cancel(record["uuid"])
+            record.update(status="CANCELLED", end_time=datetime.now(timezone.utc))
+            store.update(record)
+            cancelled.append(task_id)
+
+        for task_id in running_ids:
+            record = store.query_one({"index": task_id})
+            if not record:
+                continue
+            status = record.get("status")
+            if status == "READY":
+                touch_cancel(record["uuid"])
+                record.update(status="CANCELLED", end_time=datetime.now(timezone.utc))
+                store.update(record)
+                cancelled.append(task_id)
+            elif status == "RUNNING":
+                touch_cancel(record["uuid"])
+                record["status"] = "CANCELLING"
+                store.update(record)
+                stopping.append(task_id)
+            elif status == "CANCELLING":
+                touch_cancel(record["uuid"])
+                stopping.append(task_id)
+
+    return {"series_id": series_id, "cancelled": cancelled, "stopping": stopping}
+
+
+@router.post("/series/{series_id}/retry")
+async def retry_series(series_id: str, request: SeriesRetryRequest | None = None):
+    """Reset failed (and optionally cancelled) series members in-place back to READY."""
+    request = request or SeriesRetryRequest()
+    light = _query_series(["index", "uuid", "status", "job.metadata.series"], series_id)
+    if not light:
+        raise HTTPException(status_code=404, detail="Series not found")
+    light.sort(key=lambda record: (_series_of(record).get("order", 0), record["index"]))
+
+    statuses = {"FIZZLED", "CANCELLED"} if request.include_cancelled else {"FIZZLED"}
+    target_ids = [record["index"] for record in light if record.get("status") in statuses]
+    if not target_ids:
+        detail = "No failed or cancelled tasks to retry." if request.include_cancelled else "No failed tasks to retry."
+        raise HTTPException(status_code=409, detail=detail)
+
+    retried: list[int] = []
+    with get_worker_store() as store:
+        for task_id in target_ids:
+            record = store.query_one({"index": task_id})
+            if not record or record.get("status") not in statuses:
+                continue
+            record["status"] = "READY"
+            record["error"] = None
+            record["start_time"] = None
+            record["end_time"] = None
+            record["summary"] = None
+            record["auto_retries"] = 0
+            series_meta = ((record.get("job") or {}).get("metadata") or {}).get("series")
+            if isinstance(series_meta, dict):
+                for key in ("handoff", "seed_task", "fallback_from_sequential", "fallback_reasons"):
+                    series_meta.pop(key, None)
+            store.update(record)
+            _summary_refresh_gave_up.discard(record["uuid"])
+            directory = _series_checkpoint_dir(record["uuid"])
+            if directory is not None:
+                for filename in ("cancel.requested", "progress.json"):
+                    try:
+                        (directory / filename).unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning("Could not unlink %s for task %s", filename, task_id, exc_info=True)
+            retried.append(task_id)
+
+    if not retried:
+        detail = "No failed or cancelled tasks to retry." if request.include_cancelled else "No failed tasks to retry."
+        raise HTTPException(status_code=409, detail=detail)
+    return {"series_id": series_id, "retried": retried}
+
+
+@router.delete("/series/{series_id}")
+async def delete_series(series_id: str):
+    """Delete an entire series and all member task records once none are active."""
+    from dara.server.api_router import delete_task_record
+
+    records = _query_series(["index", "status", "job.metadata.series"], series_id)
+    if not records:
+        raise HTTPException(status_code=404, detail="Series not found")
+    if any(record.get("status") in {"READY", "RUNNING", "CANCELLING"} for record in records):
+        raise HTTPException(status_code=409, detail="Stop active tasks before deleting this series.")
+    records.sort(key=lambda record: (_series_of(record).get("order", 0), record["index"]))
+    deleted: list[int] = []
+    for record in records:
+        task_id = record["index"]
+        delete_task_record(task_id)
+        deleted.append(task_id)
+    return {"message": "deleted", "series_id": series_id, "deleted": deleted}
 
 
 # ---------------------------------------------------------------------------
@@ -486,12 +656,13 @@ async def _series_figure_data(series_id: str) -> dict:
         file_name = (record.get("job") or {}).get("name") or f"Task {record['index']}"
         sample = list_row(record, _refreshed_summary(record)).get("sample")
         tasks.append({"task_id": record["index"], "sample": sample, "stem": Path(str(file_name)).stem,
+                      "variable": _variable_text(_series_of(record).get("variable")),
                       "document": document, "refinement": refinement})
         phase_lists.append((record["index"], names, weights))
     # File names of a series share most of their text; the figure shows only the part that differs.
-    shortened = iter(short_labels([item["stem"] for item in tasks if not item["sample"]]))
+    shortened = iter(short_labels([item["stem"] for item in tasks if not (item["sample"] or item["variable"])]))
     for item in tasks:
-        item["label"] = item["sample"] or next(shortened)
+        item["label"] = item["sample"] or item["variable"] or next(shortened)
     groups = group_phases(phase_lists)
     for group in groups:
         group["label"] = _plain_phase_label(group["key"])
@@ -502,10 +673,31 @@ def _default_phase(group: dict) -> bool:
     return group["max_weight"] is None or group["max_weight"] >= DEFAULT_MIN_WEIGHT_PERCENT
 
 
+def _variable_text(variable) -> str | None:
+    """The series variable as the series table writes it (``25 °C``); ``None`` without a number."""
+    value = variable.get("value") if isinstance(variable, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return f"{value:.12g} {variable.get('unit') or ''}".strip()
+
+
+def _is_formula(token: str) -> bool:
+    from pymatgen.core import Composition
+
+    try:
+        return Composition(token).valid
+    except Exception:  # noqa: BLE001 - any other text
+        return False
+
+
+_AMOUNT_RE = re.compile(r"\d+(?:[.p]\d+)?(?=[_\- ]|$)")  # a number without a unit: "0p8011", not "900C"
+
+
 def short_labels(stems: list[str]) -> list[str]:
     """The part of each file name that differs within the series: the text shared by all at the start
     and at the end is dropped at a separator (``_``, ``-``, space, ``.``). A single name, or one that
-    would become empty, is kept whole."""
+    would become empty, is kept whole. An amount keeps the formula before it
+    (``V2O5_0p8011-ZrO2_0p2012``, never ``0p8011-ZrO2_0p2012``)."""
     if len(stems) < 2:
         return list(stems)
     separators = "_- ."
@@ -515,12 +707,18 @@ def short_labels(stems: list[str]) -> list[str]:
         n = 0
         while n < len(first) and all(len(v) > n and v[n] == first[n] for v in values):
             n += 1
-        while n > 0 and first[n - 1] not in separators:  # back to a separator
+        # back to a separator; the point of a decimal number ("0.8011") is not one
+        while n > 0 and (first[n - 1] not in separators or (
+                first[n - 1] == "." and first[n - 2:n - 1].isdigit() and first[n:n + 1].isdigit())):
             n -= 1
         return n
 
     start = shared_prefix(stems)
     end = shared_prefix([stem[::-1] for stem in stems])
+    before = re.search(r"([^_\- .]+)_$", stems[0][:start])  # the shared token that ends at the cut
+    if before and _is_formula(before.group(1)) and any(
+            _AMOUNT_RE.match(stem[start:len(stem) - end]) for stem in stems if len(stem) - end > start):
+        start = before.start()  # the amount keeps its formula
     out = []
     for stem in stems:
         part = stem[start:len(stem) - end] if len(stem) - end > start else ""
@@ -532,7 +730,17 @@ def short_labels(stems: list[str]) -> list[str]:
 @router.get("/series/{series_id}/figure-options")
 async def series_figure_options(series_id: str):
     """Tasks and phases a series figure can show, with the default selection."""
+    import numpy as np
+
     data = await _series_figure_data(series_id)
+    bounds = None
+    if data["tasks"]:
+        lows = [float(np.nanmin(item["refinement"].plot_data.x)) for item in data["tasks"]
+                if np.isfinite(item["refinement"].plot_data.x).any()]
+        highs = [float(np.nanmax(item["refinement"].plot_data.x)) for item in data["tasks"]
+                 if np.isfinite(item["refinement"].plot_data.x).any()]
+        if lows and highs and max(highs) > min(lows):
+            bounds = [round(min(lows), 2), round(max(highs), 2)]
     return {
         "tasks": [{"task_id": item["task_id"], "label": item["label"]} for item in data["tasks"]],
         "phases": [{
@@ -540,7 +748,172 @@ async def series_figure_options(series_id: str):
             "max_weight_percent": None if group["max_weight"] is None else round(group["max_weight"], 2),
             "default": _default_phase(group),
         } for group in data["groups"]],
+        "two_theta_bounds": bounds,
     }
+
+
+class SeriesFigureInteractiveRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    format: Literal["preview", "png", "svg", "pdf"] = "preview"
+    tasks: Optional[str] = None
+    phases: Optional[str] = None
+    normalize: bool = False
+    width_mm: float = 170
+    dpi: int = 600
+    peaks: Literal["hkl", "symbols", "none"] = "hkl"
+    names: Literal["legend", "strips"] = "legend"
+    bars: bool = True
+    labels: Optional[dict | str] = None
+    tmin: Optional[float] = None
+    tmax: Optional[float] = None
+    custom: Optional[dict] = None
+
+
+async def _render_series_figure(
+    series_id: str,
+    fmt: str,
+    *,
+    tasks: Optional[str] = None,
+    phases: Optional[str] = None,
+    normalize: bool = False,
+    width_mm: float = 170,
+    dpi: int = 600,
+    peaks: str = "hkl",
+    names: str = "legend",
+    bars: bool = True,
+    labels: Optional[dict | str] = None,
+    tmin: Optional[float] = None,
+    tmax: Optional[float] = None,
+    custom: Optional[dict] = None,
+    with_meta: bool = False,
+):
+    import numpy as np
+    from starlette.concurrency import run_in_threadpool
+
+    from dara.server import review_router
+    from dara.server.report.figures import (
+        PHASE_COLORS, _crop_window, _default_plain_label, hkl_candidates, interleaved_hkl,
+        pattern_figure, peak_marks, phase_reflections_meta, phase_strip_label, result_lines,
+    )
+    from dara.server.utils import safe_download_stem
+
+    if fmt not in _FIGURE_MEDIA:
+        raise HTTPException(404, "Unsupported figure format; use png, svg or pdf")
+    lo_req = float(tmin) if isinstance(tmin, (int, float)) and not isinstance(tmin, bool) and np.isfinite(tmin) else None
+    hi_req = float(tmax) if isinstance(tmax, (int, float)) and not isinstance(tmax, bool) and np.isfinite(tmax) else None
+    if (tmin is not None and lo_req is None) or (tmax is not None and hi_req is None):
+        raise HTTPException(422, "tmin and tmax must be finite numbers")
+    if lo_req is not None and hi_req is not None and hi_req <= lo_req:
+        raise HTTPException(422, "tmax must be greater than tmin")
+    data = await _series_figure_data(series_id)
+    chosen = data["tasks"]
+    if tasks is not None:
+        wanted = {part.strip() for part in tasks.split(",") if part.strip()}
+        chosen = [item for item in chosen if str(item["task_id"]) in wanted]
+    if not chosen:
+        raise HTTPException(422, "No completed task of this series is selected")
+    if labels:  # the analyst's own names, JSON {task id: text} or dict
+        try:
+            raw_labels = labels if isinstance(labels, dict) else json.loads(labels)
+            custom_task_labels = {str(key): str(value).strip()[:80] for key, value in raw_labels.items()}
+        except (ValueError, AttributeError):
+            raise HTTPException(422, "labels must be a JSON object {task id: text}")
+        chosen = [{**item, "label": custom_task_labels.get(str(item["task_id"])) or item["label"]} for item in chosen]
+    if phases is None:
+        groups = [group for group in data["groups"] if _default_phase(group)]
+    else:
+        wanted = {part for part in phases.split(",") if part}
+        groups = [group for group in data["groups"] if group["key"] in wanted]
+
+    data_low = min(float(np.nanmin(item["refinement"].plot_data.x)) for item in chosen)
+    data_high = max(float(np.nanmax(item["refinement"].plot_data.x)) for item in chosen)
+    window = None
+    if lo_req is not None or hi_req is not None:
+        try:
+            window = _crop_window(data_low, data_high, lo_req, hi_req)
+        except ValueError:
+            window = None
+        has_points = window is not None and any(
+            int(np.count_nonzero(
+                (np.asarray(item["refinement"].plot_data.x, dtype=float) >= window[0])
+                & (np.asarray(item["refinement"].plot_data.x, dtype=float) <= window[1])
+            )) >= 2
+            for item in chosen
+        )
+        if not has_points:
+            raise HTTPException(
+                422, f"Choose a 2θ window inside the measured range {data_low:.2f}–{data_high:.2f}°."
+            )
+
+    meta_out: dict | None = {} if with_meta else None
+
+    def render() -> bytes:
+        low, high = window if window is not None else (data_low, data_high)
+        strips = []
+        refl_meta: list[dict] = []
+        last = chosen[-1]
+        for group_idx, group in enumerate(groups):
+            task_id = next((item["task_id"] for item in chosen if item["task_id"] in group["names"]),
+                           next(iter(group["names"])))
+            item = next(entry for entry in data["tasks"] if entry["task_id"] == task_id)
+            name = group["names"][task_id]
+            lines = review_router.figure_references(item["document"], item["refinement"], [name]).get(name)
+            tt, relative = lines if lines is not None else result_lines(item["refinement"], name, low, high)
+            if window is not None:
+                tt_arr = np.asarray(tt, dtype=float)
+                rel_arr = np.asarray(relative, dtype=float)
+                keep = (tt_arr >= low) & (tt_arr <= high)
+                tt, relative = tt_arr[keep], rel_arr[keep]
+            strips.append({
+                "key": group["key"],
+                "default_plain": _default_plain_label(name),
+                "label": phase_strip_label(name),
+                "two_theta": tt,
+                "intensity": relative,
+            })
+            if with_meta:
+                src_item = last if last["task_id"] in group["names"] else item
+                src_name = group["names"][src_item["task_id"]]
+                color = PHASE_COLORS[group_idx % len(PHASE_COLORS)]
+                for r in phase_reflections_meta(src_item["refinement"], [src_name], [color], low, high):
+                    r_pos = r["two_theta"]
+                    r_hkl = r["hkl"]
+                    refl_meta.append({
+                        **r,
+                        "id": f"{group_idx}:{round(r_pos, 3):.3f}:({r_hkl[0]} {r_hkl[1]} {r_hkl[2]})",
+                        "phase_index": group_idx,
+                        "color": color,
+                    })
+        patterns = []
+        for item in chosen:
+            refinement = item["refinement"]
+            marks = {index: peak_marks(refinement, group["names"][item["task_id"]], low, high)
+                     for index, group in enumerate(groups) if item["task_id"] in group["names"]} if peaks == "symbols" else {}
+            x_arr = np.asarray(refinement.plot_data.x, dtype=float)
+            y_arr = np.asarray(refinement.plot_data.y_obs, dtype=float)
+            if window is not None:
+                keep = (x_arr >= low) & (x_arr <= high)
+                x_arr, y_arr = x_arr[keep], y_arr[keep]
+            patterns.append({"x": x_arr, "y": y_arr, "label": item["label"], "marks": marks})
+        hkl = interleaved_hkl([
+            hkl_candidates(last["refinement"], group["names"][last["task_id"]], low, high)
+            if last["task_id"] in group["names"] else [] for group in groups]) if peaks == "hkl" else None
+        return pattern_figure(patterns, strips, fmt=fmt, dpi=dpi, width_mm=width_mm, normalize=normalize,
+                              radiation=review_router.figure_radiation(chosen[0]["document"]), hkl=hkl or None,
+                              symbols=peaks == "symbols", names=names, bars=bars,
+                              two_theta_min=low if window is not None else None,
+                              two_theta_max=high if window is not None else None,
+                              custom=custom, meta_out=meta_out, reflections_meta=refl_meta if with_meta else None)
+
+    try:
+        content = await run_in_threadpool(render)
+    except Exception as exc:
+        raise HTTPException(500, f"Figure rendering failed: {exc}") from exc
+    series = _series_of(_query_series(_LIST_PROPERTIES, series_id)[0]) or {}
+    range_tag = f"_{round(window[0], 2):g}-{round(window[1], 2):g}deg" if window is not None else ""
+    filename = f"dara_series_{safe_download_stem(series.get('name') or series_id)}_patterns_{round(float(width_mm))}mm{range_tag}.{fmt}"
+    return content, meta_out, filename
 
 
 @router.get("/series/{series_id}/figure.{fmt}")
@@ -557,82 +930,39 @@ async def series_figure(
     names: Literal["legend", "strips"] = "legend",
     bars: bool = True,
     labels: Optional[str] = None,
+    tmin: Optional[float] = None,
+    tmax: Optional[float] = None,
 ):
     """Stacked measured patterns of the series (first task at the bottom) with one reference strip
-    per phase and each phase's peaks marked where it was found. ``tasks``: comma-separated task ids
-    (default: all completed); ``phases``: comma-separated phase keys of ``figure-options`` (default:
-    its default selection; empty: none); ``normalize``: each pattern scaled to its own maximum;
-    ``peaks`` (hkl over the top pattern, symbols on every pattern, none), ``names`` (legend or strips)
-    and ``bars`` (reference strips): the style."""
-    import numpy as np
-    from starlette.concurrency import run_in_threadpool
-
-    from dara.server import review_router
-    from dara.server.report.figures import (
-        hkl_candidates, interleaved_hkl, pattern_figure, peak_marks, phase_strip_label, result_lines,
+    per phase and each phase's peaks marked where it was found."""
+    content, _, filename = await _render_series_figure(
+        series_id, fmt, tasks=tasks, phases=phases, normalize=normalize,
+        width_mm=width_mm, dpi=dpi, peaks=peaks, names=names, bars=bars,
+        labels=labels, tmin=tmin, tmax=tmax,
     )
-    from dara.server.utils import safe_download_stem
-
-    if fmt not in _FIGURE_MEDIA:
-        raise HTTPException(404, "Unsupported figure format; use png, svg or pdf")
-    data = await _series_figure_data(series_id)
-    chosen = data["tasks"]
-    if tasks is not None:
-        wanted = {part.strip() for part in tasks.split(",") if part.strip()}
-        chosen = [item for item in chosen if str(item["task_id"]) in wanted]
-    if not chosen:
-        raise HTTPException(422, "No completed task of this series is selected")
-    if labels:  # the analyst's own names, JSON {task id: text}
-        try:
-            custom = {str(key): str(value).strip()[:80] for key, value in json.loads(labels).items()}
-        except (ValueError, AttributeError):
-            raise HTTPException(422, "labels must be a JSON object {task id: text}")
-        chosen = [{**item, "label": custom.get(str(item["task_id"])) or item["label"]} for item in chosen]
-    if phases is None:
-        groups = [group for group in data["groups"] if _default_phase(group)]
-    else:
-        # shortcut: keys are phase names joined by commas; a name with a comma would need a list parameter
-        wanted = {part for part in phases.split(",") if part}
-        groups = [group for group in data["groups"] if group["key"] in wanted]
-
-    def render() -> bytes:
-        low = min(float(np.nanmin(item["refinement"].plot_data.x)) for item in chosen)
-        high = max(float(np.nanmax(item["refinement"].plot_data.x)) for item in chosen)
-        strips = []
-        for group in groups:
-            # the reference of the first shown task that has the phase
-            task_id = next((item["task_id"] for item in chosen if item["task_id"] in group["names"]),
-                           next(iter(group["names"])))
-            item = next(entry for entry in data["tasks"] if entry["task_id"] == task_id)
-            name = group["names"][task_id]
-            lines = review_router.figure_references(item["document"], item["refinement"], [name]).get(name)
-            tt, relative = lines if lines is not None else result_lines(item["refinement"], name, low, high)
-            strips.append({"label": phase_strip_label(name), "two_theta": tt, "intensity": relative})
-        patterns = []
-        for item in chosen:
-            refinement = item["refinement"]
-            marks = {index: peak_marks(refinement, group["names"][item["task_id"]], low, high)
-                     for index, group in enumerate(groups) if item["task_id"] in group["names"]} if peaks == "symbols" else {}
-            patterns.append({"x": refinement.plot_data.x, "y": refinement.plot_data.y_obs,
-                             "label": item["label"], "marks": marks})
-        # hkl over the top pattern (the last task), for the phases present in it, in their strip colours
-        last = chosen[-1]
-        hkl = interleaved_hkl([
-            hkl_candidates(last["refinement"], group["names"][last["task_id"]], low, high)
-            if last["task_id"] in group["names"] else [] for group in groups]) if peaks == "hkl" else None
-        return pattern_figure(patterns, strips, fmt=fmt, dpi=dpi, width_mm=width_mm, normalize=normalize,
-                              radiation=review_router.figure_radiation(chosen[0]["document"]), hkl=hkl or None,
-                              symbols=peaks == "symbols", names=names, bars=bars)
-
-    try:
-        content = await run_in_threadpool(render)
-    except Exception as exc:
-        raise HTTPException(500, f"Figure rendering failed: {exc}") from exc
-    series = _series_of(_query_series(_LIST_PROPERTIES, series_id)[0]) or {}
-    filename = f"dara_series_{safe_download_stem(series.get('name') or series_id)}_patterns_{round(float(width_mm))}mm.{fmt}"
     disposition = "attachment" if download else "inline"
     return Response(
         content,
         media_type=_FIGURE_MEDIA[fmt],
         headers={"Content-Disposition": f'{disposition}; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.post("/series/{series_id}/figure-interactive")
+async def interactive_series_figure(series_id: str, body: SeriesFigureInteractiveRequest):
+    """Interactive stacked-patterns figure preview (JSON SVG + metadata) or downloadable binary."""
+    render_fmt = "svg" if body.format == "preview" else body.format
+    content, meta_out, filename = await _render_series_figure(
+        series_id, render_fmt,
+        tasks=body.tasks, phases=body.phases, normalize=body.normalize,
+        width_mm=body.width_mm, dpi=body.dpi, peaks=body.peaks, names=body.names, bars=body.bars,
+        labels=body.labels, tmin=body.tmin, tmax=body.tmax,
+        custom=body.custom, with_meta=(body.format == "preview"),
+    )
+    if body.format == "preview":
+        return {"svg": content.decode("utf-8"), "meta": meta_out or {}, "filename": filename}
+    return Response(
+        content,
+        media_type=_FIGURE_MEDIA[render_fmt],
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
     )

@@ -12,7 +12,8 @@ logger = logging.getLogger(__name__)
 # single source of truth: every stale-summary check compares against this
 # (5: labels with the CIFs' conventional formulas and ``display_formulas`` kept with the digest)
 # (6: uploaded CIFs ("FeBiO3_161") labelled as formula and space group, not by their stored name)
-SUMMARY_SCHEMA = 6
+# (7: confidence rules of confidence SCHEMA 4 and MP phases measured against the standardized cell)
+SUMMARY_SCHEMA = 7
 
 # Task uuids whose summary could not be refreshed; they are not retried until restart.
 SUMMARY_REFRESH_GAVE_UP: set[str] = set()
@@ -113,6 +114,16 @@ def _adopted_view(document, task: dict | None):
         return document, None
 
 
+def _adopted_number(document, adopted) -> int | None:
+    """1-based displayed candidate number (``C<n>``, matching ``versions.mjs displayedCandidateOf``)
+    when an integer search result is adopted, else ``None``."""
+    if not isinstance(adopted, int) or isinstance(adopted, bool):
+        return None
+    from dara.server.api_router import displayed_number_of
+
+    return displayed_number_of(document, adopted)
+
+
 def compact_summary(document, runtime_s: float | None, task: dict | None = None) -> dict:
     """Return a small JSON-safe digest of a completed analysis document.
 
@@ -133,6 +144,7 @@ def compact_summary(document, runtime_s: float | None, task: dict | None = None)
     with display_formulas_scope(formulas):
         summary = _compact_summary(view, document, runtime_s)
     summary["adopted"] = adopted
+    summary["adopted_number"] = _adopted_number(document, adopted)
     summary["display_formulas"] = dict(formulas)
     return summary
 
@@ -243,7 +255,8 @@ def summary_is_current(summary, record: dict | None) -> bool:
         return False
     selection = ((record or {}).get("review") or {}).get("selection")
     if isinstance(selection, int) and not isinstance(selection, bool):
-        return summary.get("adopted") == selection
+        number = summary.get("adopted_number")
+        return summary.get("adopted") == selection and isinstance(number, int) and not isinstance(number, bool) and number >= 1
     if isinstance(selection, str) and selection.startswith("version:"):
         return summary.get("adopted") == selection  # a digest of the automatic fit is stale once a version is adopted
     return True

@@ -6,8 +6,24 @@ Only for local UI checks; the in-memory state disappears when the process exits.
 
 import copy
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+# Isolate every data, cache and update path under artifacts/workflow-qa before dara is imported,
+# so DaraServerSettings and cache helpers never create or open ~/.dara-server or ~/.dara.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+QA_DIRECTORY = REPO_ROOT / "artifacts" / "workflow-qa"
+QA_DATA_DIRECTORY = QA_DIRECTORY / "server-data"
+QA_DATA_DIRECTORY.mkdir(parents=True, exist_ok=True)
+os.environ["DARA_SERVER_MONTYDB_PATH"] = str(QA_DATA_DIRECTORY / "montydb")
+os.environ["DARA_COD_CACHE_DIR"] = str(QA_DATA_DIRECTORY / "cod-cache")
+os.environ["DARA_MP_CACHE_DIR"] = str(QA_DATA_DIRECTORY / "mp-cache")
+os.environ["DARA_STICK_CACHE_DIR"] = str(QA_DATA_DIRECTORY / "sticks-cache")
+os.environ["DARA_PEAK_CACHE_DIR"] = str(QA_DATA_DIRECTORY / "peak-cache")
+os.environ["DARA_SKIP_COD_WARMUP"] = "1"
+os.environ["DARA_TRACE_HINTS"] = "off"
+os.environ["DARA_UPDATE_FEED"] = str(QA_DATA_DIRECTORY / "no-update-feed.json")
 
 import numpy as np
 import pandas as pd
@@ -15,13 +31,28 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from monty.json import MontyEncoder
 
+from dara import instrument_profiles
 from dara.cif import Cif
 from dara.jobs import PhaseSearchMaker
 from dara.result import DiaResult, LstResult, PhaseResult, RefinementMetrics, RefinementResult
 from dara.schema import PhaseSearchDocument
-from dara.server import api_router, comparison_router, review_router, selected_refinement_router, worker
-from dara.server import candidate_comparison_router, instrument_router, task_control_router
-from dara import instrument_profiles
+from dara.server import (
+    annotations_router,
+    api_router,
+    candidate_comparison_router,
+    comparison_router,
+    identification_router,
+    instrument_router,
+    quick_refine,
+    review_router,
+    selected_refinement_router,
+    series_router,
+    task_control_router,
+    utils as server_utils,
+    versions,
+    versions_router,
+    worker,
+)
 from dara.xrd import XRDData
 
 
@@ -52,11 +83,20 @@ class MemoryStore:
 
     def update(self, docs, **kwargs):
         for doc in docs if isinstance(docs, list) else [docs]:
-            previous = next((row for row in self.rows if row['uuid'] == doc['uuid']), None)
+            previous = next(
+                (row for row in self.rows if row.get('uuid') == doc.get('uuid') and row.get('index') == doc.get('index')),
+                None,
+            )
             if previous is None:
                 self.rows.append(copy.deepcopy(doc))
             else:
                 previous.update(copy.deepcopy(doc))
+
+    def remove_docs(self, criteria=None):
+        self.rows[:] = [row for row in self.rows if not all(
+            row.get(key) in value['$in'] if isinstance(value, dict) and '$in' in value else row.get(key) == value
+            for key, value in (criteria or {}).items()
+        )]
 
 
 def encoded(value):
@@ -64,7 +104,7 @@ def encoded(value):
 
 
 def fixture(task_id):
-    cif = Cif.from_file(Path('tests/test_data/BiFeO3.cif'))
+    cif = Cif.from_file(REPO_ROOT / 'tests/test_data/BiFeO3.cif')
     cif.filename = 'BiFeO3_161_(qa_1)'
     x = np.linspace(10, 70, 1201)
     profile = sum(1000 * np.exp(-((x - position) / .18) ** 2) for position in [22, 32, 39, 46, 57])
@@ -107,7 +147,7 @@ def create_app():
     pairs = [fixture(1), fixture(2), fixture(3)]
     from monty.json import MontyDecoder
     document = MontyDecoder().process_decoded(pairs[2][1]['output'])
-    alternative = Cif.from_file(Path('tests/test_data/Bi2Fe4O9.cif'))
+    alternative = Cif.from_file(REPO_ROOT / 'tests/test_data/Bi2Fe4O9.cif')
     alternative.filename = 'Bi2Fe4O9_55_(qa_2)'
     fit = document.final_result.model_copy(deep=True)
     phase = next(iter(fit.lst_data.phases_results.values())).model_copy(deep=True)
@@ -123,17 +163,30 @@ def create_app():
     pairs[2][1]['output'] = encoded(document)
     jobs = MemoryStore([pair[0] for pair in pairs])
     results = MemoryStore([pair[1] for pair in pairs])
-    for module in [api_router, comparison_router, review_router, selected_refinement_router, worker, task_control_router]:
-        module.get_worker_store = lambda: jobs
-        module.get_result_store = lambda: results
+    versions_store = MemoryStore([])
+    for module in [
+        server_utils, api_router, comparison_router, review_router,
+        selected_refinement_router, worker, task_control_router,
+        quick_refine, annotations_router, identification_router, series_router,
+    ]:
+        if hasattr(module, 'get_worker_store'):
+            module.get_worker_store = lambda: jobs
+        if hasattr(module, 'get_result_store'):
+            module.get_result_store = lambda: results
+    for module in [server_utils, versions]:
+        module.get_versions_store = lambda: versions_store
     app = FastAPI()
-    qa_directory = Path('artifacts/workflow-qa').resolve()
-    instrument_profiles.registry_directory = lambda: qa_directory / 'profiles'
+    instrument_profiles.registry_directory = lambda: QA_DIRECTORY / 'profiles'
     instrument_router.registry_directory = instrument_profiles.registry_directory
-    task_control_router.task_directory = lambda uuid: qa_directory / 'checkpoints' / uuid
-    for module in [api_router, comparison_router, review_router, selected_refinement_router, candidate_comparison_router, task_control_router, instrument_router]:
+    task_control_router.task_directory = lambda uuid: QA_DIRECTORY / 'checkpoints' / uuid
+    for module in [
+        api_router, comparison_router, review_router, selected_refinement_router,
+        candidate_comparison_router, task_control_router, instrument_router, versions_router,
+    ]:
         app.include_router(module.router)
-    app.mount('', StaticFiles(directory='src/dara/server/ui/public', html=True))
+    # Read-only quick-jobs status so the workspace shows Parameters and Refine without enabling POST /quick-refine.
+    app.get('/api/task/{task_id}/quick-jobs')(quick_refine.task_quick_jobs)
+    app.mount('', StaticFiles(directory=str(REPO_ROOT / 'src/dara/server/ui/public'), html=True))
     return app
 
 

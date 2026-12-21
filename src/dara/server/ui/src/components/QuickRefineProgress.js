@@ -1,31 +1,35 @@
 import React from 'react';
 import { Alert, Button, Progress, Space, Tooltip, message } from 'antd';
-import { isMissingEndpoint, progressLabel, progressView } from './versions.mjs';
+import { CloseCircleFilled } from '@ant-design/icons';
+import { SERVER_ERROR, failureText, isMissingEndpoint, progressLabel, progressView } from './versions.mjs';
 
 export const API = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8001/api';
 export const NOT_AVAILABLE = 'Not available on this server version.';
 
-/** Error carrying the HTTP status so callers can hide features on 404/405. */
+/**
+ * Error carrying the HTTP status so callers can hide features on 404/405. Its message is the server's
+ * own sentence (`detail`), else `SERVER_ERROR`: the code is never part of what a page shows.
+ */
 export class ApiError extends Error {
   constructor(text, status) {
-    super(text);
+    super(text || SERVER_ERROR);
     this.status = status;
+    this.detail = text || '';
   }
   get missing() {
-    return isMissingEndpoint(this.status, this.message);
+    return isMissingEndpoint(this.status, this.detail);
   }
 }
 
-function detailText(body, status) {
+/** The server's sentence of an error answer, '' when it sent none. */
+function detailText(body) {
   const detail = body?.detail;
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail?.refusals) && detail.refusals.length) {
     return detail.refusals.map(item => item?.message).filter(Boolean).join(' '); // structure refinement rules (422)
   }
-  if (Array.isArray(detail)) {
-    return detail.map(item => (typeof item === 'string' ? item : item?.msg)).filter(Boolean).join('; ') || `Request failed (HTTP ${status}).`;
-  }
-  return `Request failed (HTTP ${status}).`;
+  if (Array.isArray(detail)) return detail.map(item => (typeof item === 'string' ? item : item?.msg)).filter(Boolean).join('; ');
+  return '';
 }
 
 /** `fetch` + JSON with `ApiError` on a non-2xx response. */
@@ -37,7 +41,7 @@ export async function requestJson(path, options = {}) {
   } catch (_) {
     // Not JSON (for example a proxy error page); the status is still reported.
   }
-  if (!response.ok) throw new ApiError(detailText(body, response.status), response.status);
+  if (!response.ok) throw new ApiError(detailText(body), response.status);
   return body;
 }
 
@@ -100,7 +104,8 @@ export function useQuickRefine(taskId, { onVersion } = {}) {
         if (error.status === 404 || failures + 1 >= MAX_POLL_ERRORS) {
           stopPolling();
           setJob({ job_id: jobId, status: 'failed', stage: 'Failed',
-            error: error.status === 404 ? 'The job is no longer known to the server.' : `Lost contact with the server: ${error.message}` });
+            error: error.status === 404 ? 'The job is no longer known to the server.'
+              : failureText(error, 'Lost contact with the server. Reload the page to follow the job.') });
         } else {
           poll(jobId, failures + 1);
         }
@@ -165,7 +170,7 @@ export function useQuickRefine(taskId, { onVersion } = {}) {
         setJob(null);
         message.warning(NOT_AVAILABLE);
       } else {
-        setJob({ status: 'failed', stage: 'Failed', error: error.message, label: body.label });
+        setJob({ status: 'failed', stage: 'Failed', error: failureText(error), label: body.label });
       }
       return null;
     }
@@ -180,7 +185,7 @@ export function useQuickRefine(taskId, { onVersion } = {}) {
       await postJson(`/quick-jobs/${id}/cancel`, {});
     } catch (error) {
       setJob(previous => (previous?.job_id === id ? { ...previous, cancelling: false } : previous));
-      message.error(error.message);
+      message.error(`Could not cancel the re-refinement: ${failureText(error)}`);
     }
   }, [job]);
 
@@ -189,8 +194,11 @@ export function useQuickRefine(taskId, { onVersion } = {}) {
   return { job, busy, available, start, cancel, dismiss };
 }
 
-/** Inline progress strip for the active quick job (not a modal): one time value per state. */
-export default function QuickRefineProgress({ job, onCancel, onDismiss, style }) {
+/**
+ * Inline progress strip for the active quick job (not a modal): one time value per state.
+ * `line`: one line of fixed height (class `dara-ws-status`), for a place that must not grow.
+ */
+export default function QuickRefineProgress({ job, onCancel, onDismiss, style, line = false }) {
   const [now, setNow] = React.useState(Date.now());
   const running = job && (job.status === 'starting' || ACTIVE.has(job.status));
   React.useEffect(() => {
@@ -199,6 +207,7 @@ export default function QuickRefineProgress({ job, onCancel, onDismiss, style })
     return () => clearInterval(handle);
   }, [running]);
   if (!job) return null;
+  if (line) return <ProgressLine job={job} now={now} onCancel={onCancel} onDismiss={onDismiss} />;
   if (job.status === 'failed') {
     return <Alert type="error" showIcon closable onClose={onDismiss} style={{ marginBottom: 12, ...style }}
       message={job.label ? `Re-refinement failed: ${job.label}` : 'Re-refinement failed'}
@@ -219,8 +228,37 @@ export default function QuickRefineProgress({ job, onCancel, onDismiss, style })
       <div style={{ width: 'min(520px, 60vw)' }}>
         {view.percent !== null
           ? <Progress percent={view.percent} size="small" status="active" showInfo={false} />
-          : <Progress percent={100} size="small" status="active" showInfo={false} strokeColor="#91caff" />}
+          : <Progress percent={100} size="small" status="active" showInfo={false} strokeColor="var(--dara-info-border)" />}
       </div>
       <Button size="small" onClick={onCancel} disabled={!job.job_id || job.cancelling} loading={Boolean(job.cancelling)}>Cancel</Button>
     </Space>} />;
+}
+
+/** The one-line form: what runs, its stage and time, a short bar and Cancel; a failure with its reason and Dismiss. */
+function ProgressLine({ job, now, onCancel, onDismiss }) {
+  if (job.status === 'failed') {
+    const title = job.label ? `Re-refinement failed: ${job.label}` : 'Re-refinement failed';
+    const reason = job.error || 'The server did not report a reason.';
+    return <div className="dara-ws-status is-failed" role="alert">
+      <CloseCircleFilled aria-hidden="true" className="dara-ws-status-icon" />
+      <Tooltip title={`${title}. ${reason}`}>
+        <span className="dara-ws-status-text"><strong>{title}.</strong> {reason}</span>
+      </Tooltip>
+      <Button size="small" onClick={onDismiss}>Dismiss</Button>
+    </div>;
+  }
+  const sinceReport = job.receivedAt ? Math.max(0, (now - job.receivedAt) / 1000) : 0;
+  const elapsed = Number(job.elapsed_s || 0) + (job.status === 'running' ? sinceReport : 0);
+  const view = progressView(job, elapsed);
+  const label = progressLabel(job.label) || 'Re-refining';
+  // Only the stage is a live region: the running time would be read out every half second.
+  return <div className="dara-ws-status">
+    <span className="dara-ws-status-text" title={label}><strong>{label}</strong></span>
+    <span className="dara-ws-status-stage" role="status">{job.cancelling ? 'Cancelling…' : view.stage}</span>
+    {view.time && !job.cancelling ? <span className="dara-num">{view.time}</span> : null}
+    {view.note && !job.cancelling ? <Tooltip title={view.basis}><span className="dara-ws-status-note">{view.note}</span></Tooltip> : null}
+    <Progress className="dara-ws-status-bar" percent={view.percent ?? 100} size="small" status="active" showInfo={false}
+      strokeColor={view.percent === null ? 'var(--dara-info-border)' : undefined} />
+    <Button size="small" onClick={onCancel} disabled={!job.job_id || job.cancelling} loading={Boolean(job.cancelling)}>Cancel</Button>
+  </div>;
 }

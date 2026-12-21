@@ -108,6 +108,7 @@ documentation = "https://CederGroupHub.github.io/dara/"
 
 [project.scripts]
 dara = "dara.cli:main"
+xrd = "dara.cli:main"
 
 
 [tool.coverage.run]

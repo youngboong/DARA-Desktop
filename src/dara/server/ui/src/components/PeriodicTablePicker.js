@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Button, Tag } from 'antd';
-import { StarFilled } from '@ant-design/icons';
+import { CloseOutlined } from '@ant-design/icons';
+import { pickerNeighbour } from './submitHelpers.mjs';
 
 // Standard IUPAC 18-column periodic table: [Z, symbol, name, row, col]
 // Lanthanides (57–71) sit in row 8 (cols 4–18); actinides (89–103) in row 9 (cols 4–18).
@@ -50,6 +51,15 @@ const ELEMENTS = [
   [98, 'Cf', 'Californium', 9, 13], [99, 'Es', 'Einsteinium', 9, 14], [100, 'Fm', 'Fermium', 9, 15],
   [101, 'Md', 'Mendelevium', 9, 16], [102, 'No', 'Nobelium', 9, 17], [103, 'Lr', 'Lawrencium', 9, 18],
 ];
+const CELLS = ELEMENTS.map(([, symbol, , row, col]) => [symbol, row, col]); // the geometry the arrow keys follow
+
+const elementBlock = (row, col) => {
+  if (row >= 8) return 'f';
+  if (col === 18) return 'noble';
+  if (col <= 2) return 's';
+  if (col <= 12) return 'd';
+  return 'p';
+};
 
 const PickerWrap = styled.div`
   width: ${props => (props.$compact ? '504px' : '564px')};
@@ -87,13 +97,13 @@ const PickerWrap = styled.div`
     border: 1px solid var(--dara-border-strong);
     background: var(--dara-surface);
   }
-  .dara-pt-dot.is-allowed {
-    background: var(--dara-accent-bg);
+  .dara-pt-dot.is-required {
+    background: var(--dara-accent);
     border-color: var(--dara-accent);
   }
-  .dara-pt-dot.is-required {
-    background: var(--dara-review-bg);
-    border: 1.5px solid var(--dara-review);
+  .dara-pt-dot.is-selected {
+    background: var(--dara-accent-bg);
+    border-color: var(--dara-accent);
   }
 
   .dara-pt-grid {
@@ -105,15 +115,16 @@ const PickerWrap = styled.div`
     grid-column: 1 / -1;
     height: 4px;
   }
+  /* Where the two rows below belong in the table. */
   .dara-pt-marker {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
-    color: var(--dara-text-hint);
     border: 1px dashed var(--dara-border);
     border-radius: var(--dara-radius);
     background: var(--dara-surface-sunken);
+    color: var(--dara-text-hint);
+    font-size: var(--dara-font-12);
   }
   .dara-pt-series-label {
     grid-column: 1 / 4;
@@ -121,13 +132,11 @@ const PickerWrap = styled.div`
     align-items: center;
     justify-content: flex-end;
     padding-right: 4px;
-    font-size: 10px;
     color: var(--dara-text-hint);
   }
   .dara-pt-cell {
     position: relative;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
     height: ${props => (props.$compact ? '26px' : '30px')};
@@ -136,54 +145,44 @@ const PickerWrap = styled.div`
     border-radius: var(--dara-radius);
     background: var(--dara-surface);
     color: var(--dara-text);
+    font-size: var(--dara-font-12);
+    font-weight: 600;
     cursor: pointer;
     line-height: 1;
-    transition: background-color 0.1s, border-color 0.1s;
+    transition: background-color 0.1s, border-color 0.1s, color 0.1s;
   }
+  .dara-pt-cell[data-block='s'] { background: #fbf5ee; }
+  .dara-pt-cell[data-block='p'] { background: #f3f7f2; }
+  .dara-pt-cell[data-block='d'] { background: #f3f5f8; }
+  .dara-pt-cell[data-block='f'] { background: #f7f4f8; }
+  .dara-pt-cell[data-block='noble'] { background: #f4f4f1; }
   .dara-pt-cell:hover {
     background: var(--dara-surface-sunken);
     border-color: var(--dara-border-strong);
   }
-  .dara-pt-cell .dara-pt-z {
-    font-size: 8px;
-    color: var(--dara-text-hint);
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
+  /* The focus ring reaches over the 2 px gap: it stays above the neighbouring cells. */
+  .dara-pt-cell:focus-visible {
+    z-index: 1;
   }
-  .dara-pt-cell .dara-pt-sym {
-    font-size: ${props => (props.$compact ? '10px' : '11px')};
-    font-weight: 500;
-    margin-top: 1px;
+  /* The three states differ by fill, also under the pointer right after a click. */
+  .dara-pt-cell.is-required {
+    background: var(--dara-accent);
+    border-color: var(--dara-accent);
+    color: var(--dara-surface);
   }
-  .dara-pt-cell.is-allowed {
+  .dara-pt-cell.is-required:hover {
+    background: var(--dara-accent-hover);
+    border-color: var(--dara-accent-hover);
+  }
+  .dara-pt-cell.is-selected {
     background: var(--dara-accent-bg);
     border-color: var(--dara-accent);
-    color: var(--dara-accent-hover);
-  }
-  .dara-pt-cell.is-allowed .dara-pt-z {
     color: var(--dara-accent);
   }
-  .dara-pt-cell.is-allowed .dara-pt-sym {
-    font-weight: 600;
-  }
-  .dara-pt-cell.is-required {
-    background: var(--dara-review-bg);
-    border: 1.5px solid var(--dara-review);
-    color: var(--dara-review);
-  }
-  .dara-pt-cell.is-required .dara-pt-z {
-    color: var(--dara-review);
-  }
-  .dara-pt-cell.is-required .dara-pt-sym {
-    font-weight: 700;
-  }
-  .dara-pt-star {
-    position: absolute;
-    top: 1px;
-    right: 1px;
-    font-size: 6px;
-    color: var(--dara-review);
-    pointer-events: none;
+  .dara-pt-cell.is-selected:hover {
+    background: var(--dara-accent-bg);
+    border-color: var(--dara-accent-hover);
+    color: var(--dara-accent-hover);
   }
 
   .dara-pt-footer {
@@ -209,15 +208,55 @@ const PickerWrap = styled.div`
     line-height: 18px;
     font-size: var(--dara-font-12);
   }
+  /* Chips look like the cells of their state. */
+  .dara-pt-chips .ant-tag.is-required {
+    border-color: var(--dara-accent);
+    background: var(--dara-accent);
+    color: var(--dara-surface);
+  }
+  .dara-pt-chips .ant-tag.is-selected {
+    border-color: var(--dara-accent);
+    background: var(--dara-accent-bg);
+    color: var(--dara-accent);
+  }
+  .dara-pt-chips .ant-tag-close-icon,
+  .dara-pt-chips .ant-tag-close-icon:hover {
+    color: inherit;
+  }
+  .dara-pt-chips .ant-tag-close-icon {
+    opacity: 0.8;
+  }
+  .dara-pt-chips .ant-tag-close-icon:hover {
+    opacity: 1;
+  }
   .dara-pt-empty {
     color: var(--dara-text-hint);
+  }
+  /* With actions (a picker that applies on a button): Clear at the left, the actions at the right. */
+  .dara-pt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .dara-pt-actions-end {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-left: auto;
   }
 `;
 
 /**
- * Compact 18-column periodic table with 3-state element filtering:
- * Excluded (off) -> Optional (allowed, blue tint) -> Required (must include, amber tint) -> Excluded.
- * When `showRequired` is false, toggles between Excluded and Optional.
+ * Compact 18-column periodic table. With `showRequired` a click cycles Off -> Selected -> Required
+ * -> Off (`allowed`: every selected element, `required`: those explicitly marked required); without it Off <-> On.
+ * The table is one tab stop: the arrow keys move between the cells. `open` (the popover it sits in is
+ * shown) moves the focus to the first selected element, else to H. `actions` (buttons of a picker that
+ * applies on a button, e.g. Cancel and Apply) go to the right of a row under the chips, Clear to its left.
  */
 export default function PeriodicTablePicker({
   allowed = [],
@@ -225,10 +264,23 @@ export default function PeriodicTablePicker({
   onChange,
   showRequired = true,
   compact = false,
+  open = false,
+  actions = null,
 }) {
   const requiredSet = new Set(showRequired ? (required || []) : []);
   const allowedList = Array.from(new Set([...(allowed || []), ...requiredSet]));
   const allowedSet = new Set(allowedList);
+  const grid = useRef(null);
+  const [active, setActive] = useState(null); // the cell that last had the focus: the table's tab stop
+  const first = ELEMENTS.find(([, symbol]) => allowedSet.has(symbol))?.[1] ?? 'H'; // in table order
+  const cellOf = symbol => grid.current?.querySelector(`[data-symbol="${symbol}"]`);
+  useEffect(() => {
+    if (!open) return undefined;
+    // A frame later: in this commit the popover is still hidden; it is not placed yet, so no scrolling to it.
+    const frame = requestAnimationFrame(() => cellOf(first)?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const emit = (nextAllowed, nextRequired) => {
     if (onChange) onChange({ allowed: nextAllowed, required: showRequired ? nextRequired : [] });
@@ -237,20 +289,23 @@ export default function PeriodicTablePicker({
   const toggle = symbol => {
     const isReq = requiredSet.has(symbol);
     const isAll = allowedSet.has(symbol);
-    if (!isAll && !isReq) {
-      // Off -> Allowed
-      emit([...allowedList, symbol], [...requiredSet]);
-    } else if (showRequired && isAll && !isReq) {
-      // Allowed -> Required (stays in allowed)
-      emit(allowedList, [...requiredSet, symbol]);
+    if (!isAll) {
+      emit([...allowedList, symbol], [...requiredSet]); // Off -> Selected (not required by default)
+    } else if (showRequired && !isReq) {
+      emit(allowedList, [...requiredSet, symbol]); // Selected -> Required
     } else {
-      // Required -> Off (or Allowed -> Off when showRequired is false)
-      emit(allowedList.filter(el => el !== symbol), [...requiredSet].filter(el => el !== symbol));
+      emit(allowedList.filter(el => el !== symbol), [...requiredSet].filter(el => el !== symbol)); // -> Off
     }
   };
 
   const remove = symbol => {
     emit(allowedList.filter(el => el !== symbol), [...requiredSet].filter(el => el !== symbol));
+  };
+
+  const toggleChipRequired = symbol => {
+    if (!showRequired) return;
+    if (requiredSet.has(symbol)) emit(allowedList, [...requiredSet].filter(el => el !== symbol));
+    else emit(allowedList, [...requiredSet, symbol]);
   };
 
   const clearAll = () => emit([], []);
@@ -260,38 +315,57 @@ export default function PeriodicTablePicker({
   return (
     <PickerWrap $compact={compact}>
       <div className="dara-pt-legend">
-        <span>{showRequired ? 'Click: Allowed → Required → Off' : 'Click: Allowed → Off'}</span>
+        <span>{showRequired ? 'Click: Select → Required → Off' : 'Click: On → Off'}</span>
         <span className="dara-pt-legend-items">
-          <span className="dara-pt-swatch"><i className="dara-pt-dot is-allowed" aria-hidden="true" />Allowed</span>
-          {showRequired ? (
-            <span className="dara-pt-swatch"><i className="dara-pt-dot is-required" aria-hidden="true" />Required</span>
-          ) : null}
+          {showRequired ? <>
+            <span className="dara-pt-swatch"><i className="dara-pt-dot is-selected" aria-hidden="true" />Selected</span>
+            <span className="dara-pt-swatch"><i className="dara-pt-dot is-required" aria-hidden="true" />Required: phase must contain it</span>
+            <span className="dara-pt-swatch"><i className="dara-pt-dot" aria-hidden="true" />Off</span>
+          </> : <span className="dara-pt-swatch"><i className="dara-pt-dot is-required" aria-hidden="true" />On</span>}
         </span>
       </div>
-      <div className="dara-pt-grid" role="group" aria-label="Periodic table element picker">
-        <div className="dara-pt-marker" style={{ gridRow: 6, gridColumn: 3 }} aria-hidden="true">57–71</div>
-        <div className="dara-pt-marker" style={{ gridRow: 7, gridColumn: 3 }} aria-hidden="true">89–103</div>
+      <div
+        className="dara-pt-grid"
+        role="group"
+        aria-label="Periodic table element picker"
+        ref={grid}
+        onKeyDown={event => {
+          const from = event.target.dataset.symbol;
+          if (!from || !event.key.startsWith('Arrow') || event.altKey || event.ctrlKey || event.metaKey) return;
+          event.preventDefault(); // the arrows move in the table, never the page
+          const next = pickerNeighbour(CELLS, from, event.key);
+          if (next) cellOf(next).focus();
+        }}
+      >
+        <div className="dara-pt-marker" style={{ gridRow: 6, gridColumn: 3 }} aria-hidden="true">*</div>
+        <div className="dara-pt-marker" style={{ gridRow: 7, gridColumn: 3 }} aria-hidden="true">**</div>
         <div className="dara-pt-spacer" style={{ gridRow: 8 }} aria-hidden="true" />
-        <div className="dara-pt-series-label" style={{ gridRow: 9 }} aria-hidden="true">La–Lu</div>
-        <div className="dara-pt-series-label" style={{ gridRow: 10 }} aria-hidden="true">Ac–Lr</div>
-        {ELEMENTS.map(([z, symbol, name, row, col]) => {
-          const isReq = requiredSet.has(symbol);
+        <div className="dara-pt-series-label" style={{ gridRow: 9 }} aria-hidden="true">* La–Lu</div>
+        <div className="dara-pt-series-label" style={{ gridRow: 10 }} aria-hidden="true">** Ac–Lr</div>
+        {ELEMENTS.map(([, symbol, name, row, col]) => {
           const isAll = allowedSet.has(symbol);
-          const state = isReq ? 'required' : isAll ? 'allowed' : 'off';
+          const isReq = showRequired && isAll && requiredSet.has(symbol);
+          const state = !isAll ? 'off' : isReq ? 'required' : showRequired ? 'selected' : 'on';
           return (
             <button
               key={symbol}
               type="button"
-              className={`dara-pt-cell${isReq ? ' is-required' : isAll ? ' is-allowed' : ''}`}
+              className={`dara-pt-cell${isReq || (!showRequired && isAll) ? ' is-required' : isAll ? ' is-selected' : ''}`}
               style={{ gridRow: gridRow(row), gridColumn: col }}
-              title={`${z} ${symbol} — ${name} (${state})`}
+              title={`${name} (${state})${isAll ? ' · Right-click to remove' : ''}`}
               aria-label={`${name} (${symbol}), ${state}`}
               aria-pressed={state !== 'off'}
+              data-symbol={symbol}
+              data-block={elementBlock(row, col)}
+              tabIndex={symbol === (active ?? first) ? 0 : -1}
+              onFocus={() => setActive(symbol)}
               onClick={() => toggle(symbol)}
+              onContextMenu={event => {
+                event.preventDefault();
+                if (isAll) remove(symbol);
+              }}
             >
-              {isReq ? <StarFilled className="dara-pt-star" aria-hidden="true" /> : null}
-              <span className="dara-pt-z">{z}</span>
-              <span className="dara-pt-sym">{symbol}</span>
+              {symbol}
             </button>
           );
         })}
@@ -299,21 +373,42 @@ export default function PeriodicTablePicker({
       <div className="dara-pt-footer">
         <div className="dara-pt-chips">
           {allowedList.length ? allowedList.map(symbol => {
-            const isReq = requiredSet.has(symbol);
+            const isReq = !showRequired || requiredSet.has(symbol);
             return (
               <Tag
                 key={symbol}
-                color={isReq ? 'gold' : 'blue'}
+                className={isReq ? 'is-required' : 'is-selected'}
+                role={showRequired ? 'button' : undefined}
+                tabIndex={showRequired ? 0 : undefined}
+                style={showRequired ? { cursor: 'pointer' } : undefined}
+                title={showRequired ? (isReq ? 'Click to mark selected (not required)' : 'Click to mark required') : undefined}
+                aria-label={showRequired ? `${symbol}, ${isReq ? 'required' : 'selected'}; activate to toggle` : undefined}
+                onClick={showRequired ? event => {
+                  if (event.target.closest?.('.ant-tag-close-icon')) return;
+                  toggleChipRequired(symbol);
+                } : undefined}
+                onKeyDown={showRequired ? event => {
+                  if (event.target.closest?.('.ant-tag-close-icon')) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    toggleChipRequired(symbol);
+                  }
+                } : undefined}
                 closable
-                onClose={event => { event.preventDefault(); remove(symbol); }}
+                closeIcon={<CloseOutlined aria-hidden="true" />}
+                onClose={event => { event.preventDefault(); event.stopPropagation(); remove(symbol); }}
               >
-                {isReq ? <><StarFilled style={{ fontSize: 9, marginRight: 3 }} />{symbol}</> : symbol}
+                {symbol}
               </Tag>
             );
           }) : <span className="dara-pt-empty">No elements selected</span>}
         </div>
-        <Button size="small" onClick={clearAll} disabled={!allowedList.length}>Clear</Button>
+        {actions ? null : <Button size="small" onClick={clearAll} disabled={!allowedList.length}>Clear</Button>}
       </div>
+      {actions ? <div className="dara-pt-actions">
+        <Button size="small" onClick={clearAll} disabled={!allowedList.length}>Clear</Button>
+        <span className="dara-pt-actions-end">{actions}</span>
+      </div> : null}
     </PickerWrap>
   );
 }

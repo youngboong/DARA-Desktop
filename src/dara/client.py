@@ -12,16 +12,19 @@ from collections.abc import Iterable
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 import yaml
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 SUPPORTED_PATTERN_EXTS = {
     ".xrdml",
     ".xy",
     ".xye",
     ".txt",
+    ".scn",
     ".csv",
     ".dat",
     ".asc",
@@ -295,6 +298,29 @@ def _extract_task_id(payload: dict[str, Any]) -> int:
     return int(task_id)
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _build_resilient_session(base_url: str) -> requests.Session:
+    session = requests.Session()
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=2,
+        status=3,
+        backoff_factor=0.5,
+        status_forcelist=(502, 503, 504),
+        allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    hostname = (urlparse(base_url).hostname or "").lower()
+    if hostname in _LOOPBACK_HOSTS:
+        session.trust_env = False
+    return session
+
+
 class DaraClient:
     """HTTP client for headless DARA server automation."""
 
@@ -304,11 +330,15 @@ class DaraClient:
         *,
         timeout: float = 60.0,
         session: requests.Session | None = None,
+        api_token: str | None = None,
     ) -> None:
         url = base_url if base_url is not None else os.environ.get("DARA_SERVER_URL", "http://127.0.0.1:8000")
         self.base_url = url.rstrip("/")
         self.timeout = timeout
-        self.session = session if session is not None else requests.Session()
+        self.session = session if session is not None else _build_resilient_session(self.base_url)
+        token = (api_token if api_token is not None else os.environ.get("DARA_API_TOKEN") or "").strip()
+        if token and hasattr(self.session, "headers"):
+            self.session.headers["Authorization"] = f"Bearer {token}"
 
     def _url(self, path: str) -> str:
         return f"{self.base_url}{path}"
@@ -349,6 +379,18 @@ class DaraClient:
             return payload["tasks"]
         return payload
 
+    def profiles(self) -> dict[str, Any]:
+        """List available instrument profiles (`GET /api/instrument-profiles`)."""
+        resp = self.session.get(self._url("/api/instrument-profiles"), timeout=self.timeout)
+        resp.raise_for_status()
+        return resp.json()
+
+    def cancel(self, task_id: int) -> dict[str, Any]:
+        """Request cancellation of a queued or running task (`POST /api/task/{task_id}/cancel`)."""
+        resp = self.session.post(self._url(f"/api/task/{int(task_id)}/cancel"), timeout=self.timeout)
+        resp.raise_for_status()
+        return resp.json()
+
     def wait(
         self,
         task_id: int,
@@ -356,11 +398,25 @@ class DaraClient:
         poll_interval: float = 1.5,
         max_wait: float = 1800.0,
         follow_escalation: bool = False,
+        max_consecutive_errors: int = 5,
     ) -> dict[str, Any]:
         """Poll `summary(task_id)` until terminal status, optionally following Rietveld escalation."""
         deadline = time.monotonic() + max_wait
+        consecutive_errors = 0
         while True:
-            result = self.summary(task_id)
+            try:
+                result = self.summary(task_id)
+                consecutive_errors = 0
+            except requests.RequestException as exc:
+                status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                if isinstance(status_code, int) and 400 <= status_code < 500:
+                    raise
+                consecutive_errors += 1
+                remaining = deadline - time.monotonic()
+                if consecutive_errors > max_consecutive_errors or remaining <= 0:
+                    raise
+                time.sleep(min(poll_interval * consecutive_errors, remaining))
+                continue
             status = str(result.get("status") or "").upper()
             if status in TERMINAL_STATUSES:
                 if follow_escalation and status == "COMPLETED":
@@ -374,6 +430,7 @@ class DaraClient:
                                 poll_interval=poll_interval,
                                 max_wait=remaining,
                                 follow_escalation=False,
+                                max_consecutive_errors=max_consecutive_errors,
                             )
                         )
                         escalated["source_identification_id"] = int(task_id)
@@ -408,6 +465,10 @@ class DaraClient:
         escalate_to_rietveld: bool | None = None,
         external_id: str | None = None,
         idempotency_key: str | None = None,
+        use_cod: bool | None = None,
+        use_mp: bool | None = None,
+        mp_e_hull_cutoff: float | None = None,
+        max_mp_structures: int | None = None,
         confirm_wavelength: bool = False,
         wait: bool = True,
         follow_escalation: bool = False,
@@ -431,6 +492,10 @@ class DaraClient:
                 "target_purity_pct": target_purity_pct,
                 "auto_adopt_high": auto_adopt_high,
                 "escalate_to_rietveld": escalate_to_rietveld,
+                "use_cod": use_cod,
+                "use_mp": use_mp,
+                "mp_e_hull_cutoff": mp_e_hull_cutoff,
+                "max_mp_structures": max_mp_structures,
             },
         )
         form: dict[str, str] = {
@@ -519,6 +584,8 @@ class DaraClient:
         use_mp: bool | None = None,
         mp_e_hull_cutoff: float | None = None,
         max_mp_structures: int | None = None,
+        additional_cifs: Iterable[str | Path] | None = None,
+        internal_standard: dict[str, Any] | None = None,
         confirm_wavelength: bool = False,
         wait: bool = True,
         poll_interval: float = 2.0,
@@ -590,15 +657,37 @@ class DaraClient:
         for num_key in ("mp_e_hull_cutoff", "max_mp_structures"):
             if merged.get(num_key) is not None:
                 form[num_key] = str(merged[num_key])
+        if internal_standard is not None:
+            form["internal_standard"] = json.dumps(internal_standard)
 
         path = Path(pattern_path)
-        with path.open("rb") as fh:
-            resp = self.session.post(
-                self._url("/api/submit"),
-                data=form,
-                files={"pattern_file": (path.name, fh, "application/octet-stream")},
-                timeout=self.timeout,
-            )
+        cif_paths = [Path(c) for c in (additional_cifs or ())]
+        if cif_paths:
+            with ExitStack() as stack:
+                files: Any = [
+                    ("pattern_file", (path.name, stack.enter_context(path.open("rb")), "application/octet-stream"))
+                ]
+                for cif_path in cif_paths:
+                    files.append(
+                        (
+                            "additional_phases",
+                            (cif_path.name, stack.enter_context(cif_path.open("rb")), "application/octet-stream"),
+                        )
+                    )
+                resp = self.session.post(
+                    self._url("/api/submit"),
+                    data=form,
+                    files=files,
+                    timeout=self.timeout,
+                )
+        else:
+            with path.open("rb") as fh:
+                resp = self.session.post(
+                    self._url("/api/submit"),
+                    data=form,
+                    files={"pattern_file": (path.name, fh, "application/octet-stream")},
+                    timeout=self.timeout,
+                )
         resp.raise_for_status()
         submission = resp.json()
         if not wait:
@@ -617,6 +706,7 @@ class DaraClient:
         sequential: bool | None = None,
         sequential_fallback: bool | None = None,
         series_name: str | None = None,
+        per_file_chemistry: bool = False,
         user: str | None = None,
         wait: bool = True,
         follow_escalation: bool = False,
@@ -683,6 +773,10 @@ class DaraClient:
             for bool_key in ("auto_adopt_high", "use_cod", "use_mp"):
                 if merged.get(bool_key) is not None:
                     form[bool_key] = _bool_str(bool(merged[bool_key]))
+            if per_file_chemistry:
+                form["per_file_chemistry"] = "true"
+            if kwargs.get("external_id") is not None:
+                form["external_id"] = str(kwargs["external_id"])
 
             with ExitStack() as stack:
                 files = [
@@ -739,6 +833,10 @@ class DaraClient:
                 "escalate_to_rietveld",
                 "external_id",
                 "idempotency_key",
+                "use_cod",
+                "use_mp",
+                "mp_e_hull_cutoff",
+                "max_mp_structures",
                 "confirm_wavelength",
             }
             submit_extra_keys = {
@@ -759,22 +857,37 @@ class DaraClient:
                 "use_mp",
                 "mp_e_hull_cutoff",
                 "max_mp_structures",
+                "additional_cifs",
+                "internal_standard",
                 "confirm_wavelength",
             }
-            for pattern_path in paths:
+            base_idem = kwargs.get("idempotency_key")
+            for idx, pattern_path in enumerate(paths):
+                per_recipe = dict(merged)
+                if per_file_chemistry:
+                    from dara.filename_chemistry import suggest_filename_chemistry
+
+                    chem = suggest_filename_chemistry(pattern_path.name)
+                    if chem.get("elements"):
+                        per_recipe["elements"] = list(chem["elements"])
+                        per_recipe["precursors"] = list(chem.get("formulas") or [])
                 if eff_mode == "identification":
                     extra = {k: v for k, v in kwargs.items() if k in ident_extra_keys}
+                    if base_idem and len(paths) > 1:
+                        extra["idempotency_key"] = f"{base_idem}:{idx + 1}:{pattern_path.name}"
                     sub = self.identify(
                         pattern_path,
-                        recipe=merged,
+                        recipe=per_recipe,
                         wait=False,
                         **extra,
                     )
                 else:
                     extra = {k: v for k, v in kwargs.items() if k in submit_extra_keys}
+                    if base_idem and len(paths) > 1:
+                        extra["idempotency_key"] = f"{base_idem}:{idx + 1}:{pattern_path.name}"
                     sub = self.submit(
                         pattern_path,
-                        recipe=merged,
+                        recipe=per_recipe,
                         mode=eff_mode,
                         wait=False,
                         **extra,

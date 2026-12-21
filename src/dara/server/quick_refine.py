@@ -96,7 +96,7 @@ FAST_ORIGINS = ("add_hint", "add_peak_search")
 ADDED_PHASE_LATTICE_RANGE = "fixed"
 _FIXED_KEYS = ("A", "B", "C", "ALPHA", "BETA", "GAMMA", "k1", "k2", "B1")
 
-_STAGES = ("Queued", "Preparing inputs", "BGMN refinement", "Peak diagnostics", "Storing version", "Done")
+_STAGES = ("Queued", "Preparing inputs", "Refining", "Peak diagnostics", "Storing version", "Done")
 _ACTIVE = ("queued", "running")
 
 
@@ -227,6 +227,7 @@ class QuickRefineRequest(BaseModel):
     le_bail: dict[Annotated[str, Field(min_length=1, max_length=200)], StrictBool] | None = Field(
         default=None, max_length=MAX_PHASES
     )
+    refine_mode: Literal["auto", "fast", "full"] = "auto"
 
     @field_validator("base")
     @classmethod
@@ -1162,7 +1163,11 @@ async def check_structure_request(record: dict, request: QuickRefineRequest, sel
 
 # --------------------------------------------------------------------------- fast Add phase
 def is_fast(request: QuickRefineRequest) -> bool:
-    """Adding phases runs the quick check (base phases fixed, short iteration cap)."""
+    """Whether to run the quick check (base phases fixed, short iteration cap)."""
+    if request.refine_mode == "full":
+        return False
+    if request.refine_mode == "fast":
+        return bool(request.phases) and not request.remove
     return request.origin in FAST_ORIGINS and bool(request.phases) and not request.remove
 
 
@@ -1396,7 +1401,7 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
             if eps2 is not None:
                 run_kwargs["refinement_params"]["eps2"] = eps2
         run_kwargs["refinement_params"]["itmax"] = FAST_ADD_ITMAX
-    _update(job, stage="BGMN refinement")
+    _update(job, stage="Refining")
     t_bgmn = time.monotonic()
     try:
         result = do_refinement(
@@ -1503,9 +1508,12 @@ def background_record(request: QuickRefineRequest, base_version: dict | None,
     anchors = refinement_params.get("background_anchors")
     excluded = refinement_params.get("excluded_ranges") or []
     if anchors is not None:
+        from dara.export.pattern_data import measured_frame
+
         data = getattr(result, "plot_data", None)
-        scale, constant = (
-            background_curve.fitted_scale(data.x, data.y_bkg, anchors) if data is not None else (None, None)
+        scale, constant = (  # the fitted background in measured units, as the anchors were drawn (not the .dia's)
+            background_curve.fitted_scale(data.x, measured_frame(data)[2], anchors)
+            if data is not None else (None, None)
         )
         return {"degree": None, "excluded_ranges": excluded,
                 **background_curve.record(anchors, scale, constant)}
@@ -1851,7 +1859,7 @@ def task_profile_fits(task_uuid: str, two_theta, observed, background, positions
         return results
 
 
-RIR_VERSION = "2"  # bump when dara.rir changes its results
+RIR_VERSION = "4"  # bump when dara.rir changes its results
 
 
 def task_rir(task_uuid: str, structures: dict, observed: list[dict], reflections: list[dict], wavelength,

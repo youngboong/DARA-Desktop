@@ -316,7 +316,7 @@ def test_report_and_figure_accept_sel(monkeypatch, api):
     figure = _call(review_router.download_figure(7, "svg", None, False, 600, 170, "version:2"))
     assert figure.body == b"<svg/>" and captured["rwp"] == 3.0
     assert captured["excluded_ranges"] == [[18.0, 19.0]]
-    assert "figure_170mm_version_2.svg" in figure.headers["content-disposition"]
+    assert "figure_170mm_nolabels_version_2.svg" in figure.headers["content-disposition"]
 
 
 def test_report_defaults_to_the_adopted_version(monkeypatch, api):
@@ -622,3 +622,24 @@ def test_versions_and_compare_sides_carry_space_group_symbols():
     lite = versions_router._lite(0, {}, {"weight_percent": {"Fe2O3_167_(cod_3)-0": 10.0, "odd name": 5.0}})
     assert lite["phase_symbols"] == {"Fe2O3_167_(cod_3)-0": "R-3c"}
     assert versions_router.phase_symbols(None, ["X_999_(cod_1)-0"]) == {}
+
+
+def test_a_stored_version_gets_the_mass_balance_of_its_own_weights_with_its_tolerance(monkeypatch):
+    """A version stored before the tolerance existed is judged again (older confidence schema): its
+    fresh summary's mass-balance block, built from the version's weights, replaces the stored one."""
+    from collections import OrderedDict
+
+    from dara.server import confidence
+
+    fresh_block = {"status": "evaluated", "level": "ok", "max_deviation": 0.0771, "deviation_sigma": 0.0047,
+                   "thresholds": {"ok_max": 0.1, "warning_min": 0.2}, "tolerance": 0.1094}
+    monkeypatch.setattr(api_router, "_VERSION_ENRICHED", OrderedDict())
+    monkeypatch.setattr(versions, "renumber_version_confidence", lambda document, summary: summary)
+    monkeypatch.setattr(versions, "load_version", lambda uuid, number: {"version": number})
+    monkeypatch.setattr(versions, "build_version_summary", lambda task, document, record: {
+        "phase_details": {"P": {}}, "confidence": {"schema": confidence.SCHEMA}, "mass_balance": fresh_block})
+    stored = {"rwp": 10.62, "phase_details": {"P": {}}, "confidence": {"schema": confidence.SCHEMA - 1},
+              "mass_balance": {key: value for key, value in fresh_block.items() if key != "tolerance"}}
+    out = api_router.enrich_version_summary({"uuid": "t"}, None, {"version": 2}, stored)
+    assert out["mass_balance"] == fresh_block and out["rwp"] == 10.62
+    assert "tolerance" not in stored["mass_balance"]  # the stored record is not changed

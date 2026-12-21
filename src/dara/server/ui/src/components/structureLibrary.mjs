@@ -1,17 +1,12 @@
 // Pure helpers of the structure library modal. No React, no fetch: tested with node.
+import { checkElements } from './submitHelpers.mjs';
 
 const PHASES = { select: 'Selecting structures', cod: 'COD structures', mp: 'Materials Project structures',
   sticks: 'Simulating reflections', done: 'Finished', cancelled: 'Stopped', error: 'Error' };
 
-/** Element symbols from free text ("li, Fe O") with a leading capital, unique, in input order. */
+/** Element symbols from free text ("li, Fe O"), validated via ``checkElements``. */
 export function parseElements(text) {
-  const seen = [];
-  for (const raw of String(text || '').split(/[\s,;]+/)) {
-    if (!/^[A-Za-z]{1,2}$/.test(raw)) continue;
-    const symbol = raw[0].toUpperCase() + raw.slice(1).toLowerCase();
-    if (!seen.includes(symbol)) seen.push(symbol);
-  }
-  return seen;
+  return checkElements(text).symbols;
 }
 
 /** "1.2 GB" / "340 MB" from megabytes. */

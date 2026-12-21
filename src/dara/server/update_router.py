@@ -177,8 +177,11 @@ def check(refresh: bool = False) -> dict:
     try:
         result = parse_release(_read_feed(), current_version())
     except HTTPError as error:
-        # 404: the repository has no published release yet.
-        result = _empty(None if error.code == 404 else f"Could not check for updates (HTTP {error.code})")
+        # 404: the repository has no published release yet. Another code (a rate limit, a server
+        # error) goes to the log; the dialog says what to do.
+        if error.code != 404:
+            logger.info("Update check failed: HTTP %s", error.code)
+        result = _empty(None if error.code == 404 else "Could not check for updates. Try again later.")
     except Exception as error:
         logger.info("Update check failed: %s", error)
         result = _empty("Could not check for updates. Check the internet connection.")
@@ -264,7 +267,7 @@ def get_update(refresh: bool = False):
 
 
 @router.post("/update/install")
-async def install_update(force: bool = False):
+async def install_update(force: bool = False, refresh: bool = False):
     """Download, verify and install the newest release (DARA closes and reopens)."""
     if not is_packaged():
         raise HTTPException(409, "Only the installed DARA desktop app can update itself. Install the new version with its installer.")
@@ -273,7 +276,7 @@ async def install_update(force: bool = False):
         # "force": the page offers "Update anyway" (POST again with force=1).
         raise HTTPException(409, {"message": "Analyses are running or waiting in the queue. Updating now stops them; "
                                              "they are marked as failed and can be run again later.", "force": True})
-    release = await run_in_threadpool(check)
+    release = await (run_in_threadpool(check, True) if refresh else run_in_threadpool(check))
     if not release["available"]:
         raise HTTPException(409, release["error"] or f"DARA {current_version()} is up to date.")
     with _lock:

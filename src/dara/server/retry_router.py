@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
+from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException
 from monty.json import MontyDecoder
@@ -10,17 +12,15 @@ from pydantic import BaseModel, ConfigDict
 
 from dara.selected_refinement import SelectedPhaseRefinementMaker
 from dara.server.api_router import _rerun_settings, _saved_task_input, build_submission_job
-from dara.server.failure_summary import REMEDY_LABELS, remedy_changes, summarize_failure
+from dara.server.failure_summary import REMEDY_LABELS, effective_changes, summarize_failure
 from dara.server.worker import add_job_to_queue
 
 logger = logging.getLogger("dara.server.retry")
 
 router = APIRouter(prefix="/api")
 
-# Limits enforced by ``build_submission_job``; a remedy never asks for more than it accepts.
-SCREENING_TIMEOUT_RANGE_S = (60.0, 1200.0)
-ANALYSIS_MINUTES_RANGE = (5.0, 720.0)
-LEGACY_SCREENING_TIMEOUT_S = 1200.0  # what ``screening_timeout_s=None`` means (see dara.jobs)
+# ``_rerun_settings`` reads the pattern only for its 2θ span, which no remedy uses.
+_NO_PATTERN = SimpleNamespace(angles=())
 
 
 class RetryRequest(BaseModel):
@@ -35,24 +35,22 @@ def _is_selected_phase(record: dict, kwargs: dict) -> bool:
     )
 
 
-def _clamp(changes: dict) -> dict:
-    out = dict(changes)
-    if "screening_timeout_s" in out:
-        lo, hi = SCREENING_TIMEOUT_RANGE_S
-        out["screening_timeout_s"] = float(min(hi, max(lo, out["screening_timeout_s"])))
-    if "max_analysis_minutes" in out:
-        lo, hi = ANALYSIS_MINUTES_RANGE
-        out["max_analysis_minutes"] = float(min(hi, max(lo, out["max_analysis_minutes"])))
-    return out
+def _remedy_input(rerun: dict) -> dict:
+    return {**rerun["settings"], "_additional_cif_count": rerun["additional_cif_count"]}
 
 
-def _effective(key: str, value):
-    """Value a setting has in effect: ``None`` timeout = legacy 1200 s, ``None`` minutes = no limit."""
-    if key == "screening_timeout_s":
-        return LEGACY_SCREENING_TIMEOUT_S if value is None else float(value)
-    if key == "max_analysis_minutes":
-        return None if value is None else float(value)
-    return value
+def remedy_settings(record: dict) -> dict | None:
+    """Settings a retry of the stored task ``record`` reruns with (the input of
+    ``failure_summary.effective_changes``), or ``None`` when no remedy applies (a selected-phase
+    refinement, or settings that cannot be read). Pass them to ``summarize_failure``."""
+    try:
+        kwargs = deepcopy((record.get("job") or {}).get("function_kwargs") or {})
+        if _is_selected_phase(record, kwargs):
+            return None
+        return _remedy_input(_rerun_settings(record, kwargs, _NO_PATTERN))
+    except Exception:  # noqa: BLE001 - the failure is then shown without a remedy
+        logger.info("Settings of task %s unreadable for a remedy", record.get("index"), exc_info=True)
+        return None
 
 
 def _plan(task_id: int) -> dict:
@@ -64,28 +62,16 @@ def _plan(task_id: int) -> dict:
     code = summary["code"] if summary else None
     plan = {
         "record": record, "kwargs": kwargs, "pattern": pattern, "status": status,
-        "selected": selected, "code": code,
-        "label": REMEDY_LABELS.get(code) if code else None,
+        "selected": selected, "code": code, "label": None,
         "changes": None, "rerun": None, "settings": None,
     }
     if selected:
         return plan
     rerun = _rerun_settings(record, kwargs, pattern)
-    settings = dict(rerun["settings"])
-    plan["rerun"], plan["settings"] = rerun, settings
-    if code:
-        changes = remedy_changes(code, {**settings, "_additional_cif_count": rerun["additional_cif_count"]})
-        if changes:
-            changes = _clamp(changes)
-            # Changes that equal the saved setting would not alter the run.
-            # (``None`` means the legacy 1200 s / no limit, so compare effective values.)
-            changes = {
-                key: value for key, value in changes.items()
-                if _effective(key, settings.get(key)) != _effective(key, value)
-            }
-        plan["changes"] = changes or None
-    if plan["changes"] is None:
-        plan["label"] = None
+    plan["rerun"], plan["settings"] = rerun, dict(rerun["settings"])
+    plan["changes"] = effective_changes(code, _remedy_input(rerun))
+    if plan["changes"] is not None:
+        plan["label"] = REMEDY_LABELS[code]
     return plan
 
 

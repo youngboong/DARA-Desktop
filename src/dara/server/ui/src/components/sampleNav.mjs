@@ -34,9 +34,18 @@ export function listContext(search, id) {
   };
 }
 
-/** Breadcrumb target: the Results view the task was opened from. */
+/** Breadcrumb target: the Results view the task was opened from (without the comparison it went through). */
 export function resultsHref(context) {
-  return context?.back ? `/results?${context.back}` : '/results';
+  const params = new URLSearchParams(context?.back || '');
+  params.delete('compare');
+  const back = params.toString();
+  return back ? `/results?${back}` : '/results';
+}
+
+/** The comparison a task was opened from (`back` carries `compare=<its query>`), or null. */
+export function compareHref(context) {
+  const query = new URLSearchParams(context?.back || '').get('compare');
+  return query ? `/compare/?${query}` : null;
 }
 
 /** Address of task `id` that keeps the list and the way back (no open fit). */

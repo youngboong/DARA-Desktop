@@ -1,7 +1,7 @@
 /**
  * "Advanced analysis tools": one per-browser preference (off by default) that shows the
- * specialist tools (size / strain, unit cell, RIR, Le Bail, instrument FWHM curve). The default
- * screens keep what analysts use on most patterns.
+ * specialist tools (Peaks size/strain and cell views, RIR table, Le Bail, structure refinement,
+ * instrument FWHM curve). The default screens keep what analysts use on most patterns.
  */
 
 export const ADVANCED_KEY = 'dara-advanced-tools';

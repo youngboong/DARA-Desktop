@@ -804,7 +804,8 @@ class MaterialsProjectDatabase(StructureDatabase):
         exclude_gases: bool = True,
     ):
         """Get stable MP structures matching one of the requested formulas."""
-        canonical = sorted({Composition(f).reduced_formula for f in formulas})
+        # "MmO" (no element Mm) makes Materials Project match the whole list by pattern (any AB compound).
+        canonical = sorted({c.reduced_formula for c in map(Composition, formulas) if c.valid})
         if not canonical:
             return []
         docs = self._query(
@@ -812,6 +813,7 @@ class MaterialsProjectDatabase(StructureDatabase):
             e_hull_filter=e_hull_filter,
             max_structures=max(self.max_structures, 20 * len(canonical)),
         )
+        docs = [doc for doc in docs if self._doc_value(doc, "structure").composition.reduced_formula in canonical]
         # Formulas the user named are kept even when they are molecular organics.
         return self._write_documents(docs, copy_files, dest_dir, exclude_gases, exclude_organics=False)
 

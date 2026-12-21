@@ -58,6 +58,35 @@ def test_invalid_inputs_raise_400(pattern):
     with pytest.raises(HTTPException) as info:
         _build(pattern, instrument_profile="NoSuchProfile")
     assert info.value.status_code == 400 and "Unknown instrument profile" in str(info.value.detail)
+    with pytest.raises(HTTPException) as info:  # the page calls the mode "Reaction check"
+        _build(pattern, analysis_mode="reaction", elements=[], precursor_formulas=["Bi2O3", "Fe2O3"])
+    assert (info.value.status_code, info.value.detail) == (400, "Reaction check requires Materials Project.")
+
+
+def test_a_symbol_that_is_not_an_element_is_refused_by_name(pattern):
+    # "MmO" (m next to n): pymatgen reads Mm as a dummy species and Materials Project answers with any AB compound
+    for entries in (["MnCr2O4", "MmO"], ["2 MmO", "TiO2"], ["MmO:0.2g", "TiO2:0.1g"]):
+        with pytest.raises(HTTPException) as info:
+            _build(pattern, analysis_mode="known_mixture", elements=[], precursor_formulas=entries)
+        assert (info.value.status_code, info.value.detail) == (400, "MmO: Mm is not an element.")
+    for entry, detail in (
+        ("TuO2", "TuO2: Tu is not an element."),
+        ("cr2o3", "cr2o3: cr is not an element."),
+        ("TiO2(", "TiO2(: not a chemical formula."),
+    ):
+        with pytest.raises(HTTPException) as info:
+            _build(pattern, analysis_mode="known_mixture", elements=[], precursor_formulas=[entry])
+        assert (info.value.status_code, info.value.detail) == (400, detail)
+    job = _build(pattern, analysis_mode="known_mixture", elements=[], precursor_formulas=["2 Bi2O3", "La(OH)3:0.2g"])
+    assert job.function_kwargs["precursors"] == ["Bi2O3", "La(OH)3"]
+
+
+def test_required_elements_do_not_replace_the_elements_of_the_formulas(pattern):
+    job = _build(pattern, elements=[], precursor_formulas=["Bi2O3", "Fe2O3"], must_elements=["Bi"])
+    assert job.function_kwargs["elements"] == ["Bi", "Fe", "O"]  # was ["Bi"]: the search lost Fe and O
+    assert job.metadata["submission_settings"]["must_elements"] == ["Bi"]
+    wider = _build(pattern, elements=[], precursor_formulas=["Bi2O3"], must_elements=["Fe"])
+    assert wider.function_kwargs["elements"] == ["Bi", "Fe", "O"]
 
 
 def test_library_cifs_are_appended_and_unknown_ids_rejected(pattern, monkeypatch):
@@ -297,3 +326,56 @@ def test_summarize_document_adds_search_cautions_to_the_final_result_only(monkey
     assert not {"search_incomplete", "prefilter_applied", "screening_timed_out"} & {
         c["code"] for c in clean["final_result"]["cautions"]}
     fc.clear_lattice_flag_cache()
+
+
+def test_instrument_profiles_exposes_default_user_and_submit_resolves_user(tmp_path, monkeypatch):
+    import inspect
+    import io
+    from fastapi import UploadFile
+
+    sig = inspect.signature(api_router.submit)
+    assert sig.parameters["user"].default == ""
+
+    monkeypatch.setattr(api_router, "default_user", lambda: "desktop-user")
+    monkeypatch.setattr(api_router, "resolve_user", lambda u: (u or "").strip() or "desktop-user")
+    profiles = asyncio.run(api_router.instrument_profiles())
+    assert profiles["default_user"] == "desktop-user"
+
+    queued = []
+    monkeypatch.setattr(api_router, "_wavelength_mismatch", lambda *a: None)
+    monkeypatch.setattr(api_router, "load_pattern", lambda path: SimpleNamespace(name=path.name))
+    monkeypatch.setattr(api_router, "build_submission_job", lambda pat, name, **kw: SimpleNamespace(name=name, uuid="u-1", metadata={}))
+    monkeypatch.setattr(api_router, "add_job_to_queue", lambda job, user: queued.append(user) or 42)
+
+    upload = UploadFile(file=io.BytesIO(b"20 1\n30 2\n"), filename="test.xy")
+    res = asyncio.run(api_router.submit(pattern_file=upload, analysis_mode="elemental", elements='["Zn","O"]', use_mp=False))
+    assert res["wf_id"] == 42 and queued == ["desktop-user"]
+
+    upload2 = UploadFile(file=io.BytesIO(b"20 1\n30 2\n"), filename="test2.xy")
+    res2 = asyncio.run(api_router.submit(user="  alice ", pattern_file=upload2, analysis_mode="elemental", elements='["Zn","O"]', use_mp=False))
+    assert res2["wf_id"] == 42 and queued == ["desktop-user", "alice"]
+
+
+def test_delete_task_record_cleans_stores_and_checkpoints(tmp_path, monkeypatch):
+    from uuid import uuid4
+    from dara.server import worker
+    from dara.server.task_control_router import task_directory
+
+    monkeypatch.setenv("DARA_SERVER_MONTYDB_PATH", str(tmp_path / "montydb"))
+    uid = str(uuid4())
+    task_id = worker.add_task_record({"uuid": uid, "status": "COMPLETED", "job": {"name": "a.xy"}})
+    with api_router.get_result_store() as results:
+        results.update({"uuid": uid, "index": 1, "output": {"rwp": 4.5}})
+    cdir = task_directory(uid)
+    cdir.mkdir(parents=True, exist_ok=True)
+    (cdir / "progress.json").write_text("{}", encoding="utf-8")
+
+    with pytest.raises(HTTPException) as missing:
+        api_router.delete_task_record(999999)
+    assert missing.value.status_code == 404
+
+    api_router.delete_task_record(task_id)
+    with api_router.get_worker_store() as jobs, api_router.get_result_store() as results:
+        assert jobs.query_one({"index": task_id}) is None
+        assert results.query_one({"uuid": uid}) is None
+    assert not cdir.exists()

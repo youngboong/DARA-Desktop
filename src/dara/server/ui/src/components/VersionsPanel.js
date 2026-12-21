@@ -5,7 +5,9 @@ import { EXPORT_FORMATS, exportHref } from './confidence.mjs';
 import { downloadReport } from './ResultWorkflows';
 import { API, NOT_AVAILABLE, requestJson } from './QuickRefineProgress';
 import ChemicalFormula from './ChemicalFormula';
-import { BASELINE_LABEL, QUICK_CHECK_HINT, REFINE_ALL_FIRST, comparisonBase, phaseLabels, phaseRecordLine, rememberDisplayFormulas, sameFitAs, versionLabel } from './versions.mjs';
+import { fileLink, menuChoice } from './ConfidenceViews';
+import { figureHkl } from './FigureExportDialog';
+import { BASELINE_LABEL, QUICK_CHECK_HINT, REFINE_ALL_FIRST, comparisonBase, failureText, phaseLabels, phaseRecordLine, rememberDisplayFormulas, sameFitAs, versionLabel } from './versions.mjs';
 
 const { Text } = Typography;
 
@@ -23,8 +25,6 @@ const AUTOMATIC_ORIGIN_BY_MODE = {
 };
 
 export const VERSIONS_POLL_MS = 15000;
-
-const savedHkl = () => { try { return window.localStorage.getItem('dara-figure-hkl') === '1'; } catch (e) { return false; } };
 
 /**
  * Versions of one task. `available` is false when the server has no versions endpoint (404/405).
@@ -52,7 +52,7 @@ export function useVersions(taskId, { polling = false } = {}) {
     } catch (e) {
       if (!mounted.current) return [];
       if (e.missing) setAvailable(false);
-      else if (!silent) setError(e.message);
+      else if (!silent) setError(`Could not load the versions: ${failureText(e)}`);
       return [];
     } finally {
       if (mounted.current) setLoading(false);
@@ -112,21 +112,23 @@ function originTag(row, analysisMode = null) {
 export default function VersionsPanel({ taskId, store, review, onView, onCompare, onRefineAll, refineBusy = false, extra, symbolOf = () => null, onPreview = null, shownSel, adoptedSel, analysisMode = null }) {
   const { versions, available, loading, error, remove } = store;
   const [deleting, setDeleting] = React.useState(null);
+  const triggers = React.useRef({}); // the "More actions" button of each version: focus returns there
   if (available === false) return null;
-  if (versions.length <= 1 && !extra && !error && !loading) return null;
+  // No panel while the list loads (it would show and vanish for a task with v1 alone).
+  if (versions.length <= 1 && !extra && !error) return null;
   // the page's canonical adoption (C1 saved by older reviews reads as v1)
   const adopted = adoptedSel !== undefined ? adoptedSel : review?.saved?.selection;
   const confirmDelete = row => Modal.confirm({
     title: `Delete version ${row.version}?`,
     content: "Removes this version's refinement.",
-    okText: 'Delete', okButtonProps: { danger: true }, cancelText: 'Cancel',
+    okText: 'Delete', okButtonProps: { danger: true }, cancelText: 'Cancel', autoFocusButton: 'cancel',
     async onOk() {
       setDeleting(row.version);
       try {
         await remove(row.version);
         message.success(`Version ${row.version} deleted.`);
       } catch (e) {
-        message.error(e.missing ? NOT_AVAILABLE : e.message);
+        message.error(e.missing ? NOT_AVAILABLE : `Could not delete version ${row.version}: ${failureText(e)}`);
       } finally {
         setDeleting(null);
       }
@@ -154,13 +156,13 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
     // Same format as the candidates table: significant (+minor).
     { title: 'Unexplained', dataIndex: 'n_unexplained', className: 'dara-num', render: (value, row) => (value == null ? '—'
       : row.n_unexplained_minor ? `${value - row.n_unexplained_minor} (+${row.n_unexplained_minor} minor)` : value) },
-    { title: 'Actions', key: 'actions', render: (_, row) => {
+    { title: 'Actions', key: 'actions', fixed: 'right', render: (_, row) => {
       const sel = row.version === 1 ? 'best' : `version:${row.version}`;
       const isAdopted = adopted === sel;
       const quickCheck = row.refine_mode === 'fast';
       const deleteBlocked = row.version === 1 || row.deletable === false ? 'v1 cannot be deleted'
-        : adopted === sel ? 'un-adopt first' : null;
-      const reportBlocked = quickCheck ? REFINE_ALL_FIRST.toLowerCase() : review.dirty ? 'unsaved review' : null;
+        : adopted === sel ? 'remove the adoption first' : null;
+      const reportBlocked = quickCheck ? REFINE_ALL_FIRST.toLowerCase() : null;
       const exportSel = row.version === 1 ? 'best' : sel;
       const compareWith = adopted != null && adopted !== sel ? adopted : comparisonBase('best', versions, row.version);
       const items = [
@@ -168,37 +170,42 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
         { key: 'report-formats', disabled: Boolean(reportBlocked), label: reportBlocked ? `Report (${reportBlocked})` : 'Report',
           children: [{ key: 'report', label: 'PDF + Word' }, { key: 'report-html', label: 'HTML' }] },
         { key: 'export', label: 'Export for…', disabled: quickCheck, children: EXPORT_FORMATS.map(format => ({
-          key: `export:${format.key}`, label: <a href={exportHref(API, taskId, format.key, exportSel)}>{format.label}</a> })) },
+          key: `export:${format.key}`, label: fileLink(exportHref(API, taskId, format.key, exportSel), format.label) })) },
         { type: 'divider' },
         { key: 'delete', danger: true, disabled: Boolean(deleteBlocked), label: deleteBlocked ? `Delete (${deleteBlocked})` : 'Delete…' },
       ];
-      const onMenu = ({ key }) => {
+      const onMenu = menuChoice(() => triggers.current[row.version], async ({ key }) => {
         if (key === 'compare') onCompare(compareWith, sel);
-        if (key === 'report') downloadReport(taskId, exportSel, 'bundle', savedHkl());
-        if (key === 'report-html') downloadReport(taskId, exportSel, 'html', savedHkl());
+        if (key === 'report' || key === 'report-html') {
+          if (review.dirty && !(await review.saveNotes())) return;
+          downloadReport(taskId, exportSel, key === 'report' ? 'bundle' : 'html', figureHkl());
+        }
         if (key === 'delete') confirmDelete(row);
-      };
+      });
+      const reviewBusy = review.loading || !!review.error || review.saving;
       return <Space size="small">
-        <Button size="small" icon={<LineChartOutlined />} onClick={() => onView(row.version === 1 ? null : sel)}>Open</Button>
+        <Button size="small" icon={<LineChartOutlined aria-hidden="true" />} onClick={() => onView(row.version === 1 ? null : sel)}>Open</Button>
         {quickCheck
           ? (onRefineAll ? <Tooltip title="Refine all phases as a full fit">
             <Button size="small" disabled={refineBusy} onClick={() => onRefineAll(row.version)}>Refine all phases</Button>
           </Tooltip> : null)
-          : <Tooltip title={row.adoptable === false && !isAdopted ? 'Cannot adopt: undetermined lattice parameter' : 'Set as adopted fit (saves notes)'}>
-            <span><Button size="small" disabled={review.loading || !!review.error || review.saving || (row.adoptable === false && !isAdopted)}
-              onClick={() => review.save(sel)}>{isAdopted ? 'Adopted' : 'Adopt'}</Button></span>
-          </Tooltip>}
+          // The adopted version offers the way back; any other one is adopted in one click.
+          : isAdopted ? <Button size="small" disabled={reviewBusy} onClick={() => review.save(null)}>Remove adoption</Button>
+            : <Tooltip title={row.adoptable === false ? 'Cannot adopt: undetermined lattice parameter' : null}>
+              <span><Button size="small" disabled={reviewBusy || row.adoptable === false} onClick={() => review.save(sel)}>Adopt</Button></span>
+            </Tooltip>}
         <Dropdown menu={{ items, onClick: onMenu }} trigger={['click']}>
-          <Button size="small" icon={<EllipsisOutlined />} loading={deleting === row.version} aria-label={`More actions for version ${row.version}`} />
+          <Button ref={node => { triggers.current[row.version] = node; }} size="small" icon={<EllipsisOutlined aria-hidden="true" />}
+            loading={deleting === row.version} aria-label={`More actions for version ${row.version}`} />
         </Dropdown>
       </Space>;
     } },
   ];
   return <section aria-label="Result versions" style={{ marginTop: 16, marginBottom: 12 }}>
-    <h3 style={{ marginBottom: 8 }}>Versions</h3>
+    <h2 style={{ margin: '0 0 8px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Versions</h2>
     {extra}
     {error ? <Alert type="error" showIcon style={{ marginBottom: 8 }} message={error} /> : null}
-    <Table size="small" pagination={false} loading={loading} rowKey="version" dataSource={rows} tableLayout="auto"
+    <Table className="dara-standalone-table" size="small" pagination={false} loading={loading} rowKey="version" dataSource={rows} tableLayout="auto"
       // A row click shows that version's fit in the page plot (buttons keep their own action).
       onRow={row => {
         if (!onPreview) return {};

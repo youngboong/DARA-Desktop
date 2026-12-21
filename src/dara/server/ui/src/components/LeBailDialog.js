@@ -31,7 +31,7 @@ export default function LeBailDialog({ open, phases = [], leBail = [], initial =
       </Space>
     </Radio.Group>
     <Text type="secondary" className="dara-footnote" style={{ marginTop: 12 }}>
-      BGMN supports one Le Bail phase per fit; remaining wt% values are relative.
+      One Le Bail phase per fit; the other wt% values are relative.
     </Text>
     {others.length && !back ? <Alert type="info" showIcon style={{ marginTop: 8 }}
       message={<>{renderPhase ? renderPhase(others[0]) : others[0]} switches back to Rietveld.</>} /> : null}

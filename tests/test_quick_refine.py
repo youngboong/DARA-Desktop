@@ -885,11 +885,11 @@ def test_queued_job_reports_what_it_waits_for():
     ahead = quick_refine._new_job(1, TASK_UUID, "Baseline (current code)")
     mine = quick_refine._new_job(1, TASK_UUID, "Added Bi4O7 (peak search)")
     try:
-        quick_refine._update(ahead, status="running", stage="BGMN refinement")
+        quick_refine._update(ahead, status="running", stage="Refining")
         snap = mine.snapshot(quick_refine.self_position(mine))
         assert snap["ahead"] == 1
         assert snap["ahead_label"] == "Baseline (current code)"
-        assert snap["ahead_stage"] == "BGMN refinement"
+        assert snap["ahead_stage"] == "Refining"
         assert snap["ahead_elapsed_s"] >= 0
         assert "ahead_label" not in ahead.snapshot(0)  # a running job waits for nothing
     finally:
@@ -1168,3 +1168,12 @@ def test_old_refine_all_labels_do_not_name_the_removed_quick_check():
     assert versions.display_label(plain) == "Added Bi4O7, all phases refined"
     # a label stored with the old " · " joint reads in the comma form
     assert versions.display_label({"label": "Added ZnO · all phases refined"}) == "Added ZnO, all phases refined"
+
+
+def test_refine_mode_controls_is_fast():
+    add_req = QuickRefineRequest(phases=[QuickPhase(ref="C")], origin="add_hint")
+    assert quick_refine.is_fast(add_req) is True
+    assert quick_refine.is_fast(QuickRefineRequest(phases=[QuickPhase(ref="C")], origin="add_hint", refine_mode="full")) is False
+    assert quick_refine.is_fast(QuickRefineRequest(phases=[QuickPhase(ref="C")], origin="manual")) is False
+    assert quick_refine.is_fast(QuickRefineRequest(phases=[QuickPhase(ref="C")], origin="manual", refine_mode="fast")) is True
+    assert quick_refine.is_fast(QuickRefineRequest(remove=["A"], origin="manual", refine_mode="fast")) is False

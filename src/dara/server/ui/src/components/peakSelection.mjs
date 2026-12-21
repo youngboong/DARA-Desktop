@@ -75,9 +75,12 @@ export function updatePeakSelection(current, peak, { shift = false, max = MAX_SE
   return [...list, peak].sort((a, b) => a - b);
 }
 
-/** Dashed vertical lines in both subplots for the selected peaks. */
+/**
+ * Dashed vertical lines in both subplots for the selected peaks, in the accent of the selected-peak
+ * chips (a selection; red-orange is the calculated curve's colour and DESIGN.md keeps red for errors).
+ */
 export function peakShapes(peaks) {
-  const line = { color: '#d4380d', width: 1.2, dash: 'dash' };
+  const line = { color: '#3f6c8f', width: 1.2, dash: 'dash' };
   return (peaks || []).flatMap(x => [
     { type: 'line', xref: 'x', yref: 'y domain', x0: x, x1: x, y0: 0, y1: 1, line, layer: 'above' },
     { type: 'line', xref: 'x2', yref: 'y2 domain', x0: x, x1: x, y0: 0, y1: 1, line, layer: 'above' },

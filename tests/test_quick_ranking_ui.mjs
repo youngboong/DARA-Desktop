@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MAX_REFINE, SORTERS, assignColors, combinationText, defaultSelection, flagTags, latticePercent, overlayTraces, percent,
-  pollDelay, poolSources, poolText, progressText as rankingProgress, rankingRows, unrankedRows, refineSelection, requestKey, rowKeyAction, sourceInfo,
-  toggleKey,
+  pollDelay, poolText, progressText as rankingProgress, rankingRows, unrankedRows, refineSelection, requestKey, rowKeyAction, sourceInfo,
+  toggleKey, signed, selectionMarks, WEAK_SHARE, LARGE_CELL_SHIFT, othersText, NO_ANSWER, EXPIRED, statusFailureText, retryable, formulaNeeds,
+  elementsButtonText, elementsMeta, searchEmptyText, hklText, explainedRows, notRestoredText, analysedRange, outsideAnalysed, analysedShapes,
+  CELL_SHIFT_HELP, fittedShiftText, shiftLimitTag, shiftLimitCaution, logLowerBound, selectedAlternativePairs,
 } from '../src/dara/server/ui/src/components/quickRanking.mjs';
+import { SERVER_DOWN } from '../src/dara/server/ui/src/components/versions.mjs';
+import { PLOT_EXCLUDED } from '../src/dara/server/ui/src/components/plotTheme.mjs';
 import {
   durationText, jobOutcome, parseElements, progressPercent, progressText, remainingRows, sizeText,
 } from '../src/dara/server/ui/src/components/structureLibrary.mjs';
@@ -33,12 +37,24 @@ const response = {
 // display strings
 assert.equal(percent(0.3408), '34 %');
 assert.equal(percent(undefined), '—');
-assert.equal(latticePercent(0.997), '-0.3 %');
+assert.equal(latticePercent(0.997), '−0.3 %', 'U+2212, the minus a person reads');
 assert.equal(latticePercent(1.004), '+0.4 %');
 assert.equal(latticePercent(1.0), '0.0 %');
+assert.equal(signed(-1.84), '−1.8');
+assert.equal(signed(0.04), '0.0', 'rounds to zero: no sign');
+assert.equal(signed(0.3, 3), '+0.300');
+assert.equal(signed(undefined), '—');
 assert.deepEqual(sourceInfo('cod:1513300'), { label: 'COD 1513300', url: 'https://www.crystallography.net/cod/1513300.html' });
 assert.equal(sourceInfo('mp:mp-1').label, 'MP mp-1');
+assert.deepEqual(sourceInfo('lib:abc123456789', 'NaCl.cif'), { label: 'CIF: NaCl.cif', url: null });
+assert.deepEqual(sourceInfo('lib:abc123456789'), { label: 'CIF abc12345', url: null });
 assert.deepEqual(flagTags(['weak', 'picked', 'variant of Y2O3', 'other']).map(tag => tag.color), ['review', 'accent', 'default', 'default']);
+assert.deepEqual(flagTags(['picked', 'weak']).map(tag => tag.label), ['suggested', 'weak'], 'the suggestion\'s pick, not the analyst\'s');
+assert.deepEqual(flagTags(['picked', 'weak']).map(tag => tag.title), [
+  'Included in the automatic phase suggestion',
+  'Minor share of net intensity',
+]);
+assert.deepEqual(flagTags(['variant of Y2O3']), [{ label: 'variant', color: 'default', variantOf: 'Y2O3', title: 'Variant of Y2O3' }]);
 
 const rows = rankingRows(response);
 assert.equal(rows[0].key, 'cod:1513300');
@@ -47,28 +63,84 @@ assert.equal(rows[0].spacegroupText, 'Ia-3 (206)');
 assert.equal(rows[1].spacegroupText, 62, 'no symbol: the number');
 assert.equal(rows[0].scoreText, '34 %');
 assert.deepEqual(rankingRows(null), []);
+// the fitted 2θ shift, a quiet tag when it sits on the edge of its window; the other records of the structure
+const shifted = rankingRows({ ranking: [{ ...response.ranking[0], shift: -0.3, shift_at_limit: true,
+  sources: ['cod:1513300', 'cod:1', 'mp:mp-2'], duplicates: 3 }] })[0];
+assert.equal(shifted.shiftText, '−0.300°');
+const atLimit = shifted.tags.find(tag => tag.label === '2θ shift at limit');
+assert.equal(atLimit.color, 'default', 'common on real data: it must not shout');
+assert.match(atLimit.title, /−0\.300°/);
+assert.equal(rows[0].shiftText, null, 'no shift in the answer: none shown');
+assert.ok(!rows[0].tags.some(tag => tag.label === '2θ shift at limit'));
+// the same helpers write the identification page's Cell shift column (phases[].shift, phases[].shift_at_limit)
+assert.equal(fittedShiftText(0.3), '+0.300°');
+assert.equal(fittedShiftText(-0.15), '−0.150°');
+assert.equal(fittedShiftText(undefined), null);
+assert.deepEqual(shiftLimitTag({ shift: 0.3, shift_at_limit: true }), { label: '2θ shift at limit', color: 'default',
+  title: 'The fitted 2θ shift (+0.300°) is at the edge of its window: the pattern may be displaced further.' });
+assert.equal(shiftLimitTag({ shift_at_limit: true }).title, 'The fitted 2θ shift is at the edge of its window: the pattern may be displaced further.');
+assert.equal(shiftLimitTag({ shift: 0.3, shift_at_limit: false }), null);
+assert.equal(shiftLimitTag(null), null);
+assert.equal(CELL_SHIFT_HELP, 'How far the reference cell was scaled to fit the peaks');
+// when at least half of ranked rows (2+ rows) hit the 2θ shift limit, one workspace caution replaces the per-row tags
+const manyAtLimit = {
+  ranking: [
+    { ...response.ranking[0], source: 'cod:1', shift: 0.3, shift_at_limit: true },
+    { ...response.ranking[1], source: 'cod:2', shift: 0.3, shift_at_limit: true },
+    { ...response.ranking[2], source: 'cod:3', shift: 0.05, shift_at_limit: false },
+  ],
+};
+assert.equal(shiftLimitCaution(manyAtLimit), 'Fitted 2θ shift at its limit (+0.30°) for most phases: specimen displacement is likely.');
+assert.ok(rankingRows(manyAtLimit).every(row => !row.tags.some(tag => tag.label === '2θ shift at limit')), 'caution replaces per-row tags');
+assert.equal(shiftLimitCaution({ ranking: [
+  { ...response.ranking[0], source: 'cod:1', shift: -0.3, shift_at_limit: true },
+  { ...response.ranking[1], source: 'cod:2', shift: -0.3, shift_at_limit: true },
+] }), 'Fitted 2θ shift at its limit (−0.30°) for most phases: specimen displacement is likely.');
+assert.equal(shiftLimitCaution({ ranking: [
+  { ...response.ranking[0], source: 'cod:1', shift: 0.3, shift_at_limit: true },
+  { ...response.ranking[1], source: 'cod:2', shift: -0.3, shift_at_limit: true },
+] }), 'Fitted 2θ shift at its limit (±0.30°) for most phases: specimen displacement is likely.');
+assert.equal(shiftLimitCaution({ ranking: [
+  { ...response.ranking[0], source: 'cod:1', shift: 0.3, shift_at_limit: true },
+  { ...response.ranking[1], source: 'cod:2', shift: 0.02, shift_at_limit: false },
+  { ...response.ranking[2], source: 'cod:3', shift: 0.01, shift_at_limit: false },
+] }), null, 'fewer than half: keep per-row tags');
+assert.equal(shiftLimitCaution({ ranking: [{ ...response.ranking[0], shift: 0.3, shift_at_limit: true }] }), null, 'single row keeps its tag');
+// one server-down sentence for the whole app
+assert.equal(NO_ANSWER, SERVER_DOWN);
+assert.equal(othersText(shifted), 'Same structure: COD 1, MP mp-2, 1 more record');
+assert.equal(othersText(rows[0]), 'Same structure: 2 more records', 'no list from an older server: the count');
+assert.equal(othersText(rows[2]), null);
 
 assert.equal(combinationText(response.combination), 'Y2O3 + YFeO3 (weak)', 'phase names only: a gain is no amount');
 const ranked = response.ranking.length;
 const rankedText = `${ranked} phase${ranked === 1 ? '' : 's'} ranked`;
 assert.equal(poolText(response), rankedText, 'the ranked rows on screen, not the pool size; no timing or cache counts');
-assert.equal(poolSources(response), 'COD 50, MP 4');
-assert.equal(poolSources({}), null);
 
 // selection: weak picks are not ticked by default; refine keeps ranking order
 assert.deepEqual(defaultSelection(response), ['cod:1513300']);
+// the Selected list marks a weak or strongly shifted phase in words (it does not block saving)
+assert.deepEqual(selectionMarks({ score: 0.02, lattice_scale: 0.982 }), ['weak: 2 % of intensity', 'large shift: −1.8 %']);
+assert.deepEqual(selectionMarks({ score: 0.03, lattice_scale: 1.009 }), [], 'weak below 3 % of the intensity, a shift from 1 %');
+assert.deepEqual(selectionMarks({ score: 0.5, lattice_scale: 1.01 }), ['large shift: +1.0 %']);
+assert.deepEqual([WEAK_SHARE, LARGE_CELL_SHIFT], [0.03, 0.01]);
+assert.deepEqual(rows[0].marks, []);
+assert.deepEqual(selectionMarks({}), []);
 assert.deepEqual(refineSelection(response, ['cod:2108027', 'cod:1513300']), {
   referenceIds: ['cod:1513300', 'cod:2108027'], formulas: ['Y2O3', 'Fe2O3'],
 });
 assert.equal(MAX_REFINE, 12);
 
-// overlay: the net pattern plus one stick trace per selected row, sticks as vertical segments
+// overlay: the net pattern and the previewed row's sticks only (the selected rows have lanes), sticks as vertical segments
 const traces = overlayTraces(response, ['mp:mp-1', 'cod:1513300']);
-assert.equal(traces.length, 3);
+assert.equal(traces.length, 1, 'nothing previewed: the pattern alone');
 assert.equal(traces[0].name, 'Measured (background removed)');
-assert.deepEqual(traces[1].x, [29.1, 29.1, null, 33.8, 33.8, null]);
-assert.deepEqual(traces[1].y, [0, 120.5, null, 0, 30, null]);
-assert.notEqual(traces[1].line.color, traces[2].line.color);
+assert.equal(traces[0].hoverinfo, 'none', 'no hover box; a click still answers');
+const focusedSticks = overlayTraces(response, ['mp:mp-1', 'cod:1513300'], undefined, 'cod:1513300');
+assert.equal(focusedSticks.length, 2);
+assert.deepEqual(focusedSticks[1].x, [29.1, 29.1, null, 33.8, 33.8, null]);
+assert.deepEqual(focusedSticks[1].y, [0, 120.5, null, 0, 30, null]);
+assert.equal(focusedSticks[1].meta, 'sticks');
 assert.deepEqual(overlayTraces(null, []), []);
 
 // stable colours: a row keeps its colour when another is deselected; a new row takes a free colour
@@ -79,18 +151,18 @@ assert.equal(fewer.c, colors.c);
 assert.equal(assignColors(fewer, ['a', 'c', 'd']).d, colors.b, 'the freed colour is reused');
 assert.equal(Object.keys(assignColors({}, Array.from({ length: 12 }, (_, i) => `k${i}`))).length, 12, 'more rows than colours');
 
-// focused row: a dotted preview when not selected, bold when selected; colours follow the map
+// focused row: a dotted preview when not selected, in its own colour when selected; colours follow the map
 const preview = overlayTraces(response, ['cod:1513300'], { 'cod:1513300': '#123456' }, 'cod:2108027');
-assert.equal(preview.length, 3);
-assert.equal(preview[1].line.color, '#123456');
-assert.equal(preview[2].line.dash, 'dot');
-assert.equal(overlayTraces(response, ['cod:1513300'], {}, 'cod:1513300')[1].line.width, 2.5);
+assert.equal(preview.length, 2);
+assert.equal(preview[1].line.dash, 'dot');
+const shownRow = overlayTraces(response, ['cod:1513300'], { 'cod:1513300': '#123456' }, 'cod:1513300')[1];
+assert.deepEqual([shownRow.line.color, shownRow.line.dash], ['#123456', undefined]);
 // the preview is dotted in the colour the row takes when added
 const { nextColor } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
-assert.equal(preview[2].line.color, nextColor({ 'cod:1513300': '#123456' }));
+assert.equal(preview[1].line.color, nextColor({ 'cod:1513300': '#123456' }));
 assert.equal(nextColor(assignColors({}, ['a'])), assignColors({}, ['a', 'b']).b);
 // on the background curve: no net pattern, each stick rises from the curve
-const lifted = overlayTraces(response, ['cod:1513300'], {}, null, { base: { two_theta: [0, 100], net: [10, 10] } });
+const lifted = overlayTraces(response, ['cod:1513300'], {}, 'cod:1513300', { base: { two_theta: [0, 100], net: [10, 10] } });
 assert.equal(lifted.length, 1);
 assert.deepEqual(lifted[0].y, [10, 130.5, null, 10, 40, null]);
 assert.equal(overlayTraces(response, [], {}, 'nope').length, 1);
@@ -124,9 +196,30 @@ assert.equal(SORTERS.peaks({ matched: 0, expected: 0 }, { matched: 1, expected: 
 assert.equal(rowKeyAction('ArrowDown'), 'next');
 assert.equal(rowKeyAction('ArrowUp'), 'previous');
 assert.equal(rowKeyAction(' '), 'toggle');
-assert.equal(rowKeyAction('Enter'), null);
+assert.equal(rowKeyAction('Enter'), 'toggle');
+assert.equal(rowKeyAction('Home'), 'first');
+assert.equal(rowKeyAction('End'), 'last');
+assert.equal(rowKeyAction('a'), null);
 assert.deepEqual(toggleKey(['a', 'b'], 'a'), ['b']);
 assert.deepEqual(toggleKey(['b'], 'a'), ['b', 'a']);
+// the Elements button shows count + explicit required count; the header names elements quietly unless required is set
+assert.equal(elementsButtonText(['Cr', 'Mn', 'O'], []), 'Elements (3)');
+assert.equal(elementsButtonText(['Cr', 'Mn', 'O'], ['Cr', 'Mn', 'O']), 'Elements (3, 3 required)');
+assert.equal(elementsButtonText(['Fe', 'O', 'Sr', 'C'], ['Fe', 'O', 'Sr', 'C'], { relaxed: true }), 'Elements (4, 4 required, not applied)');
+assert.equal(elementsButtonText(['Cr', 'Mn', 'O'], ['Cr', 'Mn']), 'Elements (3, 2 required)');
+assert.equal(elementsButtonText(['Cr', 'Mn', 'O'], ['Cr', 'Mn'], { relaxed: true }), 'Elements (3, 2 required, not applied)');
+assert.equal(elementsButtonText(['Cr', 'Mn', 'O'], [], { relaxed: true }), 'Elements (3)');
+assert.equal(elementsButtonText([], []), 'Elements');
+assert.equal(elementsMeta(['Cr', 'Mn', 'O'], []), 'Cr, Mn, O');
+assert.equal(elementsMeta(['Cu', 'Mn', 'O'], ['Cu', 'Mn', 'O'], { relaxed: true }), 'Cu, Mn, O (required, not applied: Cu, Mn, O)');
+assert.equal(elementsMeta([], []), '');
+assert.equal(elementsMeta(['Cr', 'Mn', 'O'], ['Cr', 'Mn']), 'Cr, Mn, O (required: Cr, Mn)');
+assert.equal(elementsMeta(['Cr', 'Mn', 'O'], ['Cr', 'Mn'], { relaxed: true }), 'Cr, Mn, O (required, not applied: Cr, Mn)');
+// Apply & re-rank says why it cannot run: an expected formula needs an element that is off
+assert.equal(formulaNeeds(['CuO', 'MnO'], ['Mn', 'O']), 'CuO needs Cu');
+assert.equal(formulaNeeds(['2 TiO2', 'Cu2O:0.2g'], ['O']), 'TiO2 needs Ti; Cu2O needs Cu', 'amounts and coefficients are no formula');
+assert.equal(formulaNeeds(['D2O'], ['H', 'O']), null, 'D is hydrogen');
+assert.equal(formulaNeeds([], ['O']), null);
 
 // request identity: same inputs, same key; another file or value, another key
 const file = { name: 'x.xy', size: 10, lastModified: 1 };
@@ -136,6 +229,48 @@ assert.notEqual(requestKey([['include_theoretical', 'true']]), requestKey([['inc
 
 assert.equal(pollDelay(0), 200); // the server long-polls 2 s: a short gap, no dead wait
 assert.equal(pollDelay(10), 200);
+
+// a failure in one sentence: what could not be done and what to do (never [object Object], Failed to fetch, a bare HTTP code or reason phrase)
+assert.equal(statusFailureText(0, undefined, 'The residual'), NO_ANSWER);
+assert.equal(statusFailureText(404, 'Unknown or expired search-match; start it again.', 'The residual'), EXPIRED);
+assert.equal(statusFailureText(500, undefined, 'The residual'), 'The residual failed on the server. Try again; if it fails again, restart DARA.');
+assert.equal(statusFailureText(500, { code: 7 }, 'The residual'), 'The residual failed on the server. Try again; if it fails again, restart DARA.');
+assert.equal(statusFailureText(500, 'Internal Server Error', 'The search-match'), 'The search-match failed on the server. Try again; if it fails again, restart DARA.');
+assert.equal(statusFailureText(502, 'Bad Gateway', 'The search-match'), 'The search-match failed on the server. Try again; if it fails again, restart DARA.');
+assert.equal(statusFailureText(400, { message: 'CuO contains Cu: add it to the elements.' }, 'The search-match'), 'CuO contains Cu: add it to the elements.');
+assert.equal(statusFailureText(422, [{ loc: ['body', 'selected'], msg: 'List should have at most 12 items' }], 'The residual'),
+  'The residual was refused (selected: List should have at most 12 items).');
+assert.deepEqual([0, 500, 503, 400, 404, 422].map(retryable), [true, true, true, false, false, false], 'a retry cures no refusal');
+// an empty phase search: where it looked, what the index holds beyond it and the one action, the case rule
+assert.deepEqual(searchEmptyText('NaCl', 0), ['No match among the structures on this computer.']);
+assert.deepEqual(searchEmptyText('SiO2', 125), ['No match among the structures on this computer.',
+  '125 more in the database index are not on this computer. Add their elements under Elements and re-rank: the search-match downloads the ones it ranks.']);
+assert.equal(searchEmptyText('SIO2', 0)[1], 'Formulas are case-sensitive: SiO2, not SIO2.');
+assert.equal(searchEmptyText('COD 1514113', 0).length, 1, 'an id is no formula');
+assert.equal(searchEmptyText('O', 0).length, 1, 'one capital is a symbol');
+// a clicked peak the selection explains says by which phase and line
+assert.equal(hklText([3, 1, 1]), '(311)');
+assert.equal(hklText([1, 0, -2]), '(1 0 −2)');
+assert.equal(hklText([10, 0, 2]), '(10 0 2)');
+assert.equal(hklText(null), null);
+assert.deepEqual(explainedRows({ explained_by: [{ source: 'cod:9005291', formula: 'Mn9.544Cr14.456O32', hkl: [3, 1, 1], two_theta: 35.461, intensity: 100 }] })
+  .map(item => [item.formula, item.hkl]), [['Mn9.544Cr14.456O32', '(311)']]);
+assert.equal(explainedRows({ explained_by: Array.from({ length: 5 }, (_, i) => ({ source: `cod:${i}`, formula: 'X', hkl: null })) }).length, 3);
+assert.deepEqual(explainedRows({}), []);
+// a selected phase a new ranking could not bring back is named
+assert.deepEqual(notRestoredText([{ source: 'cod:1514113', formula: 'MnO2', reason: 'missing' }]),
+  ['Not restored: MnO2 (COD 1514113) is not among the structures on this computer.']);
+assert.deepEqual(notRestoredText([{ source: 'cod:1', formula: null, reason: 'failed' }]), ['Not restored: COD 1. The DARA server did not answer; use Run again.']);
+assert.deepEqual(notRestoredText(), []);
+// the analysed range: what lies outside it is shaded and a click there says so
+const analysed = analysedRange([['two_theta_min', '25'], ['two_theta_max', '70'], ['excluded_ranges', '[[44, 42]]']]);
+assert.deepEqual(analysed, { min: 25, max: 70, excluded: [[42, 44]] });
+assert.deepEqual(analysedRange([['excluded_ranges', '[]']]), { min: null, max: null, excluded: [] });
+assert.deepEqual([43, 20, 75, 35.5].map(x => outsideAnalysed(x, analysed)), [true, true, true, false]);
+assert.equal(outsideAnalysed(43, null), false);
+assert.deepEqual(analysedShapes(analysed, [10, 80]).map(shape => [shape.x0, shape.x1]), [[10, 25], [70, 80], [42, 44]]);
+assert.equal(analysedShapes(analysed, [10, 80])[0].fillcolor, PLOT_EXCLUDED);
+assert.deepEqual(analysedShapes({ min: null, max: null, excluded: [] }, [10, 80]), [], 'the whole measured range: nothing shaded');
 
 // structure library helpers
 assert.deepEqual(parseElements('li, FE o;O  xx1 Zn'), ['Li', 'Fe', 'O', 'Zn']);
@@ -182,7 +317,14 @@ test('residual helpers: status by unexplained peaks, next matches, residual prof
   // above the top of the shown data near each peak (5 % of the highest point), the selected one larger
   const shown = unexplainedMarkers([[19.3, 400], [31.5, 1300]], { two_theta: [19.2, 19.3, 25, 31.5], net: [300, 500, 1000, 1300] }, 31.5);
   assert.deepEqual(shown.y, [565, 1365]);
-  assert.deepEqual([shown.marker.size, shown.marker.color, shown.marker.symbol], [[9, 10], ['#874d00', '#3f6c8f'], 'triangle-down']);
+  // the review tone and a shape for a peak to look at; ink (no phase or link colour) for the one whose candidates are shown
+  assert.deepEqual([shown.marker.size, shown.marker.color, shown.marker.symbol], [[9, 10], ['#874d00', '#1c1f1d'], 'triangle-down']);
+  assert.equal(shown.hoverinfo, 'none');
+  // √I: 5 % of √(highest) above √(value); Log: a third of a decade above the value (at least LOG_FLOOR)
+  const rooted = unexplainedMarkers([[19.3, 400]], { two_theta: [19.3, 25], net: [400, 10000] }, null, 'sqrt');
+  assert.deepEqual(rooted.y, [25]);
+  const logged = unexplainedMarkers([[19.3, 400], [25, 0]], { two_theta: [19.3, 25], net: [400, 0] }, null, 'log');
+  assert.deepEqual(logged.y, [800, 2]);
   assert.deepEqual(zoomWindow(11, [10, 100]), [10, 14]);
   assert.deepEqual(zoomWindow(50, [10, 100], 1), [49, 51]);
 });
@@ -276,6 +418,8 @@ test('stored-pattern ranking: the setup options as typed JSON', async () => {
   ];
   assert.deepEqual(Object.keys(alternativeGroups(ranking, ['cod:1', 'cod:3'])), ['cod:1']);
   assert.deepEqual(alternativeGroups(ranking, ['cod:1', 'cod:2']), {}, 'both selected: nothing to tell apart here');
+  assert.deepEqual(selectedAlternativePairs(ranking, ['cod:1', 'cod:2']).map(([a, b]) => [a.source, b.source]), [['cod:1', 'cod:2']], 'warn once when both members are selected');
+  assert.deepEqual(selectedAlternativePairs(ranking, ['cod:1', 'cod:3']), []);
   assert.deepEqual(alternativeOf(ranking, ['cod:1'])['cod:2'].map(row => row.source), ['cod:1']);
   const three = [...ranking, { source: 'cod:4', formula: 'TiO2', spacegroup: 141, alternatives: ['cod:2'] }];
   assert.deepEqual(alternativeOf(three, ['cod:1', 'cod:4'])['cod:2'].map(row => row.source), ['cod:1', 'cod:4'], 'every selected row it stands in for');
@@ -285,10 +429,10 @@ test('stored-pattern ranking: the setup options as typed JSON', async () => {
 
 test('background control label: the method in use', async () => {
   const { backgroundLabel } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
-  assert.equal(backgroundLabel(null), 'Background: automatic');
-  assert.equal(backgroundLabel({ method: 'sonneveld_visser', granularity: 35 }), 'Background: granularity 35, bending 0');
-  assert.equal(backgroundLabel({ method: 'sonneveld_visser', granularity: 20, bending_factor: 0 }), 'Background: automatic');
-  assert.equal(backgroundLabel({ method: 'auto', anchors: [[10, 1], [20, 2], [30, 3]] }), 'Background: 3 points');
+  assert.equal(backgroundLabel(null), 'Bg: Auto');
+  assert.equal(backgroundLabel({ method: 'sonneveld_visser', granularity: 35 }), 'Bg: G35/B0');
+  assert.equal(backgroundLabel({ method: 'sonneveld_visser', granularity: 20, bending_factor: 0 }), 'Bg: Auto');
+  assert.equal(backgroundLabel({ method: 'auto', anchors: [[10, 1], [20, 2], [30, 3]] }), 'Bg: 3 pts');
 });
 
 test('peak lookup: peak rows, title, candidate rows and their preview', async () => {
@@ -422,7 +566,7 @@ test('shiftSticks: exact Bragg shift direction, identity at 0, and |sinθ| >= 1 
   // Invalid denominator <= 0 returns all nulls
   assert.deepEqual(shiftSticks([30, 60], -1), [null, null]);
   // overlayTraces applies options.shifts per source
-  const shiftedTraces = overlayTraces(response, ['cod:1513300'], {}, null, { shifts: { 'cod:1513300': 0.02 } });
+  const shiftedTraces = overlayTraces(response, ['cod:1513300'], {}, 'cod:1513300', { shifts: { 'cod:1513300': 0.02 } });
   const expected291 = (360 / Math.PI) * Math.asin(Math.sin((29.1 * Math.PI) / 360) / 1.02);
   assert.ok(Math.abs(shiftedTraces[1].x[0] - expected291) < 1e-9, 'overlayTraces shifts stick x positions');
 });
@@ -460,5 +604,167 @@ test('taskRankingBody forwards must_elements when provided', async () => {
   const { taskRankingBody } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
   const body = taskRankingBody([['elements', '["Fe","O"]'], ['must_elements', '["Fe"]'], ['include_theoretical', 'false']]);
   assert.deepEqual(body.must_elements, ['Fe']);
+});
+
+test('taskRankingBody forwards must_auto as a boolean', async () => {
+  const { taskRankingBody } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  assert.equal(taskRankingBody([['must_elements', '["Fe"]'], ['must_auto', 'true']]).must_auto, true);
+  assert.equal('must_auto' in taskRankingBody([['must_elements', '["Fe"]']]), false);
+});
+
+test('the dropped-filter caveat the workspace looks for is the one quick_rank.py writes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { RELAXED_CAVEAT } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const python = readFileSync(new URL('../src/dara/search/quick_rank.py', import.meta.url), 'utf8');
+  assert.equal(RELAXED_CAVEAT, 'Required elements off');
+  assert.ok(python.includes(`${RELAXED_CAVEAT}:`), 'quick_rank.py no longer writes "Required elements off:"');
+});
+
+test('selected phases take the shared phase palette', async () => {
+  const { PHASE_COLORS, nextColor } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const { TRAY_LINES } = await import('../src/dara/server/ui/src/components/composition.mjs');
+  assert.equal(PHASE_COLORS, TRAY_LINES);
+  assert.equal(nextColor({}), TRAY_LINES[0]);
+  assert.equal(nextColor({ a: TRAY_LINES[0] }), TRAY_LINES[1]);
+});
+
+test('intensity scales: √I and Log as on the result page, ticks in counts', async () => {
+  const { INTENSITY_SCALES, LOG_FLOOR, scaledY, scaledTrace, axisRange, logAxisTicks, sqrtTicks } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const { INTENSITY_TICKFORMAT, formatIntensityTick } = await import('../src/dara/server/ui/src/components/plotTheme.mjs');
+  assert.deepEqual(INTENSITY_SCALES.map(item => item.value), ['linear', 'sqrt', 'log']);
+  assert.deepEqual([scaledY(400, 'sqrt'), scaledY(-9, 'sqrt'), scaledY(400, 'linear'), scaledY(400, 'log'), scaledY(null, 'sqrt')], [20, -3, 400, 400, null]);
+  const measured = { name: 'Measured', y: [0, 400, -5, null] };
+  assert.equal(scaledTrace(measured, 'linear'), measured);
+  assert.deepEqual(scaledTrace(measured, 'sqrt').y, [0, 20, -Math.sqrt(5), null]);
+  assert.deepEqual(scaledTrace(measured, 'log').y, [null, 400, null, null], 'no count at or below zero on a log axis: a gap');
+  assert.deepEqual(scaledTrace({ meta: 'sticks', y: [0, 120.5, null] }, 'log').y, [LOG_FLOOR, 120.5, null], 'a stick starts at the floor');
+  assert.equal(axisRange(null, 'sqrt'), null);
+  assert.deepEqual(axisRange([0, 400], 'sqrt'), [0, 20]);
+  assert.deepEqual(axisRange([0, 1000], 'log'), [0, 3], 'decades');
+  assert.deepEqual(axisRange([0, 5], 'log'), [0, 1], 'one decade at least');
+  assert.deepEqual(axisRange([1000, 10000], 'log'), [3, 4], 'Measured log view keeps its positive lower bound');
+  assert.deepEqual(axisRange([2, 50], 'linear'), [2, 50]);
+  // Measured Log lower bound: 0.8 × smallest positive count in the shown window across measured and background curves
+  const measuredCurve = { two_theta: [10, 20, 30, 40], net: [2500, 2000, 15000, 3000] };
+  const bgCurve = { two_theta: [10, 20, 30, 40], net: [2400, 2100, 2200, 2900] };
+  assert.equal(logLowerBound([measuredCurve, bgCurve]), 1600);
+  assert.equal(logLowerBound([measuredCurve, bgCurve], [25, 40]), 1760, 'follows the zoomed 2θ window');
+  assert.equal(logLowerBound([{ two_theta: [10, 20], net: [0, -5] }]), 0, 'no positive value falls back to 0 -> LOG_FLOOR');
+  // Log tick spacing: decades on wide spans, 1/2/5 on 0.7..2.2 decades, auto sub-decade ticks below 0.7
+  assert.deepEqual(logAxisTicks([0, 4.36]), { dtick: 1 }, 'wide Net/Residual log span keeps one tick per decade');
+  assert.deepEqual(logAxisTicks([3.24, 4.42]), { dtick: 'D2' }, 'Measured whole-pattern log span gets 1/2/5 ticks');
+  assert.deepEqual(logAxisTicks([3.41, 3.65]), { nticks: 4 }, 'sub-decade zoomed log span omits D2 so ticks never vanish');
+  assert.deepEqual(logAxisTicks([3.41, 3.82]), { nticks: 4 }, '0.41-decade span also gets automatic sub-decade ticks');
+  assert.deepEqual(logAxisTicks(null), { nticks: 4 });
+  const ticks = sqrtTicks(100);
+  assert.deepEqual(ticks.ticktext, ['0', '200', '1,000', '2,000', '5,000', '7,500', '10,000'], 'round counts, written as the other axes');
+  assert.deepEqual(ticks.tickvals, [0, 200, 1000, 2000, 5000, 7500, 10000].map(Math.sqrt));
+  assert.deepEqual(sqrtTicks(0), { tickvals: [], ticktext: [] });
+  // one intensity format on every plot: separators, no SI suffix, a true minus
+  assert.equal(INTENSITY_TICKFORMAT, ',');
+  assert.deepEqual([25000, -1200, 0.5, 0, NaN].map(formatIntensityTick), ['25,000', '−1,200', '0.5', '0', '']);
+});
+
+test('stick lanes: the preview on top, then the selection in its order, each scaled to its own strongest line', async () => {
+  const { stickLanes, laneFormula, nextColor } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const colors = { 'cod:1513300': '#111111', 'mp:mp-1': '#222222' };
+  const lanes = stickLanes(response, { selected: ['mp:mp-1', 'cod:1513300'], colors, focused: 'cod:2108027' });
+  assert.equal(lanes.slots, 3, 'a lane per selected row and one for the preview');
+  assert.deepEqual(lanes.traces.map(trace => [trace.meta, trace.xaxis, trace.yaxis, trace.hoverinfo]), Array(3).fill(['lane', 'x2', 'y2', 'none']));
+  assert.deepEqual(lanes.tickvals, [2.5, 1.5, 0.5]);
+  assert.deepEqual(lanes.traces.map(trace => trace.line.color), [nextColor(colors), '#222222', '#111111']);
+  assert.equal(lanes.traces[0].line.dash, 'dot', 'the preview is dotted in the colour it takes when added');
+  const y2o3 = lanes.traces[2].y;
+  assert.ok(Math.abs(y2o3[1] - 0.88) < 1e-9 && Math.abs(y2o3[4] - (0.12 + (0.76 * 30) / 120.5)) < 1e-9, 'strongest line 0.76 of the lane');
+  // told apart by place, label and mark, not by colour alone: bold for the previewed row, a dotted stick or a swatch beside the label
+  assert.deepEqual(lanes.ticktext, [`<span style="color:${nextColor(colors)}"><b>Fe<sub>2</sub>O<sub>3</sub></b></span>`,
+    '<span style="color:#222222">YFeO<sub>3</sub></span>', '<span style="color:#111111">Y<sub>2</sub>O<sub>3</sub></span>']);
+  const marks = lanes.shapes.filter(shape => shape.xsizemode === 'pixel');
+  assert.deepEqual(marks.map(shape => [shape.type, shape.yanchor]), [['line', 2.5], ['rect', 1.5], ['rect', 0.5]]);
+  assert.deepEqual(lanes.shapes.filter(shape => shape.fillcolor === '#e9f0f5').map(shape => [shape.y0, shape.y1]), [[2, 3]], 'the previewed lane tinted as its table row');
+  assert.equal(lanes.shapes.filter(shape => shape.type === 'line' && shape.xref === 'paper' && !shape.xsizemode).length, 2, 'a rule between lanes');
+  // a selected row previewed: no extra lane, the empty preview lane is kept (the lanes do not move)
+  const kept = stickLanes(response, { selected: ['cod:1513300'], colors, focused: 'cod:1513300' });
+  assert.deepEqual([kept.slots, kept.tickvals, kept.traces.length], [2, [0.5], 1]);
+  assert.match(kept.ticktext[0], /<b>/);
+  // √I heights, the display-only shift, nothing ranked
+  const rooted = stickLanes(response, { selected: ['cod:1513300'], scale: 'sqrt' }).traces[0].y;
+  assert.ok(Math.abs(rooted[4] - (0.12 + 0.76 * Math.sqrt(30 / 120.5))) < 1e-9);
+  const moved = stickLanes(response, { selected: ['cod:1513300'], shifts: { 'cod:1513300': 0.02 } }).traces[0].x[0];
+  assert.ok(Math.abs(moved - (360 / Math.PI) * Math.asin(Math.sin((29.1 * Math.PI) / 360) / 1.02)) < 1e-9);
+  assert.deepEqual(stickLanes(null), { traces: [], tickvals: [], ticktext: [], shapes: [], slots: 0 });
+  // labels: subscripts, cut after the column's width but never inside a number, text escaped
+  assert.equal(laneFormula('Mn9.544Cr14.456O32'), 'Mn<sub>9.544</sub>Cr<sub>14.456</sub>O<sub>32</sub>');
+  assert.equal(laneFormula('Li7La3Zr2O12Al0.25'), 'Li<sub>7</sub>La<sub>3</sub>Zr<sub>2</sub>O<sub>12</sub>Al…');
+  assert.equal(laneFormula('A<b'), 'A&lt;b');
+  assert.equal(laneFormula('V3.8366O9.74788'), 'V<sub>3.837</sub>O<sub>9.748</sub>', 'written as the lists write it (tidyFormula)');
+});
+
+test('figure geometry: 45 % on tall windows, 33 % on short windows, pattern keeps 200/180 px beside lanes', async () => {
+  const { laneGeometry, FIGURE_MARGIN } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const chrome = FIGURE_MARGIN.t + FIGURE_MARGIN.b;
+  assert.deepEqual(laneGeometry(0, 768), { height: 253 + chrome, pattern: [0, 1], lanes: null });
+  assert.deepEqual(laneGeometry(0, 1080), { height: 486 + chrome, pattern: [0, 1], lanes: null });
+  for (const [slots, viewport] of [[2, 768], [4, 768], [7, 768], [13, 768], [2, 720], [2, 864], [2, 1080], [13, 1080]]) {
+    const { height, pattern, lanes } = laneGeometry(slots, viewport);
+    const drawing = height - chrome;
+    const share = viewport < 900 ? 0.33 : 0.45;
+    assert.ok(drawing >= share * viewport - 0.5, `${slots} lanes at ${viewport}: drawing ${drawing}`);
+    const minPattern = slots > 8 ? 180 : 200;
+    assert.ok((1 - pattern[0]) * drawing >= minPattern - 1e-9, `${slots} lanes at ${viewport}: pattern ${(1 - pattern[0]) * drawing}`);
+    assert.ok(lanes[1] * drawing >= slots * 14 - 1e-9 && lanes[1] < pattern[0], 'every lane at least 14 px, under the pattern');
+  }
+  assert.equal(laneGeometry(13, 768).height, 372 + chrome, 'twelve phases: the drawing grows past the floor so the pattern keeps 180 px');
+  assert.equal(laneGeometry(2, 1080).height, 486 + chrome, '1920x1080 unchanged');
+});
+
+test('cursor readout and the reaction temperature from the file', async () => {
+  const { readoutText, inspectedTemperature, REACTION_TEMPERATURE } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const curve = { two_theta: [35, 36], net: [8000, 9000] };
+  assert.deepEqual(readoutText(35.61, curve, 1.540598), { x: '35.610', d: '2.5191', i: '8,610' });
+  assert.equal(readoutText(35.61, curve, null).d, null, 'no wavelength: no d');
+  assert.deepEqual(REACTION_TEMPERATURE, { min: 27, max: 1727 });
+  const reaction = { mode: 'reaction' };
+  assert.equal(inspectedTemperature({ temperature_c: 1100 }, reaction), 1100);
+  assert.equal(inspectedTemperature({ temperature_c: 1100 }, { ...reaction, typed: true }), null, 'a typed temperature wins');
+  assert.equal(inspectedTemperature({ temperature_c: 1100 }, { ...reaction, series: true }), null, 'one file of several does not speak for the rest');
+  assert.equal(inspectedTemperature({ temperature_c: 1100 }, { mode: 'search_match' }), null);
+  for (const inspection of [{}, { temperature_c: null }, null, { temperature_c: '800' }, { temperature_c: 25 }, { temperature_c: 2000 }, { temperature_c: NaN }]) {
+    assert.equal(inspectedTemperature(inspection, reaction), null, JSON.stringify(inspection));
+  }
+  assert.deepEqual([27, 1727].map(value => inspectedTemperature({ temperature_c: value }, reaction)), [27, 1727]);
+});
+
+test('conflictingFormulas, rangeButtonLabel, and includeNullRange in taskRankingBody', async () => {
+  const { conflictingFormulas, rangeButtonLabel, taskRankingBody } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  assert.deepEqual(conflictingFormulas(['ZnO', 'TiO2', 'CuO'], ['Zn', 'O']), ['TiO2', 'CuO']);
+  assert.deepEqual(conflictingFormulas(['ZnO'], ['Zn', 'O']), []);
+  assert.equal(rangeButtonLabel(null), 'Range: full');
+  assert.equal(rangeButtonLabel({ min: 15, max: 70, excluded: [] }), 'Range: 15–70°');
+  assert.equal(rangeButtonLabel({ min: 15, max: null, excluded: [[20, 22]] }), 'Range: ≥15° (+1)');
+  const cleared = taskRankingBody([['elements', '["Zn","O"]'], ['excluded_ranges', '[]']], { includeNullRange: true });
+  assert.equal(cleared.two_theta_min, null);
+  assert.equal(cleared.two_theta_max, null);
+  assert.deepEqual(cleared.excluded_ranges, []);
+});
+
+test('laneKeyAtY and peakOwnerKey resolve lane clicks and peak clicks to the right phase', async () => {
+  const { laneKeyAtY, peakOwnerKey } = await import('../src/dara/server/ui/src/components/quickRanking.mjs');
+  const rows = [
+    { source: 'cod:1513300', sticks: [[30.0, 100], [45.0, 40]] },
+    { source: 'mp:mp-1', sticks: [[30.05, 60], [36.2, 85]] },
+    { source: 'cod:2108027', sticks: [[33.0, 95]] },
+  ];
+  // 2 selected + 1 empty top slot -> slots = 3: top [2,3]=preview/null, middle [1,2]=selected[0], bottom [0,1]=selected[1]
+  assert.equal(laneKeyAtY(2.5, { selected: ['mp:mp-1', 'cod:1513300'], focused: 'mp:mp-1', rows }), null);
+  assert.equal(laneKeyAtY(2.5, { selected: ['mp:mp-1', 'cod:1513300'], focused: 'cod:2108027', rows }), 'cod:2108027');
+  assert.equal(laneKeyAtY(1.5, { selected: ['mp:mp-1', 'cod:1513300'], focused: 'cod:1513300', rows }), 'mp:mp-1');
+  assert.equal(laneKeyAtY(0.5, { selected: ['mp:mp-1', 'cod:1513300'], focused: 'mp:mp-1', rows }), 'cod:1513300');
+  assert.equal(laneKeyAtY(-0.1, { selected: ['mp:mp-1'], focused: null, rows }), null);
+  // peakOwnerKey picks strongest stick near 2θ, accounting for cell shift
+  const chosen = [rows[0], rows[1]];
+  assert.equal(peakOwnerKey(chosen, 30.0), 'cod:1513300');
+  assert.equal(peakOwnerKey(chosen, 36.2), 'mp:mp-1');
+  assert.equal(peakOwnerKey(chosen, 55.0), null);
 });
 

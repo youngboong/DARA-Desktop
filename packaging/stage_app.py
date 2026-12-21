@@ -4,6 +4,7 @@ The bundled CPython already has every dependency installed. This script adds wha
 specific to DARA, keeping the repository layout so the existing scripts work unchanged:
 
     <app>/src/dara        the package (no BGMNwin, __pycache__, UI source, *.map, stale UI chunks)
+    <app>/bin/xrd.cmd     command-line shortcut invoking bundled python -m dara.cli
     <app>/scripts         launch_dara_web.py, ensure_bgmn.py, windows_ca_bundle.py, materials_project_key.ps1,
                           library_download.py (the installer's structure-library download)
     <app>/python/Lib/site-packages/dara-src.pth   relative path to <app>/src
@@ -115,6 +116,22 @@ def main(argv=None) -> int:
     for name in SCRIPTS:
         shutil.copy2(repo / "scripts" / name, scripts / name)
     shutil.copy2(repo / "LICENSE", app / "LICENSE.txt")
+
+    bin_dir = app / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    xrd_cmd = (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        'set "DARA_APP=%~dp0.."\r\n'
+        'if not defined SSL_CERT_FILE if exist "%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem" (\r\n'
+        '    set "SSL_CERT_FILE=%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        '    set "REQUESTS_CA_BUNDLE=%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        '    set "CURL_CA_BUNDLE=%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        ")\r\n"
+        '"%DARA_APP%\\python\\python.exe" -I -X utf8 -m dara.cli %*\r\n'
+        "exit /b %ERRORLEVEL%\r\n"
+    )
+    (bin_dir / "xrd.cmd").write_bytes(xrd_cmd.encode("ascii"))
 
     site_packages = app / "python" / "Lib" / "site-packages"
     if not site_packages.is_dir():

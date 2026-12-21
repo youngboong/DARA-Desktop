@@ -224,3 +224,45 @@ def test_figure_style_parameters_reach_the_figure_and_are_validated(context, mon
     assert client.get("/api/task/9/figure.svg?peaks=none").status_code == 200 and seen[-1]["peaks"] == "none"
     for bad in ("peaks=dots", "names=below", "bars=maybe"):
         assert client.get(f"/api/task/9/figure.svg?{bad}").status_code == 422
+
+
+def test_identification_figure_name_carries_its_style(context, monkeypatch):
+    """An identification's figure options (symbols, no labels, strip names, no strips) reach the file name."""
+    import dara.server.report.figures as figures
+
+    client, _, doc = context
+    monkeypatch.setattr(figures, "fit_figure", lambda refinement, **kwargs: b"<svg/>")
+    for result in [doc.final_result] + [result for _, result in doc.results]:
+        result.plot_data.y_calc = None  # an identification: no calculated curve
+
+    def name(query):
+        response = client.get(f"/api/task/9/figure.{query}")
+        assert response.status_code == 200
+        filename = re.search(r'filename="([^"]+)"', response.headers["Content-Disposition"]).group(1)
+        return filename[filename.index("figure_"):filename.rindex(".")]
+
+    assert name("svg") == "figure_170mm"
+    assert name("svg?peaks=symbols&names=strips") == "figure_170mm_symbols_strips"
+    assert name("svg?peaks=none&bars=false") == "figure_170mm_nolabels_nobars"
+    assert name("svg?names=strips&bars=false") == "figure_170mm_nobars"  # no strips to name
+    assert name("png?width_mm=85&two_theta_min=20.5&two_theta_max=22&dpi=300") == "figure_85mm_20.5-22deg_300dpi"
+    assert name("png?width_mm=1000") == "figure_250mm_600dpi"  # the size drawn
+
+
+def test_figure_window_without_two_measured_points_names_the_measured_range(context, monkeypatch):
+    """A 2θ window outside the data, or holding one point, is the caller's mistake: 422 with the
+    measured range, not "Figure rendering failed" (SV2). A real rendering failure stays 500."""
+    import dara.server.report.figures as figures
+
+    client, _, _ = context
+    for query in ("two_theta_min=200&two_theta_max=300", "two_theta_min=200", "two_theta_max=5",
+                  "two_theta_min=21&two_theta_max=21.5"):  # the last one holds the point at 21° only
+        response = client.get(f"/api/task/9/figure.png?dpi=72&{query}")
+        assert response.status_code == 422, query
+        assert response.json()["detail"] == "Choose a 2θ window inside the measured range 20.00–30.00°."
+
+    def broken(refinement, **kwargs):
+        raise RuntimeError("no font")
+
+    monkeypatch.setattr(figures, "fit_figure", broken)
+    assert client.get("/api/task/9/figure.png?two_theta_min=20.5&two_theta_max=22").status_code == 500

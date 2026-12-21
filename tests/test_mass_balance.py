@@ -123,8 +123,9 @@ def test_fe2o3_2tio2_mass_balance_example():
     assert wrong["observed_ratio"] == "Fe:Ti = 0.18:0.82"
     message = mb.mass_balance_message(wrong)
     assert message.startswith("Phase fractions imply Fe:Ti = 0.18:0.82, but the precursors imply 0.50:0.50")
-    assert "largest deviation 0.32" in message
+    assert "(largest difference 0.321, limit 0.100)" in message
     assert mb.mass_balance_message(ok) is None
+    assert ok["tolerance"] == wrong["tolerance"] == mb.OK_MAX  # no e.s.d. given
 
 
 def test_caution_band_and_esd_tolerance():
@@ -136,6 +137,23 @@ def test_caution_band_and_esd_tolerance():
         AMOUNTS, {FE2TIO5: 55.0, TIO2: 45.0}, weight_esd={FE2TIO5: 20.0, TIO2: 20.0}
     )
     assert tolerant["level"] == "ok" and tolerant["deviation_sigma"] > 0
+    # the limit the "ok" grade was judged against: the deviation lies within it
+    assert tolerant["tolerance"] == pytest.approx(mb.OK_MAX + mb.ESD_FACTOR * tolerant["deviation_sigma"], abs=1e-4)
+    assert caution["max_deviation"] > caution["tolerance"] and tolerant["max_deviation"] <= tolerant["tolerance"]
+
+
+@pytest.mark.parametrize("phase, level, printed", [
+    ("Mn3Cr2O8_227_(cod_7222202)", "ok", None),  # 0.40:0.60 against 0.50:0.50: exactly at the limit
+    ("Mn9.544Cr14.456O32_227_(cod_9005291)", "caution", "(largest difference 0.102, limit 0.100)"),
+    ("Cr0.7Mn0.3O1.5_1_(cod_1)", "caution", "(largest difference 0.200, limit 0.100)"),  # the warning limit
+    ("Cr0.701Mn0.299O1.5_1_(cod_1)", "warning", "(largest difference 0.201, limit 0.100)"),
+])
+def test_grade_follows_the_numbers_the_sentence_prints(phase, level, printed):
+    """A difference equal to a limit is graded as within it, whatever float noise the ratios carry (SV1)."""
+    block = mb.mass_balance(mb.split_precursor_entries(["Cr2O3", "2 MnO"])[1], {phase: 100.0}, source="filename")
+    assert block["level"] == level
+    message = mb.mass_balance_message(block)
+    assert message is None if printed is None else printed in message
 
 
 def test_volatile_elements_are_excluded():

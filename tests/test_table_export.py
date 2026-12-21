@@ -96,6 +96,22 @@ def test_hexagonal_and_monoclinic_and_rhombohedral_fill():
     assert rhombo["c"] == (5.0, None) and rhombo["gamma"] == (55.0, None)
 
 
+def test_r_group_on_hexagonal_axes_keeps_its_hexagonal_cell():
+    """A held cell lists all six values; an R group on hexagonal axes (α = 90°) is not rhombohedral."""
+    from dara.server.table_export import lattice_with_symmetry
+
+    held = {key: {"value": value, "esd": None} for key, value in
+            dict(a=2.816, b=2.816, c=14.05, alpha=90.0, beta=90.0, gamma=120.0).items()}
+    hexagonal = lattice_with_symmetry(held, 166)
+    assert [hexagonal[key][0] for key in ("a", "b", "c", "alpha", "beta", "gamma")] == [
+        2.816, 2.816, 14.05, 90.0, 90.0, 120.0]
+    true_rhombo = lattice_with_symmetry(
+        {"a": {"value": 5.43, "esd": 0.001}, "alpha": {"value": 55.9, "esd": 0.01}}, 166
+    )
+    assert true_rhombo["a"] == (5.43, 0.001) and true_rhombo["b"][0] == true_rhombo["c"][0] == 5.43
+    assert true_rhombo["alpha"][0] == true_rhombo["beta"][0] == true_rhombo["gamma"][0] == 55.9
+
+
 def test_csv_bytes_bom_header_and_precision():
     rows = task_table_rows(5, {}, _summary())
     data = rows_to_csv(rows, TABLE_COLUMNS)

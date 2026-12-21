@@ -142,6 +142,63 @@ def test_registration_validation_and_profile_copy(tmp_path, monkeypatch):
         instrument_profiles.registered_profile_path('user-../../escape')
 
 
+def test_a_profile_name_is_registered_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(instrument_profiles, 'registry_directory', lambda: tmp_path/'profiles')
+    monkeypatch.setattr(instrument_router, 'registry_directory', lambda: tmp_path/'profiles')
+    compiled = []
+    monkeypatch.setattr(instrument_profiles, 'compile_device_file', lambda text: compiled.append(text) or (b'geq', b'ger'))
+    def upload(label):
+        return asyncio.run(instrument_router.register_profile(label=label, geometry='Bragg-Brentano', radiation='Cu', notes='',
+            verified=False, verified_by='', geq=UploadFile(file=io.BytesIO(b'geq fixture'), filename='lab.geq'), ger=None))
+    def build(label):
+        return asyncio.run(instrument_router.build_profile(instrument_router.InstrumentSetup(
+            label=label, radiation='Cu', radius=280, divergence='fixed', divergence_angle=0.5, divergence_distance=180,
+            detector='linear', detector_length=14.4, strip_width=0.075)))
+    upload('Lab Cu')
+    build('Lab D8')
+    for again, name in ((lambda: upload(' Lab Cu '), 'Lab Cu'), (lambda: build('Lab Cu'), 'Lab Cu'), (lambda: upload('Lab D8'), 'Lab D8')):
+        with pytest.raises(HTTPException) as refused:
+            again()
+        assert (refused.value.status_code, refused.value.detail) == (409, f'A profile named "{name}" already exists.')
+    assert len(compiled) == 1  # refused before the compile
+    assert sorted(item['label'] for item in instrument_profiles.registered_profiles().values()) == ['Lab Cu', 'Lab D8']
+    assert upload('Lab Cu 2')['label'] == 'Lab Cu 2'
+    # a calibration stores its derived label through _store: not refused there, the finished fit would be lost
+    assert instrument_router._store('Lab D8', 'BB', 'Cu', '', False, '', {'.geq': b'geq'})['label'] == 'Lab D8'
+
+
+def test_two_calibrations_on_one_day_get_two_labels(tmp_path, monkeypatch):
+    from datetime import datetime
+    monkeypatch.setattr(instrument_router, 'registry_directory', lambda: tmp_path / 'profiles')
+    fit = dict(detw=0.11, detw_start=0.075, soller_factor=None, absorption_cm=None, rwp_start=6.0, rwp=5.0,
+               apparent_size_nm=None, curve=[], soller_curve=[], checks=[], passed=True, geq=b'geq', ger=None, sav='SAVE=N')
+    monkeypatch.setattr(instrument_profiles, 'calibrate_profile_parameters', lambda *args: fit)
+    clock = {}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock['now'].astimezone(tz)
+    monkeypatch.setattr(instrument_router, 'datetime', Clock)
+
+    def calibrate(label, standard, hour, minute):
+        clock['now'] = datetime(2026, 12, 15, hour, minute, 5).astimezone()  # local time
+        pattern = tmp_path / f'run{hour}{minute}' / 'standard.xy'
+        pattern.parent.mkdir()
+        pattern.write_text('20 1\n')
+        job = {'id': 'j', 'status': 'running', 'profile': 'user-x', 'standard': standard, 'wavelength': 'Cu'}
+        instrument_router._run_calibration(job, 'SAVE=N', None, pattern, {'label': label, 'geometry': 'BB', 'radiation': 'Cu'})
+        assert job['status'] == 'done', job
+        assert job['result']['calibration']['date'] == '2026-12-15'  # the local day, as in the label
+        return job['result']['label']
+
+    first, second = calibrate('Lab D8', 'LaB6', 14, 30), calibrate('Lab D8', 'LaB6', 14, 42)
+    assert (first, second) == ('Lab D8, calibrated (LaB6, 2026-12-15 14:30)', 'Lab D8, calibrated (LaB6, 2026-12-15 14:42)')
+    # a recalibration replaces the suffix, in the old day-only form too
+    assert calibrate(first, 'Si', 15, 10) == 'Lab D8, calibrated (Si, 2026-12-15 15:10)'
+    assert calibrate('Lab D8, calibrated (LaB6, 2026-12-01)', 'Si', 15, 20) == 'Lab D8, calibrated (Si, 2026-12-15 15:20)'
+
+
 
 def test_profile_built_from_instrument_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(instrument_router, 'registry_directory', lambda: tmp_path/'profiles')

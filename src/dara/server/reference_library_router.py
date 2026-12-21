@@ -234,17 +234,31 @@ def _cod_rows_by_id() -> dict:
     return _COD_ROWS_BY_ID
 
 
+def _spacegroup_symbol(number) -> str | None:
+    if number is None:
+        return None
+    try:
+        from dara.plot import spacegroup_symbol
+
+        sg_int = int(number)
+        return spacegroup_symbol(sg_int) if sg_int > 0 else None
+    except Exception:
+        return None
+
+
 def _cod_item(row) -> dict:
     from dara.structure_db import cod_cache_dir, is_valid_cif_file
 
     formula, code, sg, e_hull = row
+    sg_int = int(sg) if str(sg).isdigit() else None
     return {
         "ref": f"{formula}_{sg}_(cod_{code})-0",
         "source": f"cod:{code}",
         "database": "COD",
         "database_id": str(code),
         "formula": formula,
-        "spacegroup_number": int(sg) if str(sg).isdigit() else None,
+        "spacegroup_number": sg_int,
+        "spacegroup_symbol": _spacegroup_symbol(sg_int),
         "e_hull": e_hull,
         "cached": is_valid_cif_file(cod_cache_dir() / f"{code}.cif"),
     }
@@ -255,6 +269,7 @@ def _mp_item(row: dict) -> dict:
 
     material_id, formula = str(row["material_id"]), str(row["formula"])
     spacegroup = row.get("spacegroup")
+    sg_int = int(spacegroup) if str(spacegroup).isdigit() else None
     e_hull = row.get("e_above_hull")
     suffix = "" if e_hull is None else f"-{round(1000 * float(e_hull))}"
     return {
@@ -264,7 +279,8 @@ def _mp_item(row: dict) -> dict:
         "database": "MP",
         "database_id": material_id,
         "formula": formula,
-        "spacegroup_number": int(spacegroup) if str(spacegroup).isdigit() else None,
+        "spacegroup_number": sg_int,
+        "spacegroup_symbol": _spacegroup_symbol(sg_int),
         "e_hull": e_hull,
         "cached": is_valid_cif_file(mp_cache_dir() / f"{material_id}.cif"),
     }
@@ -326,7 +342,9 @@ def search_references(query: str) -> list[dict]:
         {
             "ref": Path(item.get("filename") or item["id"]).stem, "source": f"library:{item['id']}",
             "database": "Library", "database_id": item.get("filename"), "formula": item.get("formula"),
-            "spacegroup_number": item.get("spacegroup_number"), "e_hull": None, "cached": True,
+            "spacegroup_number": item.get("spacegroup_number"),
+            "spacegroup_symbol": _spacegroup_symbol(item.get("spacegroup_number")),
+            "e_hull": None, "cached": True,
         }
         for item in library
         if _reduced(item.get("formula")) == reduced

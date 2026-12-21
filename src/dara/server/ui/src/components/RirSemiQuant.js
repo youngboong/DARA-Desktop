@@ -3,7 +3,8 @@ import { Alert, Button, Collapse, Spin, Table, Tooltip, Typography } from 'antd'
 import { DownloadOutlined } from '@ant-design/icons';
 import { API, NOT_AVAILABLE, requestJson } from './QuickRefineProgress';
 import ChemicalFormula, { FormulaText } from './ChemicalFormula';
-import { spacegroupOfPhase } from './versions.mjs';
+import { failureText, spacegroupOfPhase } from './versions.mjs';
+import { rirWithheldText } from './identification.mjs';
 import { lineText, missingPhases, rirRows, signedText } from './rirView.mjs';
 
 const { Text } = Typography;
@@ -21,7 +22,7 @@ function RirTable({ taskId, sel, identification, phaseLabel = null }) {
     setBody(null); setError('');
     requestJson(`/task/${taskId}/rir?${query}`)
       .then(data => { if (current) setBody(data); })
-      .catch(failure => { if (current) setError(failure.missing ? NOT_AVAILABLE : failure.message); });
+      .catch(failure => { if (current) setError(failure.missing ? NOT_AVAILABLE : failureText(failure)); });
     return () => { current = false; };
   }, [taskId, query]);
   if (error) return <Alert type="error" showIcon message="The RIR estimate could not be calculated." description={error} />;
@@ -45,18 +46,21 @@ function RirTable({ taskId, sel, identification, phaseLabel = null }) {
     { title: <Tooltip title="RIR − Rietveld, in wt%"><span>Δ</span></Tooltip>, dataIndex: 'delta', className: 'dara-num', render: value => signedText(value) }]),
   ];
   return <>
+    {/* Amounts come only when every phase has a line; a body cached by an older server (no `missing`)
+        still has the other phases normalised among themselves. */}
     {body.complete === false ? <Alert type="warning" showIcon style={{ marginBottom: 8 }}
-      message={<FormulaText text={`Incomplete: no RIR fraction for ${missing.join(', ') || 'one phase'}. The other phases are normalised among themselves.`} />} /> : null}
+      message={<FormulaText text={Array.isArray(body.missing) ? rirWithheldText(missing)
+        : `Incomplete: no RIR fraction for ${missing.join(', ') || 'one phase'}. The other phases are normalised among themselves.`} />} /> : null}
     <div className="dara-fit-table">
       <Table size="small" rowKey="key" dataSource={rirRows(body)} columns={columns} pagination={false} scroll={{ x: 'max-content' }} />
     </div>
-    <div className="dara-toolbar" style={{ marginTop: 8, alignItems: 'flex-start' }}>
-      <Button size="small" icon={<DownloadOutlined />} href={`${API}/task/${taskId}/rir.csv?${query}`}>Download CSV</Button>
-      {(body.assumptions || []).length ? <details className="dara-footnote">
-        <summary>Assumptions of the RIR method ({body.assumptions.length})</summary>
-        <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{body.assumptions.map(text => <li key={text}>{text}</li>)}</ul>
-      </details> : null}
+    <div className="dara-toolbar" style={{ marginTop: 8 }}>
+      <Button size="small" icon={<DownloadOutlined aria-hidden="true" />} href={`${API}/task/${taskId}/rir.csv?${query}`}>Download CSV</Button>
     </div>
+    {(body.assumptions || []).length ? <details className="dara-footnote" style={{ marginTop: 6 }}>
+      <summary>Assumptions of the RIR method ({body.assumptions.length})</summary>
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{body.assumptions.map(text => <li key={text}>{text}</li>)}</ul>
+    </details> : null}
   </>;
 }
 

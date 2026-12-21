@@ -307,8 +307,13 @@ def mass_balance(
                 if moved is not None:
                     variance += (moved[worst] - observed[worst]) ** 2
             sigma = math.sqrt(variance)
-        effective = max(0.0, max_dev - ESD_FACTOR * sigma) if sigma else max_dev
-        level = "ok" if effective <= OK_MAX else "caution" if effective <= WARNING_MIN else "warning"
+        # largest difference still graded "ok": OK_MAX widened by the e.s.d.
+        tolerance = round(OK_MAX + ESD_FACTOR * (sigma or 0.0), 4)
+        shown = round(round(max_dev, 4), 3)  # graded on the numbers the sentence prints (no float noise)
+        level = (
+            "ok" if shown <= round(tolerance, 3)
+            else "caution" if shown <= round(tolerance + WARNING_MIN - OK_MAX, 3) else "warning"
+        )
         return {
             "status": "evaluated",
             "level": level,
@@ -333,6 +338,7 @@ def mass_balance(
                 for a in amounts
             ],
             "thresholds": {"ok_max": OK_MAX, "warning_min": WARNING_MIN},
+            "tolerance": tolerance,
         }
     except Exception as exc:  # the check is advisory and must never break a result
         return _skip(f"The mass-balance check could not be computed ({exc}).")
@@ -346,9 +352,10 @@ def mass_balance_message(block: dict | None) -> str | None:
     observed = ":".join(f"{row['observed']:.2f}" for row in block["elements"])
     expected = ":".join(f"{row['expected']:.2f}" for row in block["elements"])
     source = " (amounts read from the file name)" if block.get("source") == "filename" else ""
+    limit = block.get("tolerance", OK_MAX)
     return (
         f"Phase fractions imply {':'.join(elements)} = {observed}, but the precursors{source} "
-        f"imply {expected} (largest deviation {block['max_deviation']:.2f}). Possible "
+        f"imply {expected} (largest difference {block['max_deviation']:.3f}, limit {limit:.3f}). Possible "
         "unidentified or amorphous phase, volatile loss, or a quantification problem."
     )
 

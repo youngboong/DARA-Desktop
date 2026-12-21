@@ -18,9 +18,9 @@ export function foreignModalOpen(doc = document) {
     && !wrap.classList.contains(FIT_MODAL_CLASS) && !wrap.classList.contains(HELP_MODAL_CLASS));
 }
 
-/** True while an antd dropdown menu or select list is shown. */
+/** True while an antd popover, dropdown menu or select list is shown. */
 export function popupOpen(doc = document) {
-  return Boolean(doc.querySelector('.ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)'));
+  return Boolean(doc.querySelector('.ant-popover:not(.ant-popover-hidden), .ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)'));
 }
 
 /**
@@ -36,8 +36,8 @@ export default function useKeyboardShortcuts(enabled, contextRef, handlers) {
     const onKeyDown = event => {
       if (event.defaultPrevented) return;
       if (foreignModalHasFocus() || foreignModalOpen()) return;
-      // Escape with a menu or select list open closes only that list, not the fit view
-      // (antd menus close on an outside mousedown, not on Escape).
+      // Escape with a popover, menu or select list open closes only that, not the fit view
+      // (antd popups close on an outside mousedown, not on Escape).
       if (event.key === 'Escape' && popupOpen()) {
         document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
         return;

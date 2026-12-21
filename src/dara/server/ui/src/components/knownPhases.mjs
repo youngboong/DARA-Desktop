@@ -30,8 +30,12 @@ export function phaseSetLabel(taskId, phases) {
 export function knownPhaseNotes(entries) {
   const notes = [];
   for (const entry of Array.isArray(entries) ? entries : []) {
+    // The phase that fitted as well instead (a formula, or a record that has one).
+    const alternative = typeof entry?.alternative === 'string' ? entry.alternative : entry?.alternative?.formula;
     if (entry?.status === 'not_detected' && entry.reason === 'not_checked') {
       notes.push(`${entry.formula}: not checked (the time limit was reached)`);
+    } else if (entry?.status === 'not_detected' && entry.reason === 'same_fit' && alternative) {
+      notes.push(`${entry.formula}: not distinguishable from ${alternative} with this pattern (same fit quality)`);
     } else if (entry?.status === 'not_detected') {
       const weight = entry.removed_weight_percent;
       let detail = weight == null ? '' : ` (refined to ${Number(weight)} wt%, removed)`;
