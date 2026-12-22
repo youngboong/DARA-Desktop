@@ -23,6 +23,7 @@ import functools
 import logging
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -965,21 +966,38 @@ def is_molecular_organic(formula: str) -> bool:
     return moved(formula)
 
 
+def _cif_cell_volume(path) -> float | None:
+    """Fast regex scan of unit-cell volume without invoking pymatgen's CIF parser."""
+    from dara.search.candidate_cost import cif_cell_volume
+
+    return cif_cell_volume(path)
+
+
 def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range, *, fetch: bool = False) -> list[dict]:
     from dara.cif import Cif
+    from dara.search import quick_rank as qr
     from dara.search.prefilter import simulate_structure_reflections
     from dara.server.confidence import _reduced_formula
-    from dara.structure_db import cod_candidate_rows, cod_cache_dir, is_theoretical_cif
+    from dara.structure_db import cod_candidate_rows, cod_cache_dir
 
     rows = cod_candidate_rows(list(elements), list(precursors), 0.1)
     cache_dir = cod_cache_dir()
+    rng = tuple(two_theta_range)
     unique: "OrderedDict[tuple, dict]" = OrderedDict()
+    theo_cache: dict[str, bool] = {}
+
+    def _is_theo(path) -> bool:
+        key = str(path)
+        if key not in theo_cache:
+            theo_cache[key] = qr._cod_theoretical(path)
+        return theo_cache[key]
+
     for row in rows:
         formula, code, sg = row[0], row[1], row[2]
         if is_molecular_organic(formula):
             continue
         path = cache_dir / f"{code}.cif"
-        if path.is_file() and is_theoretical_cif(path):
+        if path.is_file() and _is_theo(path):
             continue
         try:
             reduced = _reduced_formula(str(formula)) or str(formula)
@@ -1025,20 +1043,43 @@ def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range, *, f
             except Exception:
                 logger.debug("Extra-element COD fetch failed; using cached CIFs", exc_info=True)
     patterns: list[dict] = []
+    cache_hits = 0
     for item in items:
         if _STOP.is_set():
             raise _Stopped()
-        if not item["path"].is_file() or is_theoretical_cif(item["path"]):
+        path = item["path"]
+        if not path.is_file() or _is_theo(path):
             continue
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                structure = Cif.from_file(item["path"]).to_structure()
-                if structure.volume > HINT_MAX_VOLUME_A3:
-                    continue
-                tt, intensity, _ = simulate_structure_reflections(
-                    structure, wavelength_a, tuple(two_theta_range)
-                )
+            vol = _cif_cell_volume(path)
+            if vol is not None and vol > HINT_MAX_VOLUME_A3:
+                continue
+            source = f"cod:{item['code']}"
+            cached = qr.cached_sticks(source, wavelength_a, rng)
+            if cached is not None:
+                tt, intensity = cached[0], cached[1]
+                cache_hits += 1
+                if cache_hits % 32 == 0:
+                    yield_cpu()
+            else:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    structure = Cif.from_file(path).to_structure()
+                    if structure.volume > HINT_MAX_VOLUME_A3:
+                        continue
+                    tt, intensity, d_vals = simulate_structure_reflections(
+                        structure, wavelength_a, rng
+                    )
+                    if hasattr(structure, "lattice"):
+                        try:
+                            qr._write_sticks(
+                                qr.stick_path(source, wavelength_a),
+                                rng[0], rng[1], False,
+                                tt, intensity, d_vals,
+                            )
+                        except OSError:
+                            pass
+                yield_cpu()
             patterns.append({
                 "name": f"{item['formula']}_{item['sg']}_(cod_{item['code']})-0",
                 "formula": item["formula"],
@@ -1054,7 +1095,6 @@ def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range, *, f
             logger.debug("COD reference %s skipped", item.get("code"), exc_info=True)
         if _STOP.is_set():
             raise _Stopped()
-        yield_cpu()
     return patterns
 
 

@@ -346,6 +346,7 @@ def _cod_theoretical(path: Path) -> bool:
 
 _MP_ROWS_MEMO: dict[tuple, tuple[float, list[dict]]] = {}
 MP_MEMO_TTL_S = 86400.0  # in memory and on disk (_mp_rows_path): MP entries change between releases
+OFFLINE_MEMO_TTL_S = 60.0  # offline fallback stays in memory briefly without poisoning the disk cache
 
 
 def _mp_rows_path(key: tuple) -> Path:
@@ -402,13 +403,13 @@ def mp_pool_rows(elements, e_hull_cutoff: float, limit: int, formulas=()) -> lis
         return stored
     db = MaterialsProjectDatabase(max_structures=limit, e_hull_filter=e_hull_cutoff)
     systems = ["-".join(c) for n in range(1, len(names) + 1) for c in itertools.combinations(names, n)]
-    docs = list(db._query(chemsys=systems))
+    docs = list(db._query(chemsys=systems, deduplicate=False))
     found = {db._doc_value(d, "structure").composition.reduced_formula for d in docs
              if db._doc_value(d, "structure") is not None}
     missing = [f for f in named if f not in found]
     if missing:
         try:
-            docs += db._query(formulas=missing, max_structures=max(limit, 20 * len(missing)))
+            docs += db._query(formulas=missing, max_structures=max(limit, 20 * len(missing)), deduplicate=False)
         except Exception:  # noqa: BLE001 - offline with none cached: the system query stands
             logger.warning("Quick ranking: Materials Project query of the named formulas failed", exc_info=True)
     rows, seen = [], set()
@@ -426,6 +427,8 @@ def mp_pool_rows(elements, e_hull_cutoff: float, limit: int, formulas=()) -> lis
     if not db.offline_cache_used:  # an offline stand-in is not kept for the day
         _MP_ROWS_MEMO[key] = (time.monotonic(), rows)
         _write_mp_rows(key, rows)
+    else:
+        _MP_ROWS_MEMO[key] = (time.monotonic() - MP_MEMO_TTL_S + OFFLINE_MEMO_TTL_S, rows)
     return rows
 
 
@@ -718,7 +721,44 @@ def _removed_cod() -> set[str]:
 #: Energy above hull (eV/atom) up to which Materials Project is asked for a stand-in structure.
 STAND_IN_E_HULL = 0.5
 STAND_IN_TRIES = 3  # MP structures tried per compound before it is listed without a structure
-_NO_STAND_IN: dict[str, float] = {}  # formula -> when Materials Project last had no stand-in for it
+_NO_STAND_IN: dict[str, float] = {}  # formula -> epoch time when MP last had no stand-in for it
+_NO_STAND_IN_LOADED_DIR: Path | None = None
+
+
+def _no_stand_in_path() -> Path:
+    return stick_cache_dir() / "no_stand_in.json"
+
+
+def _ensure_no_stand_in_loaded() -> None:
+    import json
+
+    global _NO_STAND_IN_LOADED_DIR  # noqa: PLW0603
+    cache_dir = stick_cache_dir()
+    if _NO_STAND_IN_LOADED_DIR == cache_dir:
+        return
+    _NO_STAND_IN_LOADED_DIR = cache_dir
+    try:
+        data = json.loads(_no_stand_in_path().read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            now = time.time()
+            for formula, ts in data.items():
+                if isinstance(formula, str) and isinstance(ts, (int, float)) and 0 <= now - float(ts) < MP_MEMO_TTL_S:
+                    _NO_STAND_IN.setdefault(formula, float(ts))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def _save_no_stand_in() -> None:
+    import json
+
+    from dara.structure_db import atomic_write_text
+
+    now = time.time()
+    fresh = {f: ts for f, ts in _NO_STAND_IN.items() if 0 <= now - float(ts) < MP_MEMO_TTL_S}
+    try:
+        atomic_write_text(_no_stand_in_path(), json.dumps(fresh))
+    except OSError:
+        logger.debug("Could not persist no_stand_in cache", exc_info=True)
 
 
 def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, include_theoretical, query) -> None:
@@ -752,8 +792,9 @@ def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, i
                 found.setdefault(row["formula"], []).append(row)
         return found
 
+    _ensure_no_stand_in_loaded()
     found = options()
-    now = time.monotonic()  # a formula MP had no stand-in for is not asked again for MP_MEMO_TTL_S (as the pool rows)
+    now = time.time()  # persisted across restarts for MP_MEMO_TTL_S (as the pool rows)
     absent = sorted(f for f in wanted - set(found) if now - _NO_STAND_IN.get(f, -math.inf) >= MP_MEMO_TTL_S)
     if absent and query:
         from dara import known_phases
@@ -761,10 +802,11 @@ def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, i
         if known_phases.mp_configured():
             try:
                 db = MaterialsProjectDatabase()
-                db._query(formulas=absent, e_hull_filter=STAND_IN_E_HULL, max_structures=20 * len(absent))
+                db._query(formulas=absent, e_hull_filter=STAND_IN_E_HULL, max_structures=20 * len(absent), deduplicate=False)
                 found = options()
                 if not db.offline_cache_used:  # an offline answer is not kept (as mp_pool_rows)
                     _NO_STAND_IN.update({f: now for f in absent if f not in found})
+                    _save_no_stand_in()
             except Exception:  # noqa: BLE001 - offline or a bad key: the compounds are listed instead
                 logger.warning("Quick ranking: Materials Project stand-in query failed", exc_info=True)
     for row in todo:
@@ -797,8 +839,8 @@ def _stand_ins(pool: Pool, lost: list[dict], wavelength_a, two_theta_range, *, i
 
 
 #: Uncached structures from which the sticks are simulated in worker processes: a pymatgen
-#: simulation takes ~0.3 s of pure Python, and starting a worker ~3 s.
-PARALLEL_STICKS_MIN = 16
+#: simulation takes ~0.3 s of pure Python, and starting a Windows worker pool ~2-3 s.
+PARALLEL_STICKS_MIN = 32
 STICK_CHUNK = 4
 
 
@@ -1941,6 +1983,7 @@ def search_candidate_cap(
     stems,
     *,
     keep_rows: int = SEARCH_KEEP_ROWS,
+    max_per_row: int = 2,
     protected=(),
     computed_only=(),
     wavelength="Cu",
@@ -1951,11 +1994,13 @@ def search_candidate_cap(
     """Stems the phase search can skip: structures outside the ``keep_rows`` best ranking rows.
 
     Rows are (formula, space group) groups ranked by their best quick-ranking score against the
-    measured pattern; every structure of a kept row stays. Protected stems, stems without
-    simulated sticks and stems that cannot be scored are always kept. ``computed_only`` stems
-    (theoretical Materials Project structures) are neither ranked nor kept unless protected:
-    their low-symmetry cells made single fits take minutes, and no benchmark truth phase needs one.
-    Returns ``(dropped_stems, report)``; nothing is dropped when the pattern cannot be ranked.
+    measured pattern. For larger pools (>15 scored stems with a clear top match >= 0.15), zero-match
+    decoys (score < 0.015), heavy non-matching structures (score < 0.04 and >= 150 merged peaks),
+    and redundant structures beyond ``max_per_row`` in the same (formula, SG) row are also skipped.
+    Protected stems, stems without simulated sticks and stems that cannot be scored are always kept.
+    ``computed_only`` stems (theoretical Materials Project structures) are neither ranked nor kept
+    unless protected: their low-symmetry cells made single fits take minutes, and no benchmark truth
+    phase needs one. Returns ``(dropped_stems, report)``.
     """
     stems = list(stems)
     report = {"keep_rows": keep_rows, "before": len(stems), "after": len(stems), "dropped": 0, "rows": 0}
@@ -1967,7 +2012,7 @@ def search_candidate_cap(
     protected = set(protected)
     computed = {stem for stem in stems if stem in set(computed_only) and stem not in protected}
     best: dict[tuple, float] = {}
-    scored: dict[str, tuple] = {}
+    scored: dict[str, tuple[tuple, float, int]] = {}
     for stem in stems:
         if stem in computed:
             continue
@@ -1986,14 +2031,42 @@ def search_candidate_cap(
         if result is None:
             continue
         key = _stem_key(stem)
-        scored[stem] = key
-        best[key] = max(best.get(key, float("-inf")), result["score"])
+        score = float(result["score"])
+        scored[stem] = (key, score, int(len(merged[0])))
+        best[key] = max(best.get(key, float("-inf")), score)
     rows = sorted(best, key=lambda key: -best[key])
     kept_rows = set(rows[:keep_rows])
-    dropped = {stem for stem, key in scored.items() if key not in kept_rows and stem not in protected}
+    dropped = {stem for stem, (key, _, _) in scored.items() if key not in kept_rows and stem not in protected}
+    zero_match_dropped = 0
+    per_row_dropped = 0
+    top_score = max(best.values(), default=0.0)
+    if len(scored) > 15 and top_score >= 0.15:
+        by_row: dict[tuple, list[tuple[float, str]]] = {}
+        for stem, (key, score, n_peaks) in scored.items():
+            if stem in dropped or stem in protected:
+                continue
+            if score < 0.015 or (score < 0.04 and n_peaks >= 150):
+                dropped.add(stem)
+                zero_match_dropped += 1
+                continue
+            by_row.setdefault(key, []).append((score, stem))
+        if max_per_row > 0:
+            for entries in by_row.values():
+                if len(entries) <= max_per_row:
+                    continue
+                entries.sort(key=lambda item: -item[0])
+                for _, stem in entries[max_per_row:]:
+                    dropped.add(stem)
+                    per_row_dropped += 1
     dropped |= computed
-    report.update({"after": len(stems) - len(dropped), "dropped": len(dropped), "rows": len(rows),
-                   "computed_only_dropped": len(computed)})
+    report.update({
+        "after": len(stems) - len(dropped),
+        "dropped": len(dropped),
+        "rows": len(rows),
+        "computed_only_dropped": len(computed),
+        "zero_match_dropped": zero_match_dropped,
+        "per_row_dropped": per_row_dropped,
+    })
     return dropped, report
 
 

@@ -178,8 +178,8 @@ def test_default_call_is_legacy(monkeypatch, tmp_path):
     assert kwargs["search_deadline"] is None
     assert kwargs["expansion_bgmn_timeout"] is None
     assert isinstance(kwargs["search_report"], dict)
-    # the stray key is never forwarded to the final refinement
-    assert captured["refinements"] and all("bgmn_timeout" not in call for call in captured["refinements"])
+    # the stray key is never forwarded to the final refinement (safe 180s cap applies instead)
+    assert captured["refinements"] and all(call.get("bgmn_timeout") == 180.0 for call in captured["refinements"])
 
     prefilter_report = document.candidate_summary["prefilter"]
     assert prefilter_report["applied"] is False

@@ -65,6 +65,11 @@ _CONFIG_KEY_ALIASES: dict[str, str] = {
     "mp-e-hull-cutoff": "mp_e_hull_cutoff",
     "max-mp": "max_mp_structures",
     "max-mp-structures": "max_mp_structures",
+    "prefilter": "candidate_prefilter",
+    "no-prefilter": "candidate_prefilter",
+    "candidate-prefilter": "candidate_prefilter",
+    "screening-timeout": "screening_timeout_s",
+    "screening-timeout-s": "screening_timeout_s",
     "two-theta-min": "two_theta_min",
     "two-theta-max": "two_theta_max",
 }
@@ -239,6 +244,9 @@ def _add_analysis_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-mp", "--cod-only", dest="use_mp", action="store_false", default=None, help="Disable Materials Project lookup (use COD only).")
     parser.add_argument("--cod", dest="use_cod", action="store_true", default=None, help="Enable COD lookup (overrides saved defaults/recipe).")
     parser.add_argument("--no-cod", dest="use_cod", action="store_false", default=None, help="Disable COD lookup.")
+    parser.add_argument("--prefilter", dest="candidate_prefilter", action="store_true", default=None, help="Enable candidate pre-filtering before BGMN screening (default: on).")
+    parser.add_argument("--no-prefilter", dest="candidate_prefilter", action="store_false", default=None, help="Disable candidate pre-filtering (screen every candidate).")
+    parser.add_argument("--screening-timeout", dest="screening_timeout_s", type=float, default=None, help="Per-candidate screening timeout in seconds (default: 300).")
     parser.add_argument("--excluded", default=None, help="Excluded 2-theta ranges (e.g. '28-29.5,43-45').")
     parser.add_argument("--no-defaults", action="store_true", default=False, help="Ignore saved defaults from 'xrd config' for this run.")
     parser.add_argument("--max-wait", type=float, default=None, help="Maximum polling wait time in seconds.")
@@ -309,6 +317,9 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     p_cfg_set.add_argument("--no-mp", "--cod-only", dest="use_mp", action="store_false", default=None, help="Default to disable Materials Project lookup (COD only).")
     p_cfg_set.add_argument("--mp-e-hull", dest="mp_e_hull_cutoff", type=float, default=None, help="Default MP energy above hull cutoff (eV/atom).")
     p_cfg_set.add_argument("--max-mp", dest="max_mp_structures", type=int, default=None, help="Default max MP structures.")
+    p_cfg_set.add_argument("--prefilter", dest="candidate_prefilter", action="store_true", default=None, help="Default to enable candidate pre-filtering before screening.")
+    p_cfg_set.add_argument("--no-prefilter", dest="candidate_prefilter", action="store_false", default=None, help="Default to disable candidate pre-filtering.")
+    p_cfg_set.add_argument("--screening-timeout", dest="screening_timeout_s", type=float, default=None, help="Default per-candidate screening timeout in seconds.")
     p_cfg_set.add_argument("--temperature", type=float, default=None, help="Default reaction temperature (C).")
     p_cfg_set.add_argument("--atmosphere", default=None, help="Default reaction atmosphere.")
     p_cfg_set.add_argument("--force", action="store_true", default=False, help="Save instrument profile without checking local profile list.")
@@ -522,6 +533,8 @@ def main(argv: list[str] | None = None) -> int:
                         "use_mp": args.use_mp,
                         "mp_e_hull_cutoff": args.mp_e_hull_cutoff,
                         "max_mp_structures": args.max_mp_structures,
+                        "candidate_prefilter": args.candidate_prefilter,
+                        "screening_timeout_s": args.screening_timeout_s,
                         "temperature": args.temperature,
                         "atmosphere": args.atmosphere,
                     }
@@ -624,6 +637,8 @@ def main(argv: list[str] | None = None) -> int:
                     "excluded_ranges": _parse_excluded_ranges(args.excluded),
                     "use_cod": args.use_cod,
                     "use_mp": args.use_mp,
+                    "candidate_prefilter": args.candidate_prefilter,
+                    "screening_timeout_s": args.screening_timeout_s,
                     "additional_cifs": args.additional_cifs,
                     "internal_standard": _parse_internal_standard(args.internal_standard),
                     "temperature": args.temperature,
@@ -677,6 +692,8 @@ def main(argv: list[str] | None = None) -> int:
                     "excluded_ranges": _parse_excluded_ranges(args.excluded),
                     "use_cod": args.use_cod,
                     "use_mp": args.use_mp,
+                    "candidate_prefilter": args.candidate_prefilter,
+                    "screening_timeout_s": args.screening_timeout_s,
                     "external_id": args.external_id,
                     "idempotency_key": args.idempotency_key,
                     "temperature": args.temperature,
@@ -729,6 +746,8 @@ def main(argv: list[str] | None = None) -> int:
                     "auto_adopt_high": args.auto_adopt_high,
                     "use_cod": args.use_cod,
                     "use_mp": args.use_mp,
+                    "candidate_prefilter": args.candidate_prefilter,
+                    "screening_timeout_s": args.screening_timeout_s,
                     "additional_cifs": args.additional_cifs,
                     "internal_standard": _parse_internal_standard(args.internal_standard),
                     "temperature": args.temperature,

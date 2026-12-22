@@ -40,7 +40,7 @@ def adaptive_single_refinement_threads() -> int:
         return int(value)
     from dara.hardware import effective_cpu_budget
 
-    return max(1, min(single_refinement_threads(), effective_cpu_budget()))
+    return max(1, min(16, single_refinement_threads(), effective_cpu_budget()))
 
 
 def with_single_refinement_threads(refinement_kwargs: dict) -> dict:

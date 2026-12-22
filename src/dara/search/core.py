@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 import time
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
@@ -10,11 +11,9 @@ from concurrent.futures import wait as wait_futures
 from traceback import print_exc
 from typing import TYPE_CHECKING, Callable, Literal
 
-import ray
-
 from dara.hardware import effective_cpu_budget
 from dara.search.data_model import PeakMatchingStrategy
-from dara.search.tree import BaseSearchTree, SearchTree, _ray_active, bgmn_budget_scope
+from dara.search.tree import BaseSearchTree, SearchTree, _lazy_ray_remote, _ray_active, bgmn_budget_scope
 from dara.settings import DaraSettings
 
 if TYPE_CHECKING:
@@ -39,7 +38,20 @@ DEFAULT_REFINEMENT_PARAMS = {"n_threads": BGMN_N_THREADS, "eps1": 0, "eps2": "0_
 DEFAULT_PEAK_MATCHING_STRATEGY = PeakMatchingStrategy.default()
 
 
-@ray.remote(num_cpus=0)
+def __getattr__(name: str):
+    if name == "ray":
+        import ray as _ray
+
+        globals()["ray"] = _ray
+        return _ray
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _loaded_ray():
+    return globals().get("ray") or sys.modules.get("ray")
+
+
+@_lazy_ray_remote(num_cpus=0)
 def _remote_expand_node(search_tree: BaseSearchTree, all_phases_result=None) -> BaseSearchTree:
     """Expand a node in the search tree."""
     try:
@@ -54,17 +66,18 @@ def _remote_expand_node(search_tree: BaseSearchTree, all_phases_result=None) -> 
         raise e
 
 
-def _shared_phases_result(search_tree: SearchTree) -> ray.ObjectRef:
+def _shared_phases_result(search_tree: SearchTree):
     """One object-store copy of the screening results, reused by every expansion task."""
+    ray_mod = _loaded_ray()
     current = search_tree.all_phases_result
     cached = getattr(search_tree, "_shared_phases_result", None)
     if cached is None or cached[0] is not current:
-        cached = (current, ray.put(current))
+        cached = (current, ray_mod.put(current))
         search_tree._shared_phases_result = cached
     return cached[1]
 
 
-def remote_expand_node(search_tree: SearchTree, nid: str) -> ray.ObjectRef:
+def remote_expand_node(search_tree: SearchTree, nid: str):
     """Expand a node in the search tree."""
     subtree = BaseSearchTree.from_search_tree(root_nid=nid, search_tree=search_tree)
     # Without this every task argument carried its own copy of all screening results
@@ -72,6 +85,17 @@ def remote_expand_node(search_tree: SearchTree, nid: str) -> ray.ObjectRef:
     shared = _shared_phases_result(search_tree)
     subtree.all_phases_result = None
     return _remote_expand_node.remote(subtree, shared)
+
+
+def _phase_set_key(search_tree: SearchTree, nid: str) -> frozenset[str] | None:
+    try:
+        node = search_tree.get_node(nid)
+        phases = getattr(getattr(node, "data", None), "current_phases", None) or ()
+        if not phases:
+            return None
+        return frozenset(str(getattr(p, "path", p)) for p in phases)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def run_expansion_loop(
@@ -92,10 +116,17 @@ def run_expansion_loop(
     runs in every iteration, so children produced by expansions that finish
     later are marked as well. Without a deadline this is the plain legacy loop.
 
+    Deduplicates identical phase sets reached via different insertion orders so
+    the tree never expands permutations like ``[A, B, C]`` and ``[A, C, B]`` twice.
+
     Returns ``{"stopped": bool, "unexpanded_nodes": int}``.
     """
     pending = [submit(search_tree, search_tree.root)]
     to_be_submitted = deque()
+    seen_phase_sets: set[frozenset[str]] = set()
+    root_key = _phase_set_key(search_tree, search_tree.root)
+    if root_key is not None:
+        seen_phase_sets.add(root_key)
     unexpanded = 0
 
     while pending:
@@ -108,6 +139,12 @@ def run_expansion_loop(
                 anchor_nid=remote_search_tree.root, search_tree=remote_search_tree
             )
             for nid in search_tree.get_expandable_children(remote_search_tree.root):
+                key = _phase_set_key(search_tree, nid)
+                if key is not None:
+                    if key in seen_phase_sets:
+                        search_tree.get_node(nid).data.status = "similar_structure"
+                        continue
+                    seen_phase_sets.add(key)
                 to_be_submitted.append(nid)
 
         if search_deadline is not None and now() >= search_deadline:
@@ -216,13 +253,14 @@ def search_phases(
 
     t_tree = time.monotonic()
     if _ray_active():
-        max_worker = ray.cluster_resources()["CPU"]
+        ray_mod = _loaded_ray()
+        max_worker = ray_mod.cluster_resources()["CPU"]
         loop_info = run_expansion_loop(
             search_tree,
             max_worker=max_worker,
             submit=remote_expand_node,
-            wait=lambda pending: ray.wait(pending, timeout=0.5),
-            get=ray.get,
+            wait=lambda pending: ray_mod.wait(pending, timeout=0.5),
+            get=ray_mod.get,
             search_deadline=search_deadline,
         )
         # Drop the ObjectRef so the returned tree stays plain data and the store copy is freed.

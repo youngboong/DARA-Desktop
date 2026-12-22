@@ -21,7 +21,11 @@ def _positive_env_int(name: str) -> int | None:
 
 
 def _sample_cpu_busy(sample_s: float = 0.05) -> float:
-    """Return recent system-wide CPU busy fraction in ``[0.0, 1.0]`` with a short TTL cache."""
+    """Return recent external system-wide CPU busy fraction in ``[0.0, 1.0]`` with a short TTL cache.
+
+    Excludes CPU used by this process and its recursive child processes (BGMN/EFLECH)
+    so DARA never throttles itself down due to its own parallel work.
+    """
     global _LOAD_CACHE
     now = time.monotonic()
     with _LOAD_LOCK:
@@ -30,7 +34,28 @@ def _sample_cpu_busy(sample_s: float = 0.05) -> float:
     try:
         import psutil
 
-        busy = max(0.0, min(1.0, float(psutil.cpu_percent(interval=sample_s)) / 100.0))
+        self_proc = psutil.Process(os.getpid())
+        own_procs = [self_proc]
+        try:
+            own_procs.extend(self_proc.children(recursive=True))
+        except (psutil.Error, OSError):
+            pass
+        primed = []
+        for proc in own_procs:
+            try:
+                proc.cpu_percent(interval=None)
+                primed.append(proc)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.Error):
+                continue
+        sys_pct = float(psutil.cpu_percent(interval=sample_s))
+        own_pct = 0.0
+        for proc in primed:
+            try:
+                own_pct += float(proc.cpu_percent(interval=None))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.Error):
+                continue
+        own_pct /= max(1, detect_cpu_count())
+        busy = max(0.0, min(1.0, (sys_pct - own_pct) / 100.0))
     except Exception:  # noqa: BLE001 - sizing is best effort
         busy = 0.0
     with _LOAD_LOCK:

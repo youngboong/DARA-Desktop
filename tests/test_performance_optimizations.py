@@ -323,3 +323,277 @@ def test_direct_known_refinement_falls_back_when_rwp_too_high(monkeypatch, tmp_p
     )
     assert not doc_fb.search_summary.get("direct_known_refinement")
     assert cap_fb.get("searched") == ["ZnO_186_(cod_9004178)-0"]
+
+
+# --------------------------------------------------------------------------- #
+# Pass 2: weighted-core screening pool, tier plan, volume dedup, lazy jobflow
+# --------------------------------------------------------------------------- #
+def test_core_budget_pool_backfill_priority_and_cancel():
+    import threading
+
+    pool = tree_mod._CoreBudgetPool(10)
+    assert pool.acquire(8)
+    # 2 tokens left: a 4-token waiter blocks while a 2-token waiter can backfill immediately.
+    got_four = threading.Event()
+    got_two = threading.Event()
+
+    def wait_four():
+        assert pool.acquire(4)
+        got_four.set()
+        pool.release(4)
+
+    t4 = threading.Thread(target=wait_four)
+    t4.start()
+    while not pool._waiters:
+        pass
+    assert pool.acquire(2)
+    got_two.set()
+    assert got_two.is_set() and not got_four.is_set()
+    pool.release(2)
+    pool.release(8)
+    t4.join(timeout=2.0)
+    assert got_four.is_set()
+
+    # Heavy waiter gets priority over a light waiter when enough tokens become free.
+    assert pool.acquire(10)
+    order: list[str] = []
+    heavy_entered = threading.Event()
+    light_entered = threading.Event()
+
+    def wait_heavy():
+        heavy_entered.set()
+        assert pool.acquire(8)
+        order.append("heavy")
+        pool.release(8)
+
+    def wait_light():
+        light_entered.set()
+        assert pool.acquire(2)
+        order.append("light")
+        pool.release(2)
+
+    th = threading.Thread(target=wait_heavy)
+    tl = threading.Thread(target=wait_light)
+    th.start()
+    heavy_entered.wait(timeout=1.0)
+    while len(pool._waiters) < 1:
+        pass
+    tl.start()
+    light_entered.wait(timeout=1.0)
+    while len(pool._waiters) < 2:
+        pass
+    pool.release(10)
+    th.join(timeout=2.0)
+    tl.join(timeout=2.0)
+    assert order == ["heavy", "light"]
+
+    # Cancelled waiter exits cleanly without deadlock.
+    assert pool.acquire(10)
+    ev = threading.Event()
+    result: list[bool] = []
+
+    def wait_cancel():
+        result.append(pool.acquire(4, cancel_event=ev))
+
+    tc = threading.Thread(target=wait_cancel)
+    tc.start()
+    while not pool._waiters:
+        pass
+    ev.set()
+    pool.wake_all()
+    tc.join(timeout=2.0)
+    assert result == [False]
+    pool.release(10)
+
+
+def test_screening_phase_plan_tiers_and_env_override(monkeypatch):
+    monkeypatch.delenv("DARA_BGMN_N_THREADS", raising=False)
+    monkeypatch.delenv("DARA_SCREENING_ITMAX", raising=False)
+    monkeypatch.delenv("DARA_HEAVY_SCREENING_ITMAX", raising=False)
+    monkeypatch.delenv("DARA_MEDIUM_SCREENING_ITMAX", raising=False)
+
+    assert tree_mod._screening_phase_plan(900, budget=23, base_threads=2, caller_params={}) == (8, 12)
+    assert tree_mod._screening_phase_plan(900, budget=6, base_threads=2, caller_params={}) == (3, 12)
+    assert tree_mod._screening_phase_plan(238, budget=23, base_threads=2, caller_params={}) == (4, 18)
+    assert tree_mod._screening_phase_plan(170, budget=23, base_threads=2, caller_params={}) == (4, 30)
+    assert tree_mod._screening_phase_plan(100, budget=23, base_threads=2, caller_params={}) == (2, 30)
+    assert tree_mod._screening_phase_plan(900, budget=23, base_threads=2, caller_params={"itmax": 50}) == (8, None)
+
+    monkeypatch.setenv("DARA_SCREENING_ITMAX", "off")
+    assert tree_mod._screening_phase_plan(900, budget=23, base_threads=2, caller_params={}) == (8, None)
+    assert tree_mod._screening_phase_plan(238, budget=23, base_threads=2, caller_params={}) == (4, None)
+    assert tree_mod._screening_phase_plan(100, budget=23, base_threads=2, caller_params={}) == (2, None)
+
+
+def test_phase_equivalence_ids_collapses_broken_cifs_by_volume_only(tmp_path):
+    from dara.jobs import _phase_equivalence_ids
+    from dara.search.candidate_cost import cif_cell_volume
+
+    valid_cif = tmp_path / "V2O5_59_(cod_1)-0.cif"
+    broken_cif = tmp_path / "V4O9.76_59_(cod_2).cif"
+    diff_vol_cif = tmp_path / "V4O9.90_59_(cod_3).cif"
+    missing_cif = tmp_path / "V4O9.99_59_(cod_4).cif"
+
+    valid_cif.write_text(
+        "data_v2o5\n"
+        "_cell_length_a 11.51\n_cell_length_b 3.56\n_cell_length_c 4.37\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_cell_volume 179.05\n"
+        "_symmetry_space_group_name_H-M 'P m m n'\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "V1 V 0.0 0.0 0.0 1.0\nO1 O 0.5 0.5 0.5 1.0\n",
+        encoding="utf-8",
+    )
+    # Invalid occupancy > 1 forces pymatgen parse failure; volume matches within 0.3%.
+    broken_cif.write_text(
+        "data_v4o9\n"
+        "_cell_length_a 11.52\n_cell_length_b 3.56\n_cell_length_c 4.37\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_cell_volume 179.42(5)\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "V1 V 0.0 0.0 0.0 1.2\nO1 O 0.5 0.5 0.5 1.2\n",
+        encoding="utf-8",
+    )
+    # No _cell_volume line: tests length/angle fallback, and volume differs by > 3%.
+    diff_vol_cif.write_text(
+        "data_v4o9_big\n"
+        "_cell_length_a 12.50\n_cell_length_b 3.56\n_cell_length_c 4.37\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "V1 V 0.0 0.0 0.0 1.2\nO1 O 0.5 0.5 0.5 1.2\n",
+        encoding="utf-8",
+    )
+    assert cif_cell_volume(broken_cif) == pytest.approx(179.42, abs=1e-4)
+    assert cif_cell_volume(diff_vol_cif) == pytest.approx(12.50 * 3.56 * 4.37, abs=1e-2)
+    assert cif_cell_volume(missing_cif) is None
+
+    slot = tuple(SimpleNamespace(path=p) for p in (valid_cif, broken_cif, diff_vol_cif, missing_cif))
+    ids = _phase_equivalence_ids([SimpleNamespace(phases=(slot,))])
+    assert ids[valid_cif] == ids[broken_cif]
+    assert ids[diff_vol_cif] != ids[valid_cif]
+    assert ids[missing_cif] != ids[valid_cif]
+
+
+def test_equivalence_merges_oxidation_states_and_prefers_stoichiometric(tmp_path):
+    from dara.jobs import _distinct_phase_combinations, _phase_equivalence_ids
+
+    neutral = tmp_path / "Bi2O3_14_(cod_1)-0.cif"
+    charged = tmp_path / "Bi2O3_14_(cod_2)-0.cif"
+    stoich = tmp_path / "V2O5_59_(cod_3)-0.cif"
+    disordered = tmp_path / "V3.5206O9.64556_59_(cod_4).cif"
+
+    neutral.write_text(
+        "data_bi2o3_n\n"
+        "_cell_length_a 5.849\n_cell_length_b 8.166\n_cell_length_c 7.510\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 113.0\n_cell_angle_gamma 90\n"
+        "_cell_volume 330.15\n"
+        "_symmetry_space_group_name_H-M 'P 21/c'\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "Bi1 Bi 0.1 0.2 0.3 1.0\nO1 O 0.4 0.5 0.6 1.0\n",
+        encoding="utf-8",
+    )
+    charged.write_text(
+        "data_bi2o3_c\n"
+        "_cell_length_a 5.830\n_cell_length_b 8.140\n_cell_length_c 7.480\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 67.07\n_cell_angle_gamma 90\n"
+        "_cell_volume 326.92\n"
+        "_symmetry_space_group_name_H-M 'P 21/c'\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "Bi1 Bi3+ 0.1 0.2 0.3 1.0\nO1 O2- 0.4 0.5 0.6 1.0\n",
+        encoding="utf-8",
+    )
+    stoich.write_text(
+        "data_v2o5\n"
+        "_cell_length_a 11.51\n_cell_length_b 3.56\n_cell_length_c 4.37\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_cell_volume 179.21\n"
+        "_symmetry_space_group_name_H-M 'P m m n'\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "V1 V 0.0 0.0 0.0 1.0\nO1 O 0.5 0.5 0.5 1.0\n",
+        encoding="utf-8",
+    )
+    disordered.write_text(
+        "data_v2o5_dis\n"
+        "_cell_length_a 11.52\n_cell_length_b 3.56\n_cell_length_c 4.37\n"
+        "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n"
+        "_cell_volume 179.51\n"
+        "_symmetry_space_group_name_H-M 'P m m n'\n"
+        "loop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n"
+        "_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n"
+        "V1 V 0.0 0.0 0.0 0.88\nO1 O 0.5 0.5 0.5 0.96\n",
+        encoding="utf-8",
+    )
+
+    res = SimpleNamespace(
+        phases=(
+            (SimpleNamespace(path=neutral), SimpleNamespace(path=charged)),
+            (SimpleNamespace(path=disordered), SimpleNamespace(path=stoich)),
+        ),
+        foms=((0.8, 0.9), (0.95, 0.85)),
+        lattice_strains=((0.0, 0.0), (0.0, 0.0)),
+        refinement_result=SimpleNamespace(lst_data=SimpleNamespace(rwp=6.2)),
+    )
+    ids = _phase_equivalence_ids([res])
+    assert ids[neutral] == ids[charged]
+    assert ids[stoich] == ids[disordered]
+
+    hyps = _distinct_phase_combinations([res], limit=5)
+    assert len(hyps) == 1
+    chosen = {item[0].path for item in hyps[0][1]}
+    assert stoich in chosen and disordered not in chosen
+    assert charged in chosen
+
+
+def test_final_refinement_skips_dominated_screening_hypotheses(monkeypatch, tmp_path):
+    from test_runtime_budget import FakeRefinement, FakeResult, run_job, salt
+
+    files = {
+        "ZnO_186_(cod_1)-0": salt("Zn", 4.0),
+        "MgO_225_(cod_2)-0": salt("Mg", 4.2),
+        "CaO_225_(cod_3)-0": salt("Ca", 4.8),
+    }
+
+    def fake_search(by_stem):
+        return [
+            FakeResult([by_stem["ZnO_186_(cod_1)-0"]], rwp=6.2),
+            FakeResult([by_stem["MgO_225_(cod_2)-0"]], rwp=6.4),
+            FakeResult([by_stem["CaO_225_(cod_3)-0"]], rwp=10.1),
+        ]
+
+    doc, _ = run_job(
+        monkeypatch,
+        tmp_path,
+        files=files,
+        search_returns=fake_search,
+        refinement_factory=lambda phases: FakeRefinement(6.0),
+    )
+    assert doc.search_summary["selected_for_final_refinement"] == 2
+    assert doc.search_summary["final_refinement_attempted"] == 2
+    refined_names = [
+        group[0].filename for group_list, _ in doc.results for group in group_list
+    ]
+    assert "ZnO_186_(cod_1)-0" in refined_names
+    assert "MgO_225_(cod_2)-0" in refined_names
+    assert "CaO_225_(cod_3)-0" not in refined_names
+
+
+def test_worker_import_skips_ray_and_jobflow():
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
+    proc = subprocess.run(
+        [sys.executable, "-c", "import sys, dara.server.worker; print('ray=' + str('ray' in sys.modules) + ',jobflow=' + str('jobflow' in sys.modules))"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    assert proc.stdout.strip().endswith("ray=False,jobflow=False")

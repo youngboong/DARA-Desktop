@@ -694,7 +694,7 @@ def _simulate_all(
                     else:
                         results[item[0]] = (item[1], item[2], item[3])
             return results
-        if parallel and len(misses) >= config.batch_size:
+        if parallel and len(misses) >= max(config.batch_size, 24):
             batches = [misses[i : i + config.batch_size] for i in range(0, len(misses), config.batch_size)]
             workers = process_pool_workers(len(batches))
             deadline = time.monotonic() + config.sim_timeout_s

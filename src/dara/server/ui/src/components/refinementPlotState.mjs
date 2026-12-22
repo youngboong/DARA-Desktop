@@ -614,7 +614,42 @@ export function buildRefinementView(plot, {
     : scale === 'sqrt' ? sqrtTicks(Math.max(minimum, range[0] + clear), range[1])
       : (values => ({ tickvals: values, ticktext: values.map(formatIntensityTick) }))(positiveTicks(range[0] + clear, range[1]));
   Object.assign(yaxis, ticks);
-  return { data, layout, rows, fullXRange: fullX || null };
+  let finalData = data;
+  if (showPhaseProfiles) {
+    const sharedBkg = data.find(trace => !trace.meta && trace.name === 'Background');
+    if (sharedBkg) {
+      const hasLegacyBase = new Set();
+      data.forEach(trace => {
+        if (trace.meta === 'phase-profile' && trace.showlegend === false && trace.fill !== 'tonexty' && trace.legendgroup) {
+          hasLegacyBase.add(trace.legendgroup);
+        }
+      });
+      const needsBase = data.some(trace => trace.meta === 'phase-profile' && trace.fill === 'tonexty'
+        && trace.visible === true && !hasLegacyBase.has(trace.legendgroup));
+      if (needsBase) {
+        finalData = [];
+        data.forEach(trace => {
+          if (trace.meta === 'phase-profile' && trace.fill === 'tonexty'
+            && trace.visible === true && !hasLegacyBase.has(trace.legendgroup)) {
+            finalData.push({
+              x: sharedBkg.x,
+              y: sharedBkg.y,
+              mode: 'lines',
+              line: { color: trace.line?.color, width: 0 },
+              fill: null,
+              showlegend: false,
+              hoverinfo: 'skip',
+              legendgroup: trace.legendgroup,
+              meta: 'phase-profile',
+              visible: true,
+            });
+          }
+          finalData.push(trace);
+        });
+      }
+    }
+  }
+  return { data: finalData, layout, rows, fullXRange: fullX || null };
 }
 
 /** Top of the curves `{xs, ys}` between `x0` and `x1` (axis units), the lines between samples included. */
@@ -665,10 +700,15 @@ function hklAnnotations(plot, data, selection, [lo, hi], { scale, range, width, 
       else if (shown) reflections.push({ x, h, k, l, intensity: value, phase, color });
     });
   });
+  const curveOf = name => {
+    const trace = plot.data.find(item => !item.meta && (item.name === name || (name === 'Observed' && /^Observed(?:\b|$)/.test(item.name || ''))));
+    return trace ? { xs: numbersOf(trace.x), ys: numbersOf(trace.y) } : null;
+  };
+  const sharedBackground = curveOf('Background');
   const phases = new Map();
   parts.forEach(({ base, profile }, phase) => {
     if (!profile) return;
-    const under = base ? numbersOf(base.y) : [];
+    const under = base ? numbersOf(base.y) : (sharedBackground ? sharedBackground.ys : []);
     phases.set(phase, { xs: numbersOf(profile.x), ys: numbersOf(profile.y).map((value, i) => (Number(value) || 0) - (Number(under[i]) || 0)) });
   });
   // Half a label's width and a pixel more: Plotly rounds where it draws the box, and a steep flank
@@ -684,10 +724,6 @@ function hklAnnotations(plot, data, selection, [lo, hi], { scale, range, width, 
     .map(trace => ({ xs: numbersOf(trace.x), ys: numbersOf(trace.y).map(value => (scale === 'log' ? (value > 0 ? Math.log10(value) : NaN) : value)),
       dots: trace.mode === 'markers', observed: !trace.meta && /^Observed(?:\b|$)/.test(trace.name || '') }));
   const gap = curves.some(curve => curve.dots) ? 5 : 3; // clear of Observed's dots too
-  const curveOf = name => {
-    const trace = plot.data.find(item => !item.meta && (item.name === name || (name === 'Observed' && /^Observed(?:\b|$)/.test(item.name || ''))));
-    return trace ? { xs: numbersOf(trace.x), ys: numbersOf(trace.y) } : null;
-  };
   const observedCurve = !reflections.length && sticks.length ? curveOf('Observed') : null;
   // Identification sticks sit at search-match shifted positions; anchor each label on its observed peak apex
   // within ±0.15° (matching figures._peak_anchor) so deep zooms do not drop the label via HKL_MAX_LIFT_PX (RM2).
@@ -695,7 +731,7 @@ function hklAnnotations(plot, data, selection, [lo, hi], { scale, range, width, 
     ? rawCandidates.map(item => ({ ...item, x: peakAnchorX(observedCurve, item.x, 0.15) }))
     : rawCandidates;
   const calc = curveOf('Calculated');
-  const background = calc ? null : curveOf('Background');
+  const background = calc ? null : sharedBackground;
   // A taller neighbour is told by the fit's curves: the scatter of the observed points is no neighbour.
   const fitted = curves.filter(curve => !curve.observed);
   const model = calc && fitted.length ? fitted : curves;

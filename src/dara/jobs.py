@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -51,17 +52,53 @@ except ImportError:
 logger = get_logger(__name__)
 
 
+FINAL_REFINEMENT_ITMAX = 40
+FINAL_REFINEMENT_BGMN_TIMEOUT_S = 180.0
+FINAL_REFINEMENT_MAX_RWP_GAP = 2.5
+
+
+def _resolve_final_bgmn_timeout(deadline: float | None = None) -> float | None:
+    """Resolve the per-candidate BGMN timeout (seconds) for final refinements."""
+    env = candidate_cost.env_setting("DARA_FINAL_BGMN_TIMEOUT_S")
+    if env == "off":
+        timeout: float | None = None
+    elif isinstance(env, float):
+        timeout = max(30.0, float(env))
+    else:
+        timeout = FINAL_REFINEMENT_BGMN_TIMEOUT_S
+    if deadline is not None:
+        remaining = max(30.0, deadline - time.monotonic())
+        timeout = remaining if timeout is None else min(timeout, remaining)
+    return timeout
+
+
+def _stem_elements_key(stem: str) -> tuple[str, ...]:
+    prefix = stem.split("_")[0]
+    try:
+        return tuple(sorted({el.symbol for el in Composition(prefix).elements}))
+    except Exception:  # noqa: BLE001
+        return tuple(sorted(set(re.findall(r"[A-Z][a-z]?", prefix))))
+
+
+def _is_disordered_stem(stem: str) -> bool:
+    return "." in stem.split("_", 1)[0]
+
+
 def _phase_equivalence_ids(results: list[SearchResult]) -> dict[Path, str]:
     """Assign one identity to crystallographically equivalent CIF references.
 
     Formula and space-group labels alone are not sufficient: distinct ordered
-    structures can share both. StructureMatcher is therefore the authority for
-    merging references. If a CIF cannot be parsed, its file identity is kept so
-    that a potentially distinct phase is never silently discarded.
+    structures can share both. StructureMatcher is therefore the primary
+    authority for merging references. Within the same SearchTree similarity slot
+    (already confirmed to share XRD patterns), alternate cell settings of the
+    same (formula, spacegroup) within 3% volume and unparseable CIF variants
+    sharing (elements, spacegroup) also collapse so redundant fits do not waste
+    final-refinement slots.
     """
     matcher = StructureMatcher()
     identities: dict[Path, str] = {}
     representatives: dict[str, list[tuple[str, object]]] = {}
+    slot_meta: dict[Path, tuple[tuple[str, ...], int | None, float]] = {}
 
     unique_phases = {
         phase.path: phase
@@ -70,6 +107,7 @@ def _phase_equivalence_ids(results: list[SearchResult]) -> dict[Path, str]:
         for phase in phases
     }
     for path, phase in sorted(unique_phases.items(), key=lambda item: str(item[0])):
+        sg_num = candidate_cost.stem_spacegroup(path.stem)
         try:
             structure = Cif.from_file(phase.path).to_structure()
             formula = structure.composition.reduced_formula
@@ -86,6 +124,11 @@ def _phase_equivalence_ids(results: list[SearchResult]) -> dict[Path, str]:
                 matched = f"structure:{formula}:{len(matches)}"
                 matches.append((matched, structure))
             identities[path] = matched
+            slot_meta[path] = (
+                tuple(sorted({el.symbol for el in structure.composition.elements})),
+                sg_num,
+                float(structure.volume),
+            )
         except Exception as exc:
             logger.warning(
                 "Could not compare phase %s structurally; preserving it as a distinct reference: %s",
@@ -93,6 +136,36 @@ def _phase_equivalence_ids(results: list[SearchResult]) -> dict[Path, str]:
                 exc,
             )
             identities[path] = f"file:{path.stem}"
+            if path.is_file():
+                vol = candidate_cost.cif_cell_volume(path)
+                if vol is not None and vol > 0:
+                    slot_meta[path] = (_stem_elements_key(path.stem), sg_num, vol)
+
+    # Inside the same similarity slot, collapse alternate cell settings (e.g. WO3 P21/c vs P21/n)
+    # and disordered/unparseable CIF variants sharing (elements, spacegroup) within 3% verified cell volume.
+    for result in results:
+        for slot in result.phases:
+            slot_buckets: dict[tuple[tuple[str, ...], int], list[tuple[float, str]]] = {}
+            for phase in slot:
+                p = phase.path
+                meta = slot_meta.get(p)
+                if meta is None:
+                    continue
+                els_key, sg_num, vol = meta
+                if els_key and sg_num is not None and vol > 0:
+                    bucket = slot_buckets.setdefault((els_key, sg_num), [])
+                    merged = next(
+                        (
+                            ident
+                            for other_vol, ident in bucket
+                            if abs(vol - other_vol) / max(vol, other_vol) <= 0.03
+                        ),
+                        None,
+                    )
+                    if merged is not None:
+                        identities[p] = merged
+                    else:
+                        bucket.append((vol, identities[p]))
     return identities
 
 
@@ -130,7 +203,8 @@ def _collect_distinct_phase_combinations(
             for phase, fom, strain in zip(phases, foms, strains):
                 identity = phase_identities[phase.path]
                 current = best_by_identity.get(identity)
-                if current is None or fom > current[1]:
+                rank = (not _is_disordered_stem(phase.path.stem), fom)
+                if current is None or rank > (not _is_disordered_stem(current[0].path.stem), current[1]):
                     best_by_identity[identity] = (phase, fom, strain)
             slot_choices.append(
                 sorted(best_by_identity.values(), key=lambda item: item[1], reverse=True)[
@@ -838,22 +912,39 @@ class PhaseSearchMaker(Maker):
                         raise ValueError("Elemental mode requires at least one element.")
                     logger.info("Elemental mode; loading phases in %s.", "-".join(elements))
                     for db in cif_dbs:
+                        extra = (
+                            {"deduplicate": False}
+                            if deduplicate_structures and isinstance(db, MaterialsProjectDatabase)
+                            else {}
+                        )
                         db.get_cifs_by_chemsys(
                             elements,
                             e_hull_filter=database_e_hull_filter,
                             copy_files=True,
                             dest_dir=cifs_path.as_posix(),
+                            **extra,
                         )
 
                     # Known starting/expected phases should never be lost just because
                     # the broad database query was capped or filtered.
-                    for db in cif_dbs:
-                        db.get_cifs_by_formulas(
-                            precursors,
-                            e_hull_filter=database_e_hull_filter,
-                            copy_files=True,
-                            dest_dir=cifs_path.as_posix(),
+                    if precursors:
+                        existing_stems = [path.stem for path in cifs_path.glob("*.cif")]
+                        missing_precursors = known_phases.formulas_without_structure(
+                            precursors, existing_stems
                         )
+                        for db in cif_dbs if missing_precursors else []:
+                            extra = (
+                                {"deduplicate": False}
+                                if deduplicate_structures and isinstance(db, MaterialsProjectDatabase)
+                                else {}
+                            )
+                            db.get_cifs_by_formulas(
+                                missing_precursors,
+                                e_hull_filter=database_e_hull_filter,
+                                copy_files=True,
+                                dest_dir=cifs_path.as_posix(),
+                                **extra,
+                            )
             else:
                 if not precursors:
                     raise ValueError("Reaction mode requires precursor formulas.")
@@ -939,7 +1030,32 @@ class PhaseSearchMaker(Maker):
             outcome.report["reason_not_applied"] = reason
         cif_paths = outcome.kept
         candidate_summary["prefilter"] = outcome.report
-        if outcome.sticks:
+        sticks_for_cap = outcome.sticks
+        if (
+            enabled
+            and not sticks_for_cap
+            and len(cif_paths) > 15
+            and getattr(xrd_data, "angles", None) is not None
+        ):
+            from dara.search.prefilter import PrefilterConfig, _simulate_all
+
+            try:
+                wl_a = candidate_cost.wavelength_angstrom(search_kwargs.get("wavelength", "Cu"))
+                angles_arr = xrd_data.angles
+                lo = float(range_params["wmin"]) if range_params.get("wmin") is not None else float(min(angles_arr))
+                hi = float(range_params["wmax"]) if range_params.get("wmax") is not None else float(max(angles_arr))
+                raw_sims = _simulate_all(
+                    [Path(getattr(p, "path", p)) for p in cif_paths],
+                    wl_a,
+                    (max(1.0, lo - 6.0), min(178.0, hi + 6.0)),
+                    simulate=None,
+                    parallel=True,
+                    config=PrefilterConfig(),
+                )
+                sticks_for_cap = {stem: sim for stem, sim in raw_sims.items() if isinstance(sim, tuple)}
+            except Exception:  # noqa: BLE001 - fall back to un-capped screening
+                logger.debug("Fallback stick loading for ranking cap failed", exc_info=True)
+        if sticks_for_cap:
             # Only structures of the best quick-ranking rows reach BGMN screening and the tree.
             from dara.search.prefilter import stem_formula
             from dara.search.quick_rank import search_candidate_cap
@@ -956,7 +1072,7 @@ class PhaseSearchMaker(Maker):
             # a precursor's computed polymorphs are kept only when it has no measured structure
             measured = {stem_formula(stem) for stem in stems if stem not in computed}
             dropped, candidate_summary["ranking_cap"] = search_candidate_cap(
-                xrd_data.angles, xrd_data.intensities, outcome.sticks, stems,
+                xrd_data.angles, xrd_data.intensities, sticks_for_cap, stems,
                 protected=set(additional_stems) | set(fixed_stems)
                 | {
                     stem for stem in stems
@@ -1042,7 +1158,13 @@ class PhaseSearchMaker(Maker):
             def _direct_refit(phases_list, working_dir):
                 dumpfn(final_refinement_params, working_dir / "phase_params.json")
                 params = {**(refinement_kwargs.get("refinement_params") or {}), "n_threads": direct_threads}
+                final_itmax = candidate_cost.resolve_itmax("DARA_FINAL_ITMAX", FINAL_REFINEMENT_ITMAX)
+                if "itmax" not in params and final_itmax is not None:
+                    params["itmax"] = final_itmax
                 extra = {"observed_peaks": observed_peaks} if observed_peaks is not None else {}
+                final_timeout = _resolve_final_bgmn_timeout(final_deadline)
+                if final_timeout is not None:
+                    extra["bgmn_timeout"] = final_timeout
                 return do_refinement(
                     pattern_path=pattern_path,
                     phases=phases_list,
@@ -1196,6 +1318,17 @@ class PhaseSearchMaker(Maker):
             final_refinement_skipped = 0
 
         if not direct_done and self.run_final_refinement and results:
+            if len(results) > 1 and not known_groups and screening_rwps:
+                min_screening_rwp = min(screening_rwps)
+                competitive = [
+                    idx
+                    for idx, rwp in enumerate(screening_rwps)
+                    if rwp <= min_screening_rwp + FINAL_REFINEMENT_MAX_RWP_GAP
+                ]
+                if 1 <= len(competitive) < len(results):
+                    results = [results[idx] for idx in competitive]
+                    screening_rwps = [screening_rwps[idx] for idx in competitive]
+                    search_summary["selected_for_final_refinement"] = len(results)
             logger.info("Final-refining %d distinct candidate hypotheses...", len(results))
             refinement_kwargs = {
                 key: value
@@ -1204,8 +1337,8 @@ class PhaseSearchMaker(Maker):
             }
             refinement_kwargs.pop("bgmn_timeout", None)
             observed_peaks = _load_observed_peaks_safe(pattern_path, search_kwargs)
-            if len(results) >= 2:
-                final_parallel, final_threads = plan_bgmn_concurrency(len(results))
+            if len(results) >= 2 and final_deadline is None:
+                final_parallel, final_threads = plan_bgmn_concurrency(len(results), max_threads_per_bgmn=12)
             else:
                 final_parallel, final_threads = 1, adaptive_single_refinement_threads()
             refined_candidates = []
@@ -1213,10 +1346,16 @@ class PhaseSearchMaker(Maker):
             removed_by_dir: dict[Path, dict[str, tuple[str, float | None]]] = {}
             final_refinement_attempted = len(results)
             state_lock = threading.Lock()
+            final_itmax = candidate_cost.resolve_itmax("DARA_FINAL_ITMAX", FINAL_REFINEMENT_ITMAX)
 
             def _final_kwargs(threads: int) -> dict:
                 params = {**(refinement_kwargs.get("refinement_params") or {}), "n_threads": threads}
+                if "itmax" not in params and final_itmax is not None:
+                    params["itmax"] = final_itmax
                 extra = {"observed_peaks": observed_peaks} if observed_peaks is not None else {}
+                final_timeout = _resolve_final_bgmn_timeout(final_deadline)
+                if final_timeout is not None:
+                    extra["bgmn_timeout"] = final_timeout
                 return {**refinement_kwargs, "refinement_params": params, **extra}
 
             def prepare(result):
@@ -1305,9 +1444,10 @@ class PhaseSearchMaker(Maker):
                     fitted_items = [item for fut in futures if (item := fut.result()) is not None]
                 for idx, _, refined, selected_phases, _, candidate_dir in fitted_items:
                     finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
+                prune_threads = adaptive_single_refinement_threads()
                 for idx, result, refined, selected_phases, screening_rwp, candidate_dir in fitted_items:
                     result, refined, selected_phases = prune(
-                        result, refined, selected_phases, candidate_dir, idx, finished, threads=final_threads
+                        result, refined, selected_phases, candidate_dir, idx, finished, threads=prune_threads
                     )
                     finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
                     checkpoint_candidate(idx, refined, candidate_dir)

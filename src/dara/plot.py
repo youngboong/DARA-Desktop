@@ -240,6 +240,9 @@ def visualize(
     plot_data = result.plot_data
     # intensities in the units of the measured file, as every export writes them (not the .dia's)
     observed, calculated, background = measured_frame(plot_data)
+    x_rounded = np.round(np.asarray(plot_data.x, dtype=float), 4).tolist()
+    y_peak = float(np.nanmax(observed)) if len(observed) else 0.0
+    y_decimals = 3 if y_peak >= 10.0 else 6
     missing_peaks, kept_missing_classes = _missing_in_fit_range(missing_peaks, missing_classes, plot_data.x)
     extra_peaks = peaks_in_fit_range(extra_peaks, plot_data.x)
     intensity_mismatch_peaks = peaks_in_fit_range(intensity_mismatch_peaks, plot_data.x)
@@ -250,8 +253,8 @@ def visualize(
     # Adding scatter plot for observed data
     fig.add_trace(
         go.Scatter(
-            x=plot_data.x,
-            y=observed.tolist(),
+            x=x_rounded,
+            y=np.round(np.asarray(observed, dtype=float), y_decimals).tolist(),
             mode="markers",
             marker=dict(color="rgba(0,0,0,.75)", size=3, symbol="circle"),
             name="Observed",
@@ -261,8 +264,8 @@ def visualize(
     # Adding line plot for calculated data
     fig.add_trace(
         go.Scatter(
-            x=plot_data.x,
-            y=calculated.tolist(),
+            x=x_rounded,
+            y=np.round(np.asarray(calculated, dtype=float), y_decimals).tolist(),
             mode="lines",
             line=dict(color="#d4380d", width=1.5),
             name="Calculated",
@@ -272,8 +275,8 @@ def visualize(
     # Adding line plot for background
     fig.add_trace(
         go.Scatter(
-            x=plot_data.x,
-            y=background.tolist(),
+            x=x_rounded,
+            y=np.round(np.asarray(background, dtype=float), y_decimals).tolist(),
             mode="lines",
             line=dict(color="#c99a2e", width=1.2, dash="dash"),
             name="Background",
@@ -286,8 +289,8 @@ def visualize(
     # the public signature for compatibility with older Python callers.
     fig.add_trace(
         go.Scatter(
-            x=plot_data.x,
-            y=diff,
+            x=x_rounded,
+            y=np.round(np.asarray(diff, dtype=float), y_decimals).tolist(),
             mode="lines",
             line=dict(color="#8c8c8c", width=1),
             name="Difference",
@@ -321,22 +324,8 @@ def visualize(
                 if phase_name in weight_fractions else label)
         fig.add_trace(
             go.Scatter(
-                x=plot_data.x,
-                y=background.tolist(),
-                mode="lines",
-                line=dict(color=color, width=0),
-                fill=None,
-                showlegend=False,
-                hoverinfo="none",
-                legendgroup=phase_name,
-                meta="phase-profile",
-                visible="legendonly",
-            )
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=plot_data.x,
-                y=np.array(phase) + background,
+                x=x_rounded,
+                y=np.round(np.asarray(phase, dtype=float) + background, y_decimals).tolist(),
                 mode="lines",
                 line=dict(color=color, width=1.5),
                 fill="tonexty",

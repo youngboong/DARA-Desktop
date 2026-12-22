@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from statistics import median
@@ -294,6 +295,79 @@ def resolve_budget_s(requested: float | None) -> float | None:
     if value is None:
         return None
     return max(float(MIN_BUDGET_S), value)
+
+
+_CELL_VOL_RE = re.compile(
+    r"^\s*_cell_volume\s+([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?:\(\d+\))?",
+    re.MULTILINE,
+)
+_CELL_PARAM_RE = {
+    name: re.compile(
+        rf"^\s*{name}\s+([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?:\(\d+\))?",
+        re.MULTILINE,
+    )
+    for name in (
+        "_cell_length_a",
+        "_cell_length_b",
+        "_cell_length_c",
+        "_cell_angle_alpha",
+        "_cell_angle_beta",
+        "_cell_angle_gamma",
+    )
+}
+
+
+def cif_cell_volume(path: Path | str) -> float | None:
+    """Fast regex scan of unit-cell volume (A^3) without invoking pymatgen's CIF parser."""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    try:
+        head = target.read_text(encoding="utf-8", errors="ignore")[:16384]
+    except OSError:
+        return None
+    match = _CELL_VOL_RE.search(head)
+    if match:
+        val = float(match.group(1))
+        return val if math.isfinite(val) and val > 0 else None
+    parsed: dict[str, float] = {}
+    for key, pattern in _CELL_PARAM_RE.items():
+        m = pattern.search(head)
+        if m:
+            parsed[key] = float(m.group(1))
+    if not all(k in parsed for k in ("_cell_length_a", "_cell_length_b", "_cell_length_c")):
+        return None
+    a = parsed["_cell_length_a"]
+    b = parsed["_cell_length_b"]
+    c = parsed["_cell_length_c"]
+    alpha = math.radians(parsed.get("_cell_angle_alpha", 90.0))
+    beta = math.radians(parsed.get("_cell_angle_beta", 90.0))
+    gamma = math.radians(parsed.get("_cell_angle_gamma", 90.0))
+    ca, cb, cg = math.cos(alpha), math.cos(beta), math.cos(gamma)
+    disc = max(0.0, 1.0 - ca * ca - cb * cb - cg * cg + 2.0 * ca * cb * cg)
+    val = a * b * c * math.sqrt(disc)
+    return val if math.isfinite(val) and val > 0 else None
+
+
+def resolve_itmax(env_name: str, default: int | None) -> int | None:
+    """Resolve an optional BGMN ``ITMAX`` iteration cap from an environment variable.
+
+    Unset or empty returns ``default``; ``"off"``/``"0"``/``"false"``/``"no"``/``"none"``/``"legacy"``
+    returns ``None`` (BGMN's default of 10x parameter count); a positive integer overrides ``default``.
+    """
+    fallback = None if default is None else int(default)
+    raw = os.environ.get(env_name)
+    if raw is None:
+        return fallback
+    text = raw.strip().lower()
+    if not text:
+        return fallback
+    if text in _OFF_WORDS or text == "none":
+        return None
+    if text.isdigit() and int(text) > 0:
+        return int(text)
+    logger.warning("Ignoring unrecognised value %r of environment variable %s.", raw, env_name)
+    return fallback
 
 
 def describe_weights(counts: list[int | None]) -> dict[str, int]:

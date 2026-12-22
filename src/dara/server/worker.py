@@ -4,14 +4,13 @@ import subprocess
 import sys
 import threading
 import time
+import sys
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from traceback import format_exc
 
-import ray
-from jobflow.managers.local import run_locally
 from monty.serialization import MontyDecoder
 
 from dara.server.utils import get_job_store, get_result_store, get_worker_store
@@ -20,6 +19,37 @@ logger = logging.getLogger("dara.server.worker")
 
 
 _SERVER = None  # (pid, create_time) of the server process that started this worker
+_WAKE_EVENT = None  # multiprocessing.Event set when a new READY task is queued
+
+
+def __getattr__(name: str):
+    if name == "ray":
+        import ray as _ray
+
+        globals()["ray"] = _ray
+        return _ray
+    if name == "run_locally":
+        from jobflow.managers.local import run_locally as _run_locally
+
+        globals()["run_locally"] = _run_locally
+        return _run_locally
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def set_wake_event(event) -> None:
+    """Register the event used to wake the worker immediately when a task is queued."""
+    global _WAKE_EVENT  # noqa: PLW0603
+    _WAKE_EVENT = event
+
+
+def notify_worker() -> None:
+    """Wake the worker process immediately; safe no-op if no wake event is attached."""
+    event = _WAKE_EVENT
+    if event is not None:
+        try:
+            event.set()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _watch_server() -> None:
@@ -57,8 +87,8 @@ def _should_stop(stop_event) -> bool:
     return (stop_event is not None and stop_event.is_set()) or _server_gone()
 
 
-def worker_process(stop_event=None, settings=None):
-    """Start the Ray worker process."""
+def worker_process(stop_event=None, settings=None, wake_event=None):
+    """Start the job worker process."""
     logger.info("Starting worker process for job execution...")
     if settings:
         for key, value in settings.items():
@@ -78,10 +108,13 @@ def worker_process(stop_event=None, settings=None):
             logger.debug(f"Job {pending[0]} has started...")
             run_job(pending[0], stop_event)
             continue
-        if stop_event is not None:
-            stop_event.wait(3)
+        if wake_event is not None:
+            wake_event.wait(1.0)
+            wake_event.clear()
+        elif stop_event is not None:
+            stop_event.wait(0.5)
         else:
-            time.sleep(3)
+            time.sleep(0.5)
 
 
 def _terminate_tree(process):
@@ -474,6 +507,10 @@ def _maybe_auto_adopt(job: dict, document) -> bool:
 
 def execute_job(uuid):
     """Run a job remotely by its UUID."""
+    run_locally_fn = globals().get("run_locally")
+    if run_locally_fn is None:
+        from jobflow.managers.local import run_locally as run_locally_fn
+
     from dara.server.automation_summary import should_fallback_sequential
     from dara.task_progress import report_progress
 
@@ -501,7 +538,7 @@ def execute_job(uuid):
                 seeded_error = None
                 result = None
                 try:
-                    result = run_locally(
+                    result = run_locally_fn(
                         job_obj,
                         raise_immediately=True,
                         store=get_job_store(get_result_store()),
@@ -542,7 +579,7 @@ def execute_job(uuid):
                         job_obj.function_kwargs = deepcopy(original_kwargs)
                         fallback_dir = Path(tmp_dir) / "fallback"
                         fallback_dir.mkdir(parents=True, exist_ok=True)
-                        result = run_locally(
+                        result = run_locally_fn(
                             job_obj,
                             raise_immediately=True,
                             store=get_job_store(get_result_store()),
@@ -592,8 +629,9 @@ def execute_job(uuid):
             worker_store.update(job)
             raise
         finally:
-            if ray.is_initialized():
-                ray.shutdown()
+            ray_mod = globals().get("ray") or sys.modules.get("ray")
+            if ray_mod is not None and ray_mod.is_initialized():
+                ray_mod.shutdown()
 
 
 _TASK_COUNTER = {"_id": "task_index"}
@@ -632,6 +670,8 @@ def add_task_record(record: dict) -> int:
         next_index = _issued_index(worker_store) + 1
         _record_issued(worker_store, next_index)  # before the record: a failed write skips a number at worst
         worker_store.update({**record, **extra, "index": next_index})
+    if record.get("status") == "READY":
+        notify_worker()
     return next_index  # never issued twice: the counter remembers the numbers of deleted tasks
 
 

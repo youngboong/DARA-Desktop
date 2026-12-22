@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 # EFLECH's search cost grows very quickly when TEIL leaves one broad interval.
 # A range below half of a wide scan can still be pathological (for example,
 # 28.8--68.4 degrees in a 9.9--100.1 degree scan took longer than 30 minutes).
-MAX_EFLECH_PARTIAL_RANGE_DEGREES = 20.0
+MAX_EFLECH_PARTIAL_RANGE_DEGREES = 12.0
 
 
 class EflechWorker:
@@ -387,15 +387,7 @@ class EflechWorker:
         bkg_area = np.arange(len(xy_content))[residuals < bkg_std * 2]
 
         points_per_deg = int(len(xy_content) / (xy_content[-1, 0] - xy_content[0, 0]))
-
-        from sklearn.cluster import AgglomerativeClustering  # ~0.6 s; not needed at server start
-
-        clustering = AgglomerativeClustering(
-            n_clusters=None,
-            distance_threshold=points_per_deg * 0.05,
-            linkage="single",
-        )
-        clustering.fit(bkg_area.reshape(-1, 1))
+        threshold = points_per_deg * 0.05
 
         # include the start and end points of the whole pattern
         breakpoints = [
@@ -410,19 +402,17 @@ class EflechWorker:
                 "upper_bound": xy_content[-1, 0],
             },
         ]
-        for i in range(clustering.n_clusters_):
-            all_points_in_cluster = xy_content[bkg_area, 0][clustering.labels_ == i]
-
-            if all_points_in_cluster[-1] - all_points_in_cluster[0] < 0.5:
-                continue
-
-            breakpoint_ = {
-                "mean": all_points_in_cluster.mean(),
-                "lower_bound": np.percentile(all_points_in_cluster, 25),
-                "upper_bound": np.percentile(all_points_in_cluster, 75),
-            }
-
-            breakpoints.append(breakpoint_)
+        if len(bkg_area) > 0:
+            splits = np.where(np.diff(bkg_area) >= threshold)[0] + 1
+            for cluster_indices in np.split(bkg_area, splits):
+                all_points_in_cluster = xy_content[cluster_indices, 0]
+                if all_points_in_cluster[-1] - all_points_in_cluster[0] < 0.5:
+                    continue
+                breakpoints.append({
+                    "mean": all_points_in_cluster.mean(),
+                    "lower_bound": np.percentile(all_points_in_cluster, 25),
+                    "upper_bound": np.percentile(all_points_in_cluster, 75),
+                })
 
         # sorted by mean
         return sorted(breakpoints, key=lambda x: x["mean"])

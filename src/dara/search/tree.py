@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import threading
 import time
 import warnings
@@ -16,19 +17,20 @@ from typing import TYPE_CHECKING, Literal
 import jenkspy
 import numpy as np
 import pandas as pd
-import ray
 from treelib import Node, Tree
 
 from dara import do_refinement_no_saving
 from dara.analysis_range import analysis_mask
 from dara.cif2str import CIF2StrError, cached_initial_lattice_abc
-from dara.hardware import plan_bgmn_concurrency
+from dara.hardware import _positive_env_int, effective_cpu_budget, plan_bgmn_concurrency
 from dara.peak_detection import detect_peaks
 from dara.refine import RefinementPhase
 from dara.search.candidate_cost import (
     LEGACY_SCREENING_TIMEOUT_S,
     classify_weight,
+    env_setting,
     estimate_reflections,
+    resolve_itmax,
 )
 from dara.search.data_model import PeakMatchingStrategy, SearchNodeData, SearchResult
 from dara.search.peak_matcher import PeakMatcher
@@ -93,10 +95,141 @@ def _acquire_bgmn_slot():
     return sem if sem is not None else nullcontext()
 
 
+SCREENING_ITMAX: int | None = 30
+HEAVY_SCREENING_ITMAX = 12
+MEDIUM_SCREENING_ITMAX = 18
+TREE_ITMAX: int | None = 40
+
+
+class _CoreBudgetPool:
+    """Weighted token pool that lets light tasks backfill while preventing heavy-task starvation."""
+
+    def __init__(self, total: int):
+        self._total = max(1, int(total))
+        self._available = self._total
+        self._cond = threading.Condition()
+        self._waiters: list[tuple[int, int]] = []
+        self._seq = 0
+
+    def acquire(self, tokens: int, cancel_event: threading.Event | None = None) -> bool:
+        req = max(1, min(self._total, int(tokens)))
+        with self._cond:
+            self._seq += 1
+            entry = (req, self._seq)
+            self._waiters.append(entry)
+            try:
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return False
+                    heavy_ready = any(
+                        other_req > req and self._available >= other_req
+                        for other_req, _ in self._waiters
+                    )
+                    if self._available >= req and not heavy_ready:
+                        self._available -= req
+                        return True
+                    self._cond.wait()
+            finally:
+                if entry in self._waiters:
+                    self._waiters.remove(entry)
+
+    def release(self, tokens: int) -> None:
+        req = max(1, min(self._total, int(tokens)))
+        with self._cond:
+            self._available = min(self._total, self._available + req)
+            self._cond.notify_all()
+
+    def wake_all(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
+
+
+def _screening_phase_plan(
+    n_reflections: int | None,
+    *,
+    budget: int,
+    base_threads: int,
+    caller_params: dict,
+) -> tuple[int, int | None]:
+    """Return ``(n_threads, itmax_override)`` for one screening candidate."""
+    env_threads = _positive_env_int("DARA_BGMN_N_THREADS")
+    if env_threads is not None:
+        req_threads = max(1, min(budget, env_threads))
+    else:
+        if n_reflections is not None and n_reflections >= 400:
+            tier = min(8, max(2, budget // 2))
+        elif n_reflections is not None and n_reflections >= 150:
+            tier = min(4, max(2, budget // 4))
+        else:
+            tier = min(2, max(1, budget // 8))
+        req_threads = max(1, min(budget, max(base_threads, tier)))
+
+    if "itmax" in caller_params:
+        phase_itmax: int | None = None
+    elif env_setting("DARA_SCREENING_ITMAX") is not None:
+        phase_itmax = resolve_itmax("DARA_SCREENING_ITMAX", SCREENING_ITMAX)
+    elif n_reflections is not None and n_reflections >= 400:
+        phase_itmax = resolve_itmax("DARA_HEAVY_SCREENING_ITMAX", HEAVY_SCREENING_ITMAX)
+    elif n_reflections is not None and n_reflections >= 200:
+        phase_itmax = resolve_itmax("DARA_MEDIUM_SCREENING_ITMAX", MEDIUM_SCREENING_ITMAX)
+    else:
+        phase_itmax = resolve_itmax("DARA_SCREENING_ITMAX", SCREENING_ITMAX)
+    return req_threads, phase_itmax
+
+
+def __getattr__(name: str):
+    if name == "ray":
+        import ray as _ray
+
+        globals()["ray"] = _ray
+        return _ray
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+class _LazyRayRemote:
+    """Wrapper mirroring ``@ray.remote`` without importing Ray until dispatched."""
+
+    def __init__(self, fn, remote_kwargs: dict):
+        self._function = fn
+        self._remote_kwargs = remote_kwargs
+        self._remote_obj = None
+
+    def _get_remote(self):
+        if self._remote_obj is None:
+            ray_mod = globals().get("ray") or sys.modules.get("ray")
+            if ray_mod is None:
+                import ray as ray_mod
+            self._remote_obj = (
+                ray_mod.remote(**self._remote_kwargs)(self._function)
+                if self._remote_kwargs
+                else ray_mod.remote(self._function)
+            )
+        return self._remote_obj
+
+    def remote(self, *args, **kwargs):
+        return self._get_remote().remote(*args, **kwargs)
+
+    def options(self, **kwargs):
+        return self._get_remote().options(**kwargs)
+
+
+def _lazy_ray_remote(fn=None, **remote_kwargs):
+    if fn is not None:
+        return _LazyRayRemote(fn, remote_kwargs)
+    return lambda func: _LazyRayRemote(func, remote_kwargs)
+
+
+def _loaded_ray():
+    return globals().get("ray") or sys.modules.get("ray")
+
+
 def _ray_active() -> bool:
     """True when a Ray cluster is active (or mocked by tests)."""
+    ray_mod = _loaded_ray()
+    if ray_mod is None:
+        return False
     try:
-        return bool(ray.cluster_resources().get("CPU", 0))
+        return bool(ray_mod.cluster_resources().get("CPU", 0))
     except Exception:  # noqa: BLE001
         return False
 
@@ -107,17 +240,24 @@ def cluster_threads(n_jobs: int) -> int:
     ``ray.init`` may start fewer CPUs than ``RAY_NUM_CPUS`` (low free memory); a task asking
     for more CPUs than the cluster owns can never be scheduled and blocks the job forever.
     """
-    try:
-        cpus = max(1, int(ray.cluster_resources().get("CPU", RAY_NUM_CPUS)))
-    except Exception:  # noqa: BLE001 - ray not initialised: fall back to the configured count
+    ray_mod = _loaded_ray()
+    if ray_mod is None:
         cpus = max(1, int(RAY_NUM_CPUS))
+    else:
+        try:
+            cpus = max(1, int(ray_mod.cluster_resources().get("CPU", RAY_NUM_CPUS)))
+        except Exception:  # noqa: BLE001 - ray not initialised: fall back to the configured count
+            cpus = max(1, int(RAY_NUM_CPUS))
     return min(batch_threads(n_jobs, total_cpus=cpus), cpus)
 
 
 def cluster_cpus() -> int:
     """CPUs of the ray cluster (``RAY_NUM_CPUS`` when ray is not running)."""
+    ray_mod = _loaded_ray()
+    if ray_mod is None:
+        return max(1, int(RAY_NUM_CPUS))
     try:
-        return max(1, int(ray.cluster_resources().get("CPU", RAY_NUM_CPUS)))
+        return max(1, int(ray_mod.cluster_resources().get("CPU", RAY_NUM_CPUS)))
     except Exception:  # noqa: BLE001 - ray not initialised
         return max(1, int(RAY_NUM_CPUS))
 
@@ -147,7 +287,7 @@ def bgmn_slots_per_worker(cpus: int | None = None, cores: int | None = None) -> 
 MATERIAL_RWP_IMPROVEMENT = 0.08
 
 
-@ray.remote
+@_lazy_ray_remote
 def remote_do_refinement_no_saving(
     pattern_path: Path,
     cif_paths: list[Path],
@@ -190,7 +330,7 @@ def remote_do_refinement_no_saving(
     return result
 
 
-@ray.remote
+@_lazy_ray_remote
 def remote_refine_chunk(
     pattern_path: Path,
     chunk: list[list[RefinementPhase]],
@@ -212,7 +352,7 @@ def remote_refine_chunk(
         ))
 
 
-@ray.remote
+@_lazy_ray_remote
 def remote_screen_refinement(
     pattern_path: Path,
     cif_paths: list[Path],
@@ -263,7 +403,7 @@ def remote_screen_refinement(
     return result, "ok", duration, None
 
 
-@ray.remote(num_cpus=1)
+@_lazy_ray_remote(num_cpus=1)
 def remote_peak_matching(
     batch: list[tuple[np.ndarray, np.ndarray]],
     return_type: Literal["PeakMatcher", "score", "jaccard"],
@@ -304,6 +444,7 @@ def batch_peak_matching(
         return remote_peak_matching._function(
             all_data, return_type=return_type, score_kwargs=score_kwargs
         )
+    ray_mod = _loaded_ray()
     batches = [
         all_data[i : i + batch_size] for i in range(0, len(all_data), batch_size)
     ]
@@ -311,7 +452,7 @@ def batch_peak_matching(
         remote_peak_matching.remote(batch, return_type=return_type, score_kwargs=score_kwargs)
         for batch in batches
     ]
-    return sum(ray.get(handles), [])
+    return sum(ray_mod.get(handles), [])
 
 
 def batch_refinement(
@@ -342,6 +483,7 @@ def batch_refinement(
             return [run_one(phases) for phases in cif_paths]
         with ThreadPoolExecutor(max_workers=parallel) as pool:
             return list(pool.map(run_one, cif_paths))
+    ray_mod = _loaded_ray()
     slots = bgmn_slots_per_worker()
     if slots > 1 and cif_paths:
         # Fewer Ray workers than cores: each task runs a chunk of refinements in threads.
@@ -362,7 +504,7 @@ def batch_refinement(
             )
             for start in range(0, len(cif_paths), per_task)
         ]
-        return [result for chunk in ray.get(handles) for result in chunk]
+        return [result for chunk in ray_mod.get(handles) for result in chunk]
     threads = cluster_threads(len(cif_paths))
     params = {**(refinement_params or {}), "n_threads": threads}
     handles = [
@@ -377,7 +519,7 @@ def batch_refinement(
         )
         for cif_paths in cif_paths
     ]
-    return ray.get(handles)
+    return ray_mod.get(handles)
 
 
 def _json_seconds(value: float | None, digits: int = 1) -> float | None:
@@ -1300,13 +1442,18 @@ class BaseSearchTree(Tree):
         self,
         all_references: list[list[RefinementPhase]],
     ) -> list[RefinementResult]:
+        params = self.refinement_params
+        if "itmax" not in params:
+            tree_itmax = resolve_itmax("DARA_TREE_ITMAX", TREE_ITMAX)
+            if tree_itmax is not None:
+                params = {**params, "itmax": tree_itmax}
         return batch_refinement(
             self.pattern_path,
             all_references,
             wavelength=self.wavelength,
             instrument_profile=self.instrument_profile,
             phase_params=self.phase_params,
-            refinement_params=self.refinement_params,
+            refinement_params=params,
             bgmn_timeout=self.bgmn_timeout,
             observed_peaks=self.peak_obs,
         )
@@ -1765,44 +1912,112 @@ class SearchTree(BaseSearchTree):
             weights[phase] = (n_reflections, classify_weight(n_reflections))
 
         pinned = list(self.pinned_phases)
-
-        def make_args(phase, timeout):
-            return (
-                self.pattern_path,
-                [*pinned, phase],
-                self.wavelength,
-                self.instrument_profile,
-                self.phase_params,
-                self.refinement_params,
-            )
+        cancel_events: dict = {}
+        core_pool: _CoreBudgetPool | None = None
 
         if not _ray_active():
-            parallel, threads = plan_bgmn_concurrency(len(phases))
-            screen_params = {**self.refinement_params, "n_threads": threads}
+            budget = effective_cpu_budget()
+            _, base_threads = plan_bgmn_concurrency(len(phases), budget=budget)
+            phase_plans = {
+                phase: _screening_phase_plan(
+                    weights[phase][0],
+                    budget=budget,
+                    base_threads=base_threads,
+                    caller_params=self.refinement_params,
+                )
+                for phase in phases
+            }
 
             def make_local_args(phase, timeout):
+                req_threads, phase_itmax = phase_plans[phase]
+                params = {**self.refinement_params, "n_threads": req_threads}
+                if phase_itmax is not None and "itmax" not in params:
+                    params["itmax"] = phase_itmax
+                return (
+                    req_threads,
+                    (
+                        self.pattern_path,
+                        [*pinned, phase],
+                        self.wavelength,
+                        self.instrument_profile,
+                        self.phase_params,
+                        params,
+                    ),
+                )
+
+            core_pool = _CoreBudgetPool(budget)
+            pool = ThreadPoolExecutor(max_workers=max(1, min(len(phases), budget)))
+            screen = remote_screen_refinement._function
+
+            def submit_local(wrapped_args, timeout):
+                req_threads, screen_args = wrapped_args
+                ev = threading.Event()
+
+                def _run():
+                    if ev.is_set() or not core_pool.acquire(req_threads, cancel_event=ev):
+                        return None, "error", 0.0, "cancelled"
+                    try:
+                        return screen(
+                            *screen_args,
+                            bgmn_timeout=timeout,
+                            attach_peak_markers=False,
+                        )
+                    finally:
+                        core_pool.release(req_threads)
+
+                fut = pool.submit(_run)
+                cancel_events[fut] = ev
+                return fut
+
+            def cancel_local(fut):
+                ev = cancel_events.get(fut)
+                if ev is not None:
+                    ev.set()
+                fut.cancel()
+                core_pool.wake_all()
+
+            calls = {
+                "submit": submit_local,
+                "wait": lambda futures: wait_futures(futures, timeout=1.0, return_when=FIRST_COMPLETED),
+                "get": lambda future: future.result(),
+                "cancel": cancel_local,
+            }
+            make_args_fn = make_local_args
+        else:
+            ray_mod = _loaded_ray()
+            slots = bgmn_slots_per_worker()
+            cpus_avail = cluster_cpus()
+            base_threads = (
+                max(BGMN_N_THREADS, min(8, cluster_threads(len(phases))))
+                if (slots <= 1 and phases and len(phases) < cpus_avail)
+                else min(BGMN_N_THREADS, cluster_threads(1))
+            )
+            phase_plans = {
+                phase: _screening_phase_plan(
+                    weights[phase][0],
+                    budget=max(1, int(cpus_avail)),
+                    base_threads=base_threads,
+                    caller_params=self.refinement_params,
+                )
+                for phase in phases
+            }
+
+            def make_args(phase, timeout):
+                _, phase_itmax = phase_plans[phase]
+                params = dict(self.refinement_params)
+                if slots <= 1 and phases and len(phases) < cpus_avail:
+                    params["n_threads"] = base_threads
+                if phase_itmax is not None and "itmax" not in params:
+                    params["itmax"] = phase_itmax
                 return (
                     self.pattern_path,
                     [*pinned, phase],
                     self.wavelength,
                     self.instrument_profile,
                     self.phase_params,
-                    screen_params,
+                    params,
                 )
 
-            pool = ThreadPoolExecutor(max_workers=max(1, parallel))
-            screen = remote_screen_refinement._function
-            calls = {
-                "submit": lambda args, timeout: pool.submit(
-                    screen, *args, bgmn_timeout=timeout, attach_peak_markers=False
-                ),
-                "wait": lambda futures: wait_futures(futures, timeout=1.0, return_when=FIRST_COMPLETED),
-                "get": lambda future: future.result(),
-                "cancel": lambda future: future.cancel(),
-            }
-            make_args_fn = make_local_args
-        else:
-            slots = bgmn_slots_per_worker()
             make_args_fn = make_args
             if slots > 1:
                 # Fewer ray workers than cores: screen in threads of this process, one BGMN each.
@@ -1818,31 +2033,14 @@ class SearchTree(BaseSearchTree):
                 }
             else:
                 pool = None
-                cpus_avail = cluster_cpus()
-                if phases and len(phases) < cpus_avail:
-                    threads = max(BGMN_N_THREADS, min(8, cluster_threads(len(phases))))
-                    screen_params = {**self.refinement_params, "n_threads": threads}
-
-                    def make_args_fn(phase, timeout):
-                        return (
-                            self.pattern_path,
-                            [*pinned, phase],
-                            self.wavelength,
-                            self.instrument_profile,
-                            self.phase_params,
-                            screen_params,
-                        )
-
-                    req_cpus = threads
-                else:
-                    req_cpus = min(BGMN_N_THREADS, cluster_threads(1))
+                req_cpus = base_threads
                 calls = {
                     "submit": lambda args, timeout: remote_screen_refinement.options(
                         num_cpus=req_cpus
                     ).remote(*args, bgmn_timeout=timeout, attach_peak_markers=False),
-                    "wait": lambda refs: ray.wait(refs, num_returns=len(refs), timeout=1.0),
-                    "get": ray.get,
-                    "cancel": lambda ref: ray.cancel(ref, force=False),
+                    "wait": lambda refs: ray_mod.wait(refs, num_returns=len(refs), timeout=1.0),
+                    "get": ray_mod.get,
+                    "cancel": lambda ref: ray_mod.cancel(ref, force=False),
                 }
         try:
             results, report = run_screening(
@@ -1856,6 +2054,10 @@ class SearchTree(BaseSearchTree):
                 **calls,
             )
         finally:
+            for ev in cancel_events.values():
+                ev.set()
+            if core_pool is not None:
+                core_pool.wake_all()
             if pool is not None:  # queued fits are dropped; running ones end within their time limit
                 pool.shutdown(wait=False, cancel_futures=True)
         # Single-phase Rwp of every reference that was screened (known-phase mode picks by it).

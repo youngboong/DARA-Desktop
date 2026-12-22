@@ -802,6 +802,7 @@ class MaterialsProjectDatabase(StructureDatabase):
         copy_files=True,
         dest_dir: str = "dara_cifs",
         exclude_gases: bool = True,
+        deduplicate: bool = True,
     ):
         """Get stable MP structures matching one of the requested formulas."""
         # "MmO" (no element Mm) makes Materials Project match the whole list by pattern (any AB compound).
@@ -812,6 +813,7 @@ class MaterialsProjectDatabase(StructureDatabase):
             formulas=canonical,
             e_hull_filter=e_hull_filter,
             max_structures=max(self.max_structures, 20 * len(canonical)),
+            deduplicate=deduplicate,
         )
         docs = [doc for doc in docs if self._doc_value(doc, "structure").composition.reduced_formula in canonical]
         # Formulas the user named are kept even when they are molecular organics.
@@ -824,6 +826,7 @@ class MaterialsProjectDatabase(StructureDatabase):
         copy_files=True,
         dest_dir: str = "dara_cifs",
         exclude_gases: bool = True,
+        deduplicate: bool = True,
     ):
         """Get stable MP structures in every sub-system of an element set."""
         elements = sorted(set(chemsys.split("-") if isinstance(chemsys, str) else chemsys))
@@ -836,6 +839,7 @@ class MaterialsProjectDatabase(StructureDatabase):
             chemsys=systems,
             e_hull_filter=e_hull_filter,
             max_structures=self.max_structures,
+            deduplicate=deduplicate,
         )
         return self._write_documents(docs, copy_files, dest_dir, exclude_gases)
 
@@ -847,6 +851,7 @@ class MaterialsProjectDatabase(StructureDatabase):
         material_ids: list[str] | None = None,
         e_hull_filter: float | None = None,
         max_structures: int | None = None,
+        deduplicate: bool = True,
     ):
         api_key = os.environ.get("MP_API_KEY")
         if not api_key:
@@ -862,6 +867,7 @@ class MaterialsProjectDatabase(StructureDatabase):
             tuple(material_ids or []),
             cutoff,
             limit,
+            bool(deduplicate),
         )
         if cache_key in self._query_cache:
             return self._query_cache[cache_key]
@@ -921,10 +927,13 @@ class MaterialsProjectDatabase(StructureDatabase):
         else:
             self.save_documents(docs, "queries")
 
-        logger.info(
-            "Materials Project returned %d structures. Deduplicating...", len(docs)
-        )
-        docs = self._deduplicate_documents(docs)
+        if deduplicate:
+            logger.info(
+                "Materials Project returned %d structures. Deduplicating...", len(docs)
+            )
+            docs = self._deduplicate_documents(docs)
+        else:
+            logger.info("Materials Project returned %d structures.", len(docs))
         if limit is not None and len(docs) > limit:
             logger.warning(
                 "Materials Project returned %s unique structures; keeping the best %s.",

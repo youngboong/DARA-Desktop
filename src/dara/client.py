@@ -56,11 +56,16 @@ RECIPE_ALLOWED_KEYS = frozenset(
         "use_mp",
         "mp_e_hull_cutoff",
         "max_mp_structures",
+        "candidate_prefilter",
+        "screening_timeout_s",
         "temperature",
         "atmosphere",
         "server_url",
     }
 )
+
+DEFAULT_CANDIDATE_PREFILTER = True
+DEFAULT_SCREENING_TIMEOUT_S = 300.0
 
 VALID_MODES = frozenset({"identification", "elemental", "reaction", "known_mixture"})
 TERMINAL_STATUSES = frozenset({"COMPLETED", "FIZZLED", "CANCELLED"})
@@ -589,6 +594,8 @@ class DaraClient:
         use_mp: bool | None = None,
         mp_e_hull_cutoff: float | None = None,
         max_mp_structures: int | None = None,
+        candidate_prefilter: bool | None = None,
+        screening_timeout_s: float | None = None,
         additional_cifs: Iterable[str | Path] | None = None,
         internal_standard: dict[str, Any] | None = None,
         confirm_wavelength: bool = False,
@@ -619,7 +626,19 @@ class DaraClient:
                 "use_mp": use_mp,
                 "mp_e_hull_cutoff": mp_e_hull_cutoff,
                 "max_mp_structures": max_mp_structures,
+                "candidate_prefilter": candidate_prefilter,
+                "screening_timeout_s": screening_timeout_s,
             },
+        )
+        eff_prefilter = (
+            DEFAULT_CANDIDATE_PREFILTER
+            if merged.get("candidate_prefilter") is None
+            else bool(merged["candidate_prefilter"])
+        )
+        eff_screening_timeout = (
+            DEFAULT_SCREENING_TIMEOUT_S
+            if merged.get("screening_timeout_s") is None
+            else float(merged["screening_timeout_s"])
         )
         form: dict[str, str] = {
             "user": str(merged.get("user") or "cli"),
@@ -627,6 +646,8 @@ class DaraClient:
             "must_elements": json.dumps(list(merged.get("must_elements") or [])),
             "precursor_formulas": json.dumps(list(merged.get("precursors") or [])),
             "confirm_wavelength": _bool_str(confirm_wavelength),
+            "candidate_prefilter": _bool_str(eff_prefilter),
+            "screening_timeout_s": str(eff_screening_timeout),
         }
         if merged.get("mode") is not None:
             form["analysis_mode"] = str(merged["mode"])
@@ -747,6 +768,16 @@ class DaraClient:
         deadline = time.monotonic() + max_wait
 
         if eff_sequential and eff_mode != "identification" and len(paths) >= 2:
+            eff_prefilter = (
+                DEFAULT_CANDIDATE_PREFILTER
+                if merged.get("candidate_prefilter") is None
+                else bool(merged["candidate_prefilter"])
+            )
+            eff_screening_timeout = (
+                DEFAULT_SCREENING_TIMEOUT_S
+                if merged.get("screening_timeout_s") is None
+                else float(merged["screening_timeout_s"])
+            )
             form: dict[str, str] = {
                 "user": str(merged.get("user") or "cli"),
                 "series_name": str(series_name or default_folder_name or "batch"),
@@ -757,6 +788,8 @@ class DaraClient:
                 "must_elements": json.dumps(list(merged.get("must_elements") or [])),
                 "precursor_formulas": json.dumps(list(merged.get("precursors") or [])),
                 "confirm_wavelength": _bool_str(bool(kwargs.get("confirm_wavelength", False))),
+                "candidate_prefilter": _bool_str(eff_prefilter),
+                "screening_timeout_s": str(eff_screening_timeout),
             }
             if eff_mode is not None:
                 form["analysis_mode"] = str(eff_mode)
@@ -862,6 +895,8 @@ class DaraClient:
                 "use_mp",
                 "mp_e_hull_cutoff",
                 "max_mp_structures",
+                "candidate_prefilter",
+                "screening_timeout_s",
                 "additional_cifs",
                 "internal_standard",
                 "confirm_wavelength",

@@ -1094,3 +1094,67 @@ def test_cli_config_precedence_and_overrides(
     assert cli.main(["run", str(pat), "--no-defaults", "--quiet"]) == 0
     assert seen_urls[-1] == "http://env-host:8898"
     assert fake_client.submit.call_args.kwargs["recipe"] is None
+
+
+def test_client_submit_and_sequential_batch_default_prefilter_parity(tmp_path: Path) -> None:
+    p1 = tmp_path / "a.xy"
+    p2 = tmp_path / "b.xy"
+    p1.write_text("10 1\n20 2\n", encoding="utf-8")
+    p2.write_text("10 2\n20 3\n", encoding="utf-8")
+
+    session = _FakeSession()
+    session.on_post("/api/submit", {"task_id": 101})
+    session.on_post("/api/submit-series", {"series_id": 7, "task_ids": [201, 202]})
+    client = DaraClient(base_url="http://127.0.0.1:8898")
+    client.session = session  # type: ignore[assignment]
+
+    client.submit(p1, mode="elemental", elements=["Co", "W", "O"], wait=False)
+    submit_data = session.calls[-1]["data"]
+    assert submit_data["candidate_prefilter"] == "true"
+    assert submit_data["screening_timeout_s"] == "300.0"
+
+    client.submit(
+        p1,
+        mode="elemental",
+        elements=["Co", "W", "O"],
+        candidate_prefilter=False,
+        screening_timeout_s=600,
+        wait=False,
+    )
+    override_data = session.calls[-1]["data"]
+    assert override_data["candidate_prefilter"] == "false"
+    assert override_data["screening_timeout_s"] == "600.0"
+
+    client.batch([p1, p2], mode="elemental", elements=["Co", "W", "O"], sequential=True, wait=False)
+    series_data = session.calls[-1]["data"]
+    assert series_data["candidate_prefilter"] == "true"
+    assert series_data["screening_timeout_s"] == "300.0"
+
+
+def test_cli_prefilter_and_screening_timeout_flags_and_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pat = tmp_path / "sample.xy"
+    pat.write_text("10 1\n20 2\n", encoding="utf-8")
+
+    assert cli.main(["config", "set", "--no-prefilter", "--screening-timeout", "600", "--quiet"]) == 0
+    saved = cli.load_cli_defaults()
+    assert saved["candidate_prefilter"] is False
+    assert saved["screening_timeout_s"] == 600.0
+
+    fake_client = MagicMock()
+    fake_client.submit.return_value = {"status": "COMPLETED", "needs_human_review": False}
+    monkeypatch.setattr(cli, "DaraClient", lambda base_url=None: fake_client)
+
+    assert cli.main(["run", str(pat), "--quiet"]) == 0
+    kw = fake_client.submit.call_args.kwargs
+    assert kw["recipe"]["candidate_prefilter"] is False
+    assert kw["recipe"]["screening_timeout_s"] == 600.0
+
+    assert cli.main(["run", str(pat), "--prefilter", "--screening-timeout", "450", "--quiet"]) == 0
+    kw2 = fake_client.submit.call_args.kwargs
+    assert kw2["candidate_prefilter"] is True
+    assert kw2["screening_timeout_s"] == 450.0
+
+    assert cli.main(["run", str(pat), "--no-prefilter", "--quiet"]) == 0
+    assert fake_client.submit.call_args.kwargs["candidate_prefilter"] is False

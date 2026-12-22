@@ -27,7 +27,7 @@ from dara.server.update_router import router as update_router
 from dara.server.annotations_router import router as annotations_router
 from dara.server import identification_router
 from dara.server.setting import get_dara_server_settings
-from dara.server.worker import mark_running_jobs_as_fizzled, worker_process
+from dara.server.worker import mark_running_jobs_as_fizzled, set_wake_event, worker_process
 
 try:
     multiprocessing.set_start_method("spawn")
@@ -94,8 +94,10 @@ async def launch_worker_process(app: FastAPI):
     except Exception:
         logging.getLogger("dara.server.app").debug("Quick-refine start-up failed", exc_info=True)
     stop_event = multiprocessing.Event()
+    wake_event = multiprocessing.Event()
+    set_wake_event(wake_event)
     _worker_process = multiprocessing.Process(target=worker_process, daemon=True,
-        args=(stop_event, get_dara_server_settings().model_dump()))
+        args=(stop_event, get_dara_server_settings().model_dump(), wake_event))
     _worker_process.start()
     threading.Thread(target=_warm_key_indexes, name="dara-key-index", daemon=True).start()
     idle_watch = None
@@ -118,7 +120,11 @@ async def launch_worker_process(app: FastAPI):
             logging.getLogger("dara.server.app").debug("Hint worker shutdown failed", exc_info=True)
         # A console Ctrl+C also reaches the worker process; Event.set() then blocks forever
         # waiting for the dead process to wake up, so it must not run on the shutdown thread.
-        setter = threading.Thread(target=stop_event.set, daemon=True)
+        def _signal_stop():
+            stop_event.set()
+            wake_event.set()
+
+        setter = threading.Thread(target=_signal_stop, daemon=True)
         setter.start()
         setter.join(timeout=2)
         _worker_process.join(timeout=1 if setter.is_alive() else 15)

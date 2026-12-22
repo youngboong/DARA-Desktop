@@ -644,6 +644,7 @@ export default function RefinementPlotly({
     // Keep Plotly fitted to its parent on container resizes (drawer toggle, tab switch, narrow screens), and
     // on a height-only change too (a plot that fills its column: a chip row wraps, a notice shows above it).
     let raf = null;
+    let timer = null;
     let observer = null;
     if (typeof ResizeObserver !== 'undefined' && gd.parentElement) {
       const sizeOf = element => [Math.round(element?.clientWidth || 0), Math.round(element?.clientHeight || 0)];
@@ -653,12 +654,17 @@ export default function RefinementPlotly({
         // A hidden plot (no width or height) keeps its drawing.
         if (!w || !h || (w === lastW && h === lastH)) return;
         [lastW, lastH] = [w, h];
-        if (raf !== null) window.cancelAnimationFrame(raf);
-        raf = window.requestAnimationFrame(() => { raf = null; if (gd._fullLayout) Plotly.Plots.resize(gd); });
+        if (timer !== null) window.clearTimeout(timer);
+        if (raf !== null) { window.cancelAnimationFrame(raf); raf = null; }
+        timer = window.setTimeout(() => {
+          timer = null;
+          raf = window.requestAnimationFrame(() => { raf = null; if (gd._fullLayout) Plotly.Plots.resize(gd); });
+        }, 60);
       });
       observer.observe(gd.parentElement);
     }
     detach.current = () => {
+      if (timer !== null) window.clearTimeout(timer);
       if (raf !== null) window.cancelAnimationFrame(raf);
       observer?.disconnect();
       detachNavigation(); detachCursor(); detachEditing(); detachAnnotating();

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import getpass
 import os
 import re
@@ -7,14 +9,17 @@ import zoneinfo
 from configparser import ConfigParser
 from contextlib import closing
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 import bson
 from bson.raw_bson import RawBSONDocument
-from jobflow import JobStore
 from maggma.core import Store
 from maggma.stores import MongoStore, MontyStore
 
 from dara.server.setting import get_dara_server_settings
+
+if TYPE_CHECKING:
+    from jobflow import JobStore
 
 
 def default_user() -> str:
@@ -375,6 +380,8 @@ def get_versions_store():
 
 
 def get_job_store(docs_store: Store) -> JobStore:
+    from jobflow import JobStore
+
     return JobStore(docs_store=docs_store)
 
 
