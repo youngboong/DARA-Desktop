@@ -157,8 +157,8 @@ def test_quick_ranking_drops_the_required_elements_when_they_leave_peaks_unexpla
     phases = []
     out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Fe", "Bi"], must_auto=True,
                            progress=lambda phase, done, total: phases.append(phase))
-    assert calls == [["Bi", "Fe"], []]
-    assert phases.count("ranking") == 2  # progress goes on through the second pass
+    assert calls == [[]]
+    assert phases.count("ranking") == 1  # single-pass pool and step-0 scoring
     assert out["must_relaxed"] is True and out["must_elements"] == []
     assert {step["formula"] for step in out["combination"]} == {"BiFeO3", "Fe2O3"}
     assert "Required elements off: phases without all of Bi, Fe explain more of the pattern." in out["caveats"]
@@ -176,7 +176,7 @@ def test_quick_ranking_keeps_the_required_elements_when_the_free_pass_explains_n
     x, y = _pattern([(A_D, A_I, 2000, 1.0), (C_D, C_I, 1500, 1.0)])  # C: no candidate explains it
     calls = _fake_pools(monkeypatch, cands)
     out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"], must_auto=True)
-    assert calls == [["Bi", "Fe"], []]  # the second pass ran and was not adopted
+    assert calls == [[]]  # single-pass pool covers both filtered and free evaluation
     assert out["must_relaxed"] is False and out["must_elements"] == ["Bi", "Fe"]
     assert [step["formula"] for step in out["combination"]] == ["BiFeO3"]
     assert not any(c.startswith("Required elements off") for c in out["caveats"])
@@ -198,7 +198,7 @@ def test_quick_ranking_drops_the_required_elements_when_the_free_pass_explains_m
     assert _total(free) >= _total(filtered) + qr.STOP_GAIN
     calls = _fake_pools(monkeypatch, cands)
     out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"], must_auto=True)
-    assert calls == [["Bi", "Fe"], []]  # the second pass runs whatever the first one leaves
+    assert calls == [[]]  # single-pass pool covers both filtered and free evaluation
     assert out["must_relaxed"] is True and out["must_elements"] == []
     assert [step["formula"] for step in out["combination"]] == ["Fe2O3", "Bi2O3"]
     assert "Required elements off: phases without all of Bi, Fe explain more of the pattern." in out["caveats"]
@@ -214,7 +214,7 @@ def test_quick_ranking_keeps_the_required_elements_when_the_free_pass_explains_l
     assert 0 < _total(free) - _total(filtered) < qr.STOP_GAIN
     calls = _fake_pools(monkeypatch, cands)
     out = qr.quick_ranking(x, y, elements=["Bi", "Fe", "O"], must_elements=["Bi", "Fe"], must_auto=True)
-    assert calls == [["Bi", "Fe"], []]
+    assert calls == [[]]
     assert out["must_relaxed"] is False and out["must_elements"] == ["Bi", "Fe"]
     assert [step["formula"] for step in out["combination"]] == ["BiFeO3"]
     assert not any(c.startswith("Required elements off") for c in out["caveats"])

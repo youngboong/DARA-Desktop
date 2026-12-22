@@ -481,11 +481,6 @@ def execute_job(uuid):
     with get_worker_store() as worker_store:
         job = worker_store.query_one(criteria={"uuid": uuid})
         try:
-            # Own a local runtime: cancellation must not stop a separate cluster.
-            if not ray.is_initialized():
-                from dara.settings import ray_init_options
-
-                ray.init(address="local", runtime_env={"working_dir": None}, **ray_init_options())
             fallback_used = False
             fallback_reasons: list[str] = []
             with TemporaryDirectory() as tmp_dir:
@@ -597,7 +592,8 @@ def execute_job(uuid):
             worker_store.update(job)
             raise
         finally:
-            ray.shutdown()
+            if ray.is_initialized():
+                ray.shutdown()
 
 
 _TASK_COUNTER = {"_id": "task_index"}

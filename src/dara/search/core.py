@@ -5,13 +5,16 @@ from __future__ import annotations
 import copy
 import time
 from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from traceback import print_exc
 from typing import TYPE_CHECKING, Callable, Literal
 
 import ray
 
+from dara.hardware import effective_cpu_budget
 from dara.search.data_model import PeakMatchingStrategy
-from dara.search.tree import BaseSearchTree, SearchTree
+from dara.search.tree import BaseSearchTree, SearchTree, _ray_active, bgmn_budget_scope
 from dara.settings import DaraSettings
 
 if TYPE_CHECKING:
@@ -186,11 +189,6 @@ def search_phases(
     if refinement_params is None:
         refinement_params = {}
 
-    if not ray.is_initialized():
-        from dara.settings import ray_init_options
-
-        ray.init(runtime_env={"working_dir": None}, **ray_init_options())
-
     phase_params = {**DEFAULT_PHASE_PARAMS, **phase_params}
     refinement_params = {**DEFAULT_REFINEMENT_PARAMS, **refinement_params}
 
@@ -216,18 +214,43 @@ def search_phases(
         expansion_bgmn_timeout=expansion_bgmn_timeout,
     )
 
-    max_worker = ray.cluster_resources()["CPU"]
     t_tree = time.monotonic()
-    loop_info = run_expansion_loop(
-        search_tree,
-        max_worker=max_worker,
-        submit=remote_expand_node,
-        wait=lambda pending: ray.wait(pending, timeout=0.5),
-        get=ray.get,
-        search_deadline=search_deadline,
-    )
-    # Drop the ObjectRef so the returned tree stays plain data and the store copy is freed.
-    search_tree.__dict__.pop("_shared_phases_result", None)
+    if _ray_active():
+        max_worker = ray.cluster_resources()["CPU"]
+        loop_info = run_expansion_loop(
+            search_tree,
+            max_worker=max_worker,
+            submit=remote_expand_node,
+            wait=lambda pending: ray.wait(pending, timeout=0.5),
+            get=ray.get,
+            search_deadline=search_deadline,
+        )
+        # Drop the ObjectRef so the returned tree stays plain data and the store copy is freed.
+        search_tree.__dict__.pop("_shared_phases_result", None)
+    else:
+        budget = effective_cpu_budget()
+        max_worker = budget
+        node_workers = max(1, min(3, budget // 4))
+        bgmn_limit = budget if budget <= 4 else max(2, budget // 2)
+
+        def _local_expand_node(tree_obj: SearchTree, nid: str) -> BaseSearchTree:
+            subtree = BaseSearchTree.from_search_tree(root_nid=nid, search_tree=tree_obj)
+            subtree.expand_root()
+            subtree.all_phases_result = None
+            return subtree
+
+        with bgmn_budget_scope(bgmn_limit), ThreadPoolExecutor(max_workers=node_workers) as pool:
+            loop_info = run_expansion_loop(
+                search_tree,
+                max_worker=node_workers,
+                submit=lambda tree_obj, nid: pool.submit(_local_expand_node, tree_obj, nid),
+                wait=lambda pending: tuple(
+                    list(items)
+                    for items in wait_futures(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                ),
+                get=lambda future: future.result(),
+                search_deadline=search_deadline,
+            )
     if search_report is not None:
         loop_info = {
             **loop_info,

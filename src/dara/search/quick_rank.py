@@ -44,6 +44,7 @@ import time
 import warnings
 from collections import OrderedDict
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -52,13 +53,16 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.signal import peak_prominences
 
+from dara.hardware import effective_cpu_budget, process_pool_workers
 from dara.search.prefilter import (
     PrefilterConfig,
+    _fast_interp,
     _in_ranges,
     _merge_reflections,
     background_settings,
     candidate_bound,
     observed_profile,
+    prepare_candidate_geometry,
     simulate_reflections,
 )
 from dara.utils import get_logger
@@ -262,6 +266,7 @@ class Pool:
         }
 
 
+@lru_cache(maxsize=8192)
 def _reduced(formula) -> str:
     from pymatgen.core import Composition
 
@@ -272,15 +277,71 @@ def _reduced(formula) -> str:
 
 
 _THEORETICAL_MEMO: dict[str, bool] = {}
+_THEORETICAL_DISK: dict[str, bool] = {}
+_THEORETICAL_CACHE_PATH: Path | None = None
+_THEORETICAL_DIRTY = False
+_THEORETICAL_LOCK = threading.Lock()
+
+
+def _ensure_theoretical_cache() -> Path:
+    import json
+
+    global _THEORETICAL_CACHE_PATH, _THEORETICAL_DISK, _THEORETICAL_DIRTY
+    target = stick_cache_dir() / "cod-theoretical.json"
+    if _THEORETICAL_CACHE_PATH != target:
+        _THEORETICAL_CACHE_PATH = target
+        _THEORETICAL_DIRTY = False
+        try:
+            loaded = json.loads(target.read_text(encoding="utf-8"))
+            _THEORETICAL_DISK = {str(k): bool(v) for k, v in loaded.items()} if isinstance(loaded, dict) else {}
+        except (OSError, ValueError, TypeError):
+            _THEORETICAL_DISK = {}
+    return target
+
+
+def _flush_theoretical_cache() -> None:
+    import json
+
+    global _THEORETICAL_DIRTY
+    with _THEORETICAL_LOCK:
+        if not _THEORETICAL_DIRTY or _THEORETICAL_CACHE_PATH is None:
+            return
+        from dara.structure_db import atomic_write_text
+
+        try:
+            atomic_write_text(_THEORETICAL_CACHE_PATH, json.dumps(_THEORETICAL_DISK))
+            _THEORETICAL_DIRTY = False
+        except OSError:
+            logger.debug("Could not persist cod-theoretical cache", exc_info=True)
 
 
 def _cod_theoretical(path: Path) -> bool:
-    from dara.structure_db import is_theoretical_cif
+    from dara.structure_db import cod_cache_dir, is_theoretical_cif
 
+    global _THEORETICAL_DIRTY
     key = str(path)
-    if key not in _THEORETICAL_MEMO:
-        _THEORETICAL_MEMO[key] = is_theoretical_cif(path)
-    return _THEORETICAL_MEMO[key]
+    with _THEORETICAL_LOCK:
+        if key in _THEORETICAL_MEMO:
+            return _THEORETICAL_MEMO[key]
+        in_shared_cod = False
+        try:
+            in_shared_cod = path.parent.resolve() == cod_cache_dir().resolve()
+        except OSError:
+            pass
+        if in_shared_cod:
+            _ensure_theoretical_cache()
+            disk_hit = _THEORETICAL_DISK.get(path.stem)
+            if disk_hit is not None:
+                _THEORETICAL_MEMO[key] = disk_hit
+                return disk_hit
+    value = is_theoretical_cif(path)
+    with _THEORETICAL_LOCK:
+        _THEORETICAL_MEMO[key] = value
+        if in_shared_cod:
+            _ensure_theoretical_cache()
+            _THEORETICAL_DISK[path.stem] = bool(value)
+            _THEORETICAL_DIRTY = True
+    return value
 
 
 _MP_ROWS_MEMO: dict[tuple, tuple[float, list[dict]]] = {}
@@ -599,16 +660,26 @@ def build_pool(
     if fetch and missing:
         pool.downloaded = len(missing) - pool.missing_cif
         pool.unavailable = pool.missing_cif
+    _flush_theoretical_cache()
     fresh: set[str] = set()
+    cached_map: dict[str, object] = {}
     if simulate:
-        todo = [e for e in entries if cached_sticks(e.source, wavelength_a, two_theta_range) is None]
+        todo = []
+        for e in entries:
+            hit = cached_sticks(e.source, wavelength_a, two_theta_range)
+            cached_map[e.source] = hit
+            if hit is None:
+                todo.append(e)
         if len(todo) >= PARALLEL_STICKS_MIN:
             fresh = _simulate_in_processes(todo, wavelength_a, two_theta_range, report, should_stop)
     for index, entry in enumerate(entries):
         if should_stop is not None and should_stop():
             break
         report("simulating", index, len(entries))
-        cached = cached_sticks(entry.source, wavelength_a, two_theta_range)
+        if simulate and entry.source not in fresh:
+            cached = cached_map.get(entry.source)
+        else:
+            cached = cached_sticks(entry.source, wavelength_a, two_theta_range)
         if cached is None:
             if not simulate:
                 continue
@@ -741,7 +812,7 @@ def _simulate_in_processes(entries, wavelength_a, two_theta_range, report, shoul
     from dara.structure_library import _stick_job
 
     chunks = [entries[i : i + STICK_CHUNK] for i in range(0, len(entries), STICK_CHUNK)]
-    workers = max(1, min(len(chunks), (os.cpu_count() or 2) // 2, 8))
+    workers = process_pool_workers(len(chunks))
     done: set[str] = set()
     try:
         with ProcessPoolExecutor(max_workers=workers) as executor:
@@ -920,11 +991,12 @@ def _aligned(ctx: _Context, d, rel, inside, points) -> tuple:
     return points[int(np.argmax((height / np.maximum(top, 1e-12)).sum(axis=1)))]
 
 
-def _score(ctx: _Context, cand: Candidate) -> dict | None:
+def _score(ctx: _Context, cand: Candidate, geom: dict | None = None) -> dict | None:
     two_theta, weight, d = cand.sticks
     bound = candidate_bound(
         ctx.profile, two_theta, weight, d, wavelength_a=ctx.lam1,
         excluded_ranges=ctx.profile.excluded, config=CONFIG, top_k=TIED_GRID_POINTS,
+        geom=geom,
     )
     if bound["K"] is None or not bound.get("grid_top"):
         return None
@@ -933,8 +1005,18 @@ def _score(ctx: _Context, cand: Candidate) -> dict | None:
         return {"score": 0.0, "explained": 0.0, "amplitude": 0.0, "scale": 1.0, "shift": 0.0,
                 "matched": 0, "expected": int(bound["n_strong"]), "model": None, "rel": None, "correlated": 0}
     lo, hi = ctx.profile.lo, ctx.profile.hi
-    inside = (two_theta > lo + CONFIG.edge_margin_deg) & (two_theta < hi - CONFIG.edge_margin_deg)
-    rel = weight / weight[inside].max()
+    if geom is not None and geom.get("judgeable"):
+        inside = geom["inside_mask"]
+        rel = geom["rel_all"]
+        strong = geom["strong_indices"]
+    else:
+        inside = (two_theta > lo + CONFIG.edge_margin_deg) & (two_theta < hi - CONFIG.edge_margin_deg)
+        rel = weight / weight[inside].max()
+        usable = inside & ~_in_ranges(two_theta, ctx.profile.excluded, CONFIG.excluded_margin_deg) & (
+            rel >= CONFIG.strong_rel
+        )
+        strong = np.where(usable)[0]
+        strong = strong[np.argsort(-rel[strong], kind="stable")][: CONFIG.max_strong]
     tied, points = points, points[:TOP_GRID_POINTS]
     amplitude = np.array([k for k, _, _ in points])
     models = _models(ctx, cand.sticks, rel, [(s, z) for _, s, z in points]) * amplitude[:, None]
@@ -944,20 +1026,15 @@ def _score(ctx: _Context, cand: Candidate) -> dict | None:
     best = int(np.argmax(scores))
     _, scale, shift = points[best]
     a = float(amplitude[best])
-    usable = inside & ~_in_ranges(two_theta, ctx.profile.excluded, CONFIG.excluded_margin_deg) & (
-        rel >= CONFIG.strong_rel
-    )
-    strong = np.where(usable)[0]
-    strong = strong[np.argsort(-rel[strong], kind="stable")][: CONFIG.max_strong]
     pos, _ = _positions(d[strong], scale, shift, ctx.lam1)
-    observed = np.interp(pos, ctx.profile.angles, ctx.profile.window_max)
+    observed = _fast_interp(pos, ctx.profile.angles, ctx.profile.window_max, ctx.profile.uniform_step)
     matched = int(np.sum(observed >= 0.5 * a * rel[strong]))
     # lines that should be visible (predicted above the noise floor) and are there in the measured
     # net pattern, overlapped or not: the "correlated peaks" a classical search-match counts
     pos, ok = _positions(d, scale, shift, ctx.lam1)
     visible = ok & (pos > lo + CONFIG.edge_margin_deg) & (pos < hi - CONFIG.edge_margin_deg) & ~_in_ranges(
         pos, ctx.profile.excluded, CONFIG.excluded_margin_deg) & (a * rel >= ctx.profile.floor)
-    correlated = int(np.sum(visible & (np.interp(pos, ctx.x, ctx.net_window) >= 0.5 * a * rel)))
+    correlated = int(np.sum(visible & (_fast_interp(pos, ctx.x, ctx.net_window, ctx.profile.uniform_step) >= 0.5 * a * rel)))
     # reported and drawn at the tied grid point that puts the lines on the observed peaks
     _, scale, shift = _aligned(ctx, d, rel, inside, [p for p in tied if p[0] == points[best][0]])
     return {
@@ -1069,23 +1146,106 @@ def _row_payload(rank: int, row: dict, lam1: float, lo: float, hi: float) -> dic
     }
 
 
-def _score_rows(ctx: _Context, candidates, excluded_keys, flags: bool = True) -> list[dict]:
+def _unit_area(ctx: _Context, geom: dict | None) -> float:
+    """Strict upper bound on sampled unit-amplitude model sum across all sticks."""
+    if not geom or not geom.get("judgeable"):
+        return 0.0
+    sig = ctx.fwhm / 2.3548
+    ka = 1.5 if ctx.lam2 else 1.0
+    return float(geom["rel_all"].sum()) * ka * (math.sqrt(2.0 * math.pi) * sig / ctx.profile.step + 1.0)
+
+
+def _score_rows(
+    ctx: _Context,
+    candidates,
+    excluded_keys,
+    flags: bool = True,
+    *,
+    geoms: dict[int, dict] | None = None,
+    unit_areas: dict[int, float] | None = None,
+    order_hint: dict[int, float] | None = None,
+    named: set[str] | None = None,
+) -> list[dict]:
     """Score every candidate against the current residual, grouped (:func:`group_rows`)."""
-    return group_rows(_score_all(ctx, candidates, excluded_keys), flags)
+    return group_rows(
+        _score_all(
+            ctx, candidates, excluded_keys,
+            geoms=geoms, unit_areas=unit_areas, order_hint=order_hint, named=named,
+            use_bound_prune=not flags and ctx.profile.uniform_step is not None,
+        ),
+        flags,
+    )
 
 
-def _score_all(ctx: _Context, candidates, excluded_keys) -> list[tuple[Candidate, dict]]:
-    scored = []
-    for cand in candidates:
-        if (cand.formula, cand.spacegroup) in excluded_keys:
-            continue
+def _score_all(
+    ctx: _Context,
+    candidates,
+    excluded_keys,
+    *,
+    geoms: dict[int, dict] | None = None,
+    unit_areas: dict[int, float] | None = None,
+    order_hint: dict[int, float] | None = None,
+    named: set[str] | None = None,
+    use_bound_prune: bool = False,
+) -> list[tuple[Candidate, dict]]:
+    active = [cand for cand in candidates if (cand.formula, cand.spacegroup) not in excluded_keys]
+    if not active:
+        return []
+    if use_bound_prune and geoms is not None and unit_areas is not None and order_hint is not None:
+        ordered = sorted(active, key=lambda c: -order_hint.get(id(c), 0.0))
+        named_set = named or set()
+        scored: list[tuple[Candidate, dict]] = []
+        skipped: list[Candidate] = []
+        best_eligible = -1.0
+        for cand in ordered:
+            cid = id(cand)
+            geom = geoms.get(cid)
+            if best_eligible > 0.0 and cand.formula not in named_set and geom and geom.get("judgeable"):
+                bound = candidate_bound(
+                    ctx.profile, *cand.sticks, wavelength_a=ctx.lam1,
+                    excluded_ranges=ctx.profile.excluded, config=CONFIG, top_k=1, geom=geom,
+                )
+                k_max = bound.get("K")
+                if k_max is not None and np.isfinite(k_max) and (k_max * unit_areas.get(cid, 0.0)) / ctx.total < best_eligible:
+                    skipped.append(cand)
+                    continue
+            try:
+                result = _score(ctx, cand, geom=geom)
+            except Exception:  # noqa: BLE001
+                logger.debug("Scoring %s failed", cand.source, exc_info=True)
+                continue
+            if result is not None:
+                scored.append((cand, result))
+                if result["model"] is not None and result["correlated"] >= MIN_CORRELATED and result["score"] > best_eligible:
+                    best_eligible = result["score"]
+        if best_eligible < 0.0 and skipped:
+            for cand in skipped:
+                try:
+                    result = _score(ctx, cand, geom=geoms.get(id(cand)))
+                except Exception:  # noqa: BLE001
+                    continue
+                if result is not None:
+                    scored.append((cand, result))
+        return scored
+
+    def _one(cand: Candidate):
         try:
-            result = _score(ctx, cand)
+            result = _score(ctx, cand, geom=geoms.get(id(cand)) if geoms is not None else None)
         except Exception:  # noqa: BLE001
             logger.debug("Scoring %s failed", cand.source, exc_info=True)
-            continue
-        if result is not None:
-            scored.append((cand, result))
+            return None
+        return (cand, result) if result is not None else None
+
+    if len(active) >= 200:
+        workers = min(effective_cpu_budget(), 8)
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                return [item for item in pool.map(_one, active) if item is not None]
+    scored = []
+    for cand in active:
+        item = _one(cand)
+        if item is not None:
+            scored.append(item)
     return scored
 
 
@@ -1102,6 +1262,9 @@ def rank(
     background=None,
     named=(),
     must_elements: Sequence[str] | None = None,
+    _geoms: dict[int, dict] | None = None,
+    _unit_areas: dict[int, float] | None = None,
+    _precomputed_step0: dict[int, tuple[Candidate, dict]] | None = None,
 ) -> dict:
     """Rank candidates and combine the best ones; see the module docstring.
 
@@ -1126,10 +1289,28 @@ def rank(
     usable = [c for c in candidates if c.sticks is not None
               and (not must_set or c.kind == "lib" or c.formula in named or _has_must_elements(c.formula, must_set))]
 
-    def score_all(excluded_keys, flags=True):
-        return _score_rows(ctx, usable, excluded_keys, flags)
-
-    rows = score_all(set())
+    if _geoms is not None:
+        geoms = _geoms
+    else:
+        geoms = {
+            id(cand): prepare_candidate_geometry(
+                ctx.profile, *cand.sticks, wavelength_a=lam1,
+                excluded_ranges=ctx.profile.excluded, config=CONFIG,
+            )
+            for cand in usable
+        }
+    if _unit_areas is not None:
+        unit_areas = _unit_areas
+    else:
+        unit_areas = {id(cand): _unit_area(ctx, geoms.get(id(cand))) for cand in usable}
+    if _precomputed_step0 is not None:
+        missing_cands = [cand for cand in usable if id(cand) not in _precomputed_step0]
+        extra_scored = _score_all(ctx, missing_cands, set(), geoms=geoms) if missing_cands else []
+        raw_scored = [_precomputed_step0[id(cand)] for cand in usable if id(cand) in _precomputed_step0] + extra_scored
+    else:
+        raw_scored = _score_all(ctx, usable, set(), geoms=geoms)
+    order_hint = {id(cand): result["score"] for cand, result in raw_scored}
+    rows = group_rows(raw_scored, flags=True)
     ranking = [_row_payload(i + 1, row, lam1, profile.lo, profile.hi) for i, row in enumerate(rows[:max_rows])]
 
     combination, picked, explained_total, lines, masks = [], set(), 0.0, [], []
@@ -1138,7 +1319,10 @@ def rank(
     stage_rows = rows
     for step in range(MAX_EXTRA_STEPS + 1):
         if step:
-            stage_rows = _score_rows(_masked(ctx, np.concatenate(masks)), usable, picked, flags=False)
+            stage_rows = _score_rows(
+                _masked(ctx, np.concatenate(masks)), usable, picked, flags=False,
+                geoms=geoms, unit_areas=unit_areas, order_hint=order_hint, named=named,
+            )
         top = next((row for row in stage_rows if row["best"]["model"] is None
                     or (step and row["best"]["explained"] < STOP_GAIN)
                     or row["best"]["correlated"] >= MIN_CORRELATED), None)
@@ -1154,7 +1338,7 @@ def rank(
             picked.add(top["key"])  # the doped entry is the same phase: not a later pick
             top = instead
         if step:  # chosen on the masked residual; its gain and model are the whole residual's
-            unmasked = _score(ctx, top["candidate"])
+            unmasked = _score(ctx, top["candidate"], geom=geoms.get(id(top["candidate"])))
             if unmasked is not None and unmasked["model"] is not None:
                 top = {**top, "best": unmasked}
         gain = top["best"]["explained"]
@@ -1616,6 +1800,28 @@ def quick_ranking(
                 "profile": None, "background": {"settings": settings},
                 "elapsed_s": round(time.perf_counter() - started, 3), "pool_s": 0.0, "caveats": [caveat],
                 "unranked": [], "_candidates": []}
+    def _rank_with_density_retry(pool_obj, base_candidates, active_must, *, geoms=None, unit_areas=None, step0=None):
+        candidates = list(base_candidates)
+        for _ in range(4):
+            res = rank(
+                angles, intensities, candidates, wavelength=wavelength, wmin=wmin, wmax=wmax,
+                excluded_ranges=excluded_ranges, background=background, named=precursors,
+                must_elements=active_must, _geoms=geoms, _unit_areas=unit_areas, _precomputed_step0=step0,
+            )
+            # a suggested structure with an impossible density makes the refinement of the whole
+            # selection fail: drop it and rank again
+            picks = {step["source"] for step in res["combination"]}  # only these: a CIF read each
+            bad = {c.source for c in candidates
+                   if c.source in picks and c.path is not None and _unphysical_density(c.path)}
+            if not bad:
+                break
+            candidates = [c for c in candidates if c.source not in bad]
+            pool_obj.caveats.append(
+                f"{len(bad)} structure{'s' if len(bad) != 1 else ''} with an unphysical density "
+                f"({', '.join(sorted(bad))}) left out of the ranking."
+            )
+        return candidates, res
+
     def run(must):
         """Pool and ranking with the ``must`` filter: ``(pool, candidates, result, pool seconds)``."""
         begun = time.perf_counter()
@@ -1630,53 +1836,73 @@ def quick_ranking(
         if progress is not None:
             progress("ranking", 0, 0)
         pool_s = time.perf_counter() - begun
-        candidates = pool.candidates
-        for _ in range(4):
-            result = rank(
-                angles, intensities, candidates, wavelength=wavelength, wmin=wmin, wmax=wmax,
-                excluded_ranges=excluded_ranges, background=background, named=precursors,
-                must_elements=must,
-            )
-            # a suggested structure with an impossible density makes the refinement of the whole
-            # selection fail: drop it and rank again
-            picks = {step["source"] for step in result["combination"]}  # only these: a CIF read each
-            bad = {c.source for c in candidates
-                   if c.source in picks and c.path is not None and _unphysical_density(c.path)}
-            if not bad:
-                break
-            candidates = [c for c in candidates if c.source not in bad]
-            pool.caveats.append(
-                f"{len(bad)} structure{'s' if len(bad) != 1 else ''} with an unphysical density "
-                f"({', '.join(sorted(bad))}) left out of the ranking."
-            )
+        candidates, result = _rank_with_density_retry(pool, pool.candidates, must)
         return pool, candidates, result, pool_s
 
     must = _normalize_elements(must_elements)
     if must:  # the pass without the filter still lists the required elements
         elements = sorted({*_normalize_elements(elements), *must})
-    pool, candidates, result, pool_s = run(must)
     relaxed = False
     if must_auto and must:
-        # named elements are required by default; a mixture of phases that each lack one of them
-        # (unreacted precursors) is found only without the filter
-        # both passes always: unexplained peaks cannot show an intensity misfit (Bi2O3-Nb2O5_500C, Fe2O3-Nb2O5_900C)
-        free = run([])
+        # Single-pass build & step-0 scoring: evaluate both must-filtered and free passes in memory.
+        begun = time.perf_counter()
+        pool = build_pool(
+            elements, precursors, lam1, two_theta_range, e_hull_cutoff=e_hull_cutoff,
+            use_cod=use_cod, use_mp=use_mp, mp_limit=mp_limit, include_theoretical=include_theoretical,
+            fetch=True, should_stop=should_stop, progress=progress, extra=list(extra_candidates),
+            must_elements=[],
+        )
+        if stopped():
+            raise Cancelled()
+        if progress is not None:
+            progress("ranking", 0, 0)
+        pool_s = time.perf_counter() - begun
+        all_usable = [c for c in pool.candidates if c.sticks is not None]
+        geoms = {
+            id(cand): prepare_candidate_geometry(
+                ctx.profile, *cand.sticks, wavelength_a=lam1,
+                excluded_ranges=ctx.profile.excluded, config=CONFIG,
+            )
+            for cand in all_usable
+        }
+        unit_areas = {id(cand): _unit_area(ctx, geoms.get(id(cand))) for cand in all_usable}
+        step0 = {
+            id(cand): (cand, res)
+            for cand, res in _score_all(ctx, all_usable, set(), geoms=geoms)
+        }
+        must_set = set(must)
+        named_set = {_reduced(f) for f in precursors}
+        must_base = [
+            c for c in pool.candidates
+            if c.kind == "lib" or c.formula in named_set or _has_must_elements(c.formula, must_set)
+        ]
+        must_cands, must_result = _rank_with_density_retry(
+            pool, must_base, must, geoms=geoms, unit_areas=unit_areas, step0=step0,
+        )
+        free_cands, free_result = _rank_with_density_retry(
+            pool, pool.candidates, [], geoms=geoms, unit_areas=unit_areas, step0=step0,
+        )
 
         def total(r):
             return r["combination"][-1]["explained_total"] if r["combination"] else 0.0
 
-        if (free[2].get("unexplained", 0) < result.get("unexplained", 0)
-                or total(free[2]) >= total(result) + STOP_GAIN):
+        if (free_result.get("unexplained", 0) < must_result.get("unexplained", 0)
+                or total(free_result) >= total(must_result) + STOP_GAIN):
             relaxed = True
-            pool, candidates, result = free[:3]
-        pool_s += free[3]
+            candidates, result = free_cands, free_result
+        else:
+            candidates, result = must_cands, must_result
+        pool_summary = pool.summary() if relaxed else {**pool.summary(), "candidates": len(candidates)}
+    else:
+        pool, candidates, result, pool_s = run(must)
+        pool_summary = pool.summary()
     if relaxed:
         # the UI finds this caveat by its start, "Required elements off": keep it
         pool.caveats.append(
             f"Required elements off: phases without all of {', '.join(must)} explain more of the pattern.")
     return {
         "status": "done",
-        "pool": pool.summary(),
+        "pool": pool_summary,
         "ranking": result["ranking"],
         "combination": result["combination"],
         "fwhm": result["fwhm"],

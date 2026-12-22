@@ -5,6 +5,9 @@ import datetime
 import json
 import logging
 import re
+import threading
+from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -137,6 +140,80 @@ def get_lattice_parameters_from_lattice(
     raise CIF2StrError(f"Unknown crystal system {crystal_system}")
 
 
+_WYCKOFF_SAFE_RE = re.compile(r"^[xyz0-9.+\-*/()\s]+$")
+_CIF_TEMPLATE_CACHE_MAX = 2048
+_CIF_TEMPLATE_LOCK = threading.Lock()
+_CIF_TEMPLATE_CACHE: "OrderedDict[tuple[str, int, int], tuple[Any, dict[str, Any], tuple[dict[str, Any], ...]]]" = OrderedDict()
+
+
+@lru_cache(maxsize=1)
+def _load_spg_db() -> dict[str, Any]:
+    with (Path(__file__).parent / "data" / "spglib_db" / "spg.json").open(
+        "r", encoding="utf-8"
+    ) as f:
+        return json.load(f)
+
+
+@lru_cache(maxsize=512)
+def _compile_wyckoff_expr(expr: str):
+    if _WYCKOFF_SAFE_RE.match(expr):
+        return eval(f"lambda x, y, z: {expr}", {"__builtins__": {}}, {})  # noqa: S307 - regex-validated arithmetic
+    return None
+
+
+def _eval_wyckoff_expr(expr: str, x: float, y: float, z: float) -> float:
+    fn = _compile_wyckoff_expr(expr)
+    if fn is not None:
+        return fn(x, y, z)
+    aeval = Interpreter(use_numpy=False, symtable={"x": x, "y": y, "z": z})
+    return aeval.eval(expr)
+
+
+def _parsed_cif_template(cif_path: Path):
+    """Cached ``(structure, spacegroup_setting, tuple_of_element_settings)`` for ``cif_path``."""
+    resolved = Path(cif_path).resolve()
+    stat = resolved.stat()
+    key = (str(resolved), stat.st_mtime_ns, stat.st_size)
+    with _CIF_TEMPLATE_LOCK:
+        hit = _CIF_TEMPLATE_CACHE.get(key)
+        if hit is not None:
+            _CIF_TEMPLATE_CACHE.move_to_end(key)
+            return hit
+
+    structure, spg = load_symmetrized_structure(cif_path)
+    hall_number = str(spg.get_symmetry_dataset().hall_number)
+    settings = _load_spg_db()[hall_number]["settings"]
+
+    best_setting = None
+    for spacegroup_setting in settings:
+        element_settings, error_count = check_wyckoff(spacegroup_setting, structure)
+        if best_setting is None or error_count < best_setting[2]:
+            best_setting = (spacegroup_setting, element_settings, error_count)
+        if error_count == 0:
+            break
+
+    spacegroup_setting, element_settings, error_count = best_setting
+    if error_count > 0:
+        logger.debug(f"CIF file: {cif_path.read_text()}")
+        logger.debug(f"Symmetry dataset: {spg.get_symmetry_dataset()}")
+        raise CIF2StrError(
+            f"Cannot find a valid lattice symmetry setting for {cif_path}."
+        )
+
+    entry = (structure, spacegroup_setting, tuple(dict(item) for item in element_settings))
+    with _CIF_TEMPLATE_LOCK:
+        _CIF_TEMPLATE_CACHE[key] = entry
+        while len(_CIF_TEMPLATE_CACHE) > _CIF_TEMPLATE_CACHE_MAX:
+            _CIF_TEMPLATE_CACHE.popitem(last=False)
+    return entry
+
+
+def cached_initial_lattice_abc(cif_path: Path) -> tuple[float, float, float]:
+    """Initial ``(a, b, c)`` (angstrom) from the cached symmetrized structure template."""
+    structure, _, _ = _parsed_cif_template(Path(cif_path))
+    return tuple(float(v) for v in structure.lattice.abc)
+
+
 def get_std_position(
     spacegroup_setting: dict[str, Any],
     wyckoff_letter: str,
@@ -154,21 +231,15 @@ def get_std_position(
     positions = [standardize_coords(*position) for position in positions]
 
     for position in positions:
-        variable_dict = {
-            "x": position[0],
-            "y": position[1],
-            "z": position[2],
-        }
+        px, py, pz = position[0], position[1], position[2]
         for std_notation in std_notations:
             constraints = std_notation.split(" ")
-
-            aeval = Interpreter(use_numpy=False, symtable=variable_dict)
-            wx, wy, wz = (aeval.eval(constraint) for constraint in constraints)
+            wx, wy, wz = (_eval_wyckoff_expr(constraint, px, py, pz) for constraint in constraints)
             logger.debug([position, (wx, wy, wz)])
             if (
-                fuzzy_compare(wx, position[0])
-                and fuzzy_compare(wy, position[1])
-                and fuzzy_compare(wz, position[2])
+                fuzzy_compare(wx, px)
+                and fuzzy_compare(wy, py)
+                and fuzzy_compare(wz, pz)
             ):
                 return position, True
     logger.debug(
@@ -484,35 +555,11 @@ def cif2str(
         else working_dir / f"{cif_path.stem}.str"
     )
 
-    structure, spg = load_symmetrized_structure(cif_path)
-
-    hall_number = str(spg.get_symmetry_dataset().hall_number)
-    with (Path(__file__).parent / "data" / "spglib_db" / "spg.json").open(
-        "r", encoding="utf-8"
-    ) as f:
-        spg_group_db = json.load(f)
-    settings = spg_group_db[hall_number]["settings"]
-
-    best_setting = None
-    for spacegroup_setting in settings:
-        element_settings, error_count = check_wyckoff(spacegroup_setting, structure)
-        if best_setting is None or error_count < best_setting[2]:
-            best_setting = (spacegroup_setting, element_settings, error_count)
-
-        if error_count == 0:
-            break
-
-    spacegroup_setting, element_settings, error_count = best_setting
-
-    if error_count > 0:
-        logger.debug(f"CIF file: {cif_path.read_text()}")
-        logger.debug(f"Symmetry dataset: {spg.get_symmetry_dataset()}")
-        raise CIF2StrError(
-            f"Cannot find a valid lattice symmetry setting for {cif_path}."
-        )
+    structure, spacegroup_setting, cached_elements = _parsed_cif_template(cif_path)
+    element_settings = [dict(item) for item in cached_elements]
 
     logger.debug(
-        f"Using setting {spacegroup_setting['setting']} for {cif_path}, with {error_count} errors"
+        f"Using setting {spacegroup_setting['setting']} for {cif_path}, with 0 errors"
     )
 
     # start to construct the str file string

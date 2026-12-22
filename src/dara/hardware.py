@@ -3,6 +3,110 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
+
+_LOAD_CACHE_TTL_S = 1.5
+_LOAD_LOCK = threading.Lock()
+_LOAD_CACHE: tuple[float, float] | None = None  # (monotonic_ts, busy_fraction 0..1)
+
+
+def _positive_env_int(name: str) -> int | None:
+    raw = os.environ.get(name, "").strip()
+    if raw.isdigit():
+        value = int(raw)
+        if value > 0:
+            return value
+    return None
+
+
+def _sample_cpu_busy(sample_s: float = 0.05) -> float:
+    """Return recent system-wide CPU busy fraction in ``[0.0, 1.0]`` with a short TTL cache."""
+    global _LOAD_CACHE
+    now = time.monotonic()
+    with _LOAD_LOCK:
+        if _LOAD_CACHE is not None and (now - _LOAD_CACHE[0]) < _LOAD_CACHE_TTL_S:
+            return _LOAD_CACHE[1]
+    try:
+        import psutil
+
+        busy = max(0.0, min(1.0, float(psutil.cpu_percent(interval=sample_s)) / 100.0))
+    except Exception:  # noqa: BLE001 - sizing is best effort
+        busy = 0.0
+    with _LOAD_LOCK:
+        _LOAD_CACHE = (time.monotonic(), busy)
+    return busy
+
+
+def effective_cpu_budget(reserve_for_ui: bool = True, *, sample_s: float = 0.05) -> int:
+    """Usable CPU budget for local DARA work, adapting to core count, live load and free RAM.
+
+    Respects explicit ``DARA_MAX_WORKERS`` or ``DARA_RAY_NUM_CPUS`` overrides when set to a
+    positive integer.
+    """
+    for env_var in ("DARA_MAX_WORKERS", "DARA_RAY_NUM_CPUS"):
+        override = _positive_env_int(env_var)
+        if override is not None:
+            return override
+    total = detect_cpu_count()
+    headroom = max(1, total - 1) if (reserve_for_ui and total >= 4) else max(1, total)
+    busy = _sample_cpu_busy(sample_s=sample_s)
+    if busy <= 0.15:
+        budget = headroom
+    else:
+        idle = max(1, int(total * (1.0 - busy)))
+        budget = max(min(2, total), min(headroom, idle))
+    avail_gb = available_memory_gb()
+    if avail_gb is not None:
+        mem_cap = max(1, int((avail_gb - _MEMORY_RESERVE_GB) / 0.15))
+        budget = min(budget, mem_cap)
+    return max(1, budget)
+
+
+def plan_bgmn_concurrency(
+    n_jobs: int,
+    budget: int | None = None,
+    *,
+    max_threads_per_bgmn: int | None = 8,
+) -> tuple[int, int]:
+    """Return ``(parallel_workers, threads_per_bgmn)`` scaled to ``budget`` and ``n_jobs``.
+
+    Guarantees ``parallel_workers * threads_per_bgmn <= budget`` unless an explicit
+    ``DARA_BGMN_N_THREADS`` or ``DARA_SINGLE_BGMN_THREADS`` environment override is set.
+    """
+    b = effective_cpu_budget() if budget is None else max(1, int(budget))
+    if n_jobs <= 1:
+        single_override = _positive_env_int("DARA_SINGLE_BGMN_THREADS")
+        if single_override is not None:
+            return 1, single_override
+        threads = b if max_threads_per_bgmn is None else max(1, min(b, max_threads_per_bgmn))
+        return 1, threads
+    max_parallel = b if b <= 4 else max(2, b // 2)
+    parallel = max(1, min(n_jobs, max_parallel))
+    cap = b if max_threads_per_bgmn is None else max(1, int(max_threads_per_bgmn))
+    threads = max(1, min(cap, b // parallel))
+    env_threads = _positive_env_int("DARA_BGMN_N_THREADS")
+    if env_threads is not None:
+        threads = max(1, min(b, env_threads))
+    return parallel, threads
+
+
+def process_pool_workers(
+    n_tasks: int,
+    *,
+    budget: int | None = None,
+    memory_per_worker_gb: float = 0.25,
+    max_cap: int = 16,
+) -> int:
+    """Worker count for CPU-bound Python subprocess pools (stick simulation), capped by RAM."""
+    if n_tasks <= 0:
+        return 1
+    b = effective_cpu_budget() if budget is None else max(1, int(budget))
+    avail_gb = available_memory_gb()
+    if avail_gb is not None:
+        mem_cap = max(1, int((avail_gb - _MEMORY_RESERVE_GB) / memory_per_worker_gb))
+        b = min(b, mem_cap)
+    return max(1, min(n_tasks, b, max_cap))
 
 
 def detect_cpu_count() -> int:

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import threading
 import time
 import warnings
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
+from contextlib import contextmanager, nullcontext
 from itertools import zip_longest
 from numbers import Number
 from pathlib import Path
@@ -19,7 +21,8 @@ from treelib import Node, Tree
 
 from dara import do_refinement_no_saving
 from dara.analysis_range import analysis_mask
-from dara.cif2str import CIF2StrError
+from dara.cif2str import CIF2StrError, cached_initial_lattice_abc
+from dara.hardware import plan_bgmn_concurrency
 from dara.peak_detection import detect_peaks
 from dara.refine import RefinementPhase
 from dara.search.candidate_cost import (
@@ -64,6 +67,38 @@ def batch_threads(n_jobs: int, total_cpus: int = RAY_NUM_CPUS) -> int:
     if n_jobs <= 0:
         return BGMN_N_THREADS
     return max(BGMN_N_THREADS, int(total_cpus or 1) // n_jobs)
+
+
+_BGMN_SEMAPHORE: threading.Semaphore | None = None
+_BGMN_SCOPE_LOCK = threading.Lock()
+
+
+@contextmanager
+def bgmn_budget_scope(limit: int):
+    """Bound concurrent local BGMN subprocesses across nested tree expansions."""
+    global _BGMN_SEMAPHORE
+    with _BGMN_SCOPE_LOCK:
+        previous = _BGMN_SEMAPHORE
+        _BGMN_SEMAPHORE = threading.Semaphore(max(1, int(limit)))
+    try:
+        yield
+    finally:
+        with _BGMN_SCOPE_LOCK:
+            _BGMN_SEMAPHORE = previous
+
+
+def _acquire_bgmn_slot():
+    with _BGMN_SCOPE_LOCK:
+        sem = _BGMN_SEMAPHORE
+    return sem if sem is not None else nullcontext()
+
+
+def _ray_active() -> bool:
+    """True when a Ray cluster is active (or mocked by tests)."""
+    try:
+        return bool(ray.cluster_resources().get("CPU", 0))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def cluster_threads(n_jobs: int) -> int:
@@ -121,6 +156,8 @@ def remote_do_refinement_no_saving(
     phase_params: dict[str, ...] | None,
     refinement_params: dict[str, float] | None,
     bgmn_timeout: float | None = None,
+    observed_peaks=None,
+    attach_peak_markers: bool = True,
 ) -> RefinementResult | None:
     """
     Perform the actual refinement in the remote process.
@@ -130,6 +167,10 @@ def remote_do_refinement_no_saving(
     if len(cif_paths) == 0:
         return None
     extra = {} if bgmn_timeout is None else {"bgmn_timeout": bgmn_timeout}
+    if observed_peaks is not None:
+        extra["observed_peaks"] = observed_peaks
+    if not attach_peak_markers:
+        extra["attach_peak_markers"] = False
     try:
         result = do_refinement_no_saving(
             pattern_path,
@@ -180,6 +221,7 @@ def remote_screen_refinement(
     phase_params: dict[str, ...] | None,
     refinement_params: dict[str, float] | None,
     bgmn_timeout: float | None = None,
+    attach_peak_markers: bool = False,
 ) -> tuple:
     """
     Screening refinement of one candidate with an explicit BGMN time limit.
@@ -201,6 +243,7 @@ def remote_screen_refinement(
             phase_params=phase_params,
             refinement_params=refinement_params,
             bgmn_timeout=bgmn_timeout,
+            attach_peak_markers=attach_peak_markers,
         )
     except TimeoutExpired as e:
         logger.debug(f"Refinement timed out for {cif_paths}: {e}")
@@ -257,6 +300,10 @@ def batch_peak_matching(
         raise ValueError("Length of peak_calcs and peak_obs must be the same.")
 
     all_data = list(zip_longest(peak_calcs, peak_obs, fillvalue=None))
+    if not _ray_active() or len(all_data) <= 2000:
+        return remote_peak_matching._function(
+            all_data, return_type=return_type, score_kwargs=score_kwargs
+        )
     batches = [
         all_data[i : i + batch_size] for i in range(0, len(all_data), batch_size)
     ]
@@ -275,7 +322,26 @@ def batch_refinement(
     phase_params: dict[str, ...] | None = None,
     refinement_params: dict[str, float] | None = None,
     bgmn_timeout: float | None = None,
+    observed_peaks=None,
 ) -> list[RefinementResult]:
+    if not cif_paths:
+        return []
+    if not _ray_active():
+        parallel, threads = plan_bgmn_concurrency(len(cif_paths))
+        params = {**(refinement_params or {}), "n_threads": threads}
+        refine = remote_do_refinement_no_saving._function
+
+        def run_one(phases):
+            with _acquire_bgmn_slot():
+                return refine(
+                    pattern_path, phases, wavelength, instrument_profile, phase_params, params,
+                    bgmn_timeout, observed_peaks=observed_peaks,
+                )
+
+        if parallel == 1 or len(cif_paths) == 1:
+            return [run_one(phases) for phases in cif_paths]
+        with ThreadPoolExecutor(max_workers=parallel) as pool:
+            return list(pool.map(run_one, cif_paths))
     slots = bgmn_slots_per_worker()
     if slots > 1 and cif_paths:
         # Fewer Ray workers than cores: each task runs a chunk of refinements in threads.
@@ -499,8 +565,11 @@ def calculate_fom_and_strain(
 
     phase_path = phase.path
 
-    structure, _ = load_symmetrized_structure(phase_path)
-    initial_lattice_abc = structure.lattice.abc
+    try:
+        initial_lattice_abc = cached_initial_lattice_abc(phase_path)
+    except CIF2StrError:
+        structure, _ = load_symmetrized_structure(phase_path)
+        initial_lattice_abc = structure.lattice.abc
 
     refined_a = result.lst_data.phases_results[phase_path.stem].a
     refined_b = result.lst_data.phases_results[phase_path.stem].b
@@ -647,18 +716,22 @@ def group_phases(
     # current peak matching algorithm is not a symmetric metric.
     distance_matrix = (distance_matrix + distance_matrix.T) / 2
 
-    # clustering
-    from sklearn.cluster import AgglomerativeClustering  # ~0.6 s; not needed at server start
+    # clustering via scipy (already imported; avoids ~1.6 s sklearn cold import)
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
 
-    clusterer = AgglomerativeClustering(
-        n_clusters=None,
-        distance_threshold=distance_threshold,
-        metric="precomputed",
-        linkage="average",
-    )
-    clusterer.fit(distance_matrix)
+    condensed = np.maximum(distance_matrix.copy(), 0.0)
+    np.fill_diagonal(condensed, 0.0)
+    if len(peaks) == 1:
+        labels = np.array([0])
+    else:
+        labels = fcluster(
+            linkage(squareform(condensed, checks=False), method="average"),
+            t=distance_threshold,
+            criterion="distance",
+        ) - 1
 
-    for i, cluster in enumerate(clusterer.labels_):
+    for i, cluster in enumerate(labels):
         phase = list(all_phases_result.keys())[i]
         result = list(all_phases_result.values())[i]
         fom, lattice_strain = calculate_fom_and_strain(phase, result)
@@ -1235,6 +1308,7 @@ class BaseSearchTree(Tree):
             phase_params=self.phase_params,
             refinement_params=self.refinement_params,
             bgmn_timeout=self.bgmn_timeout,
+            observed_peaks=self.peak_obs,
         )
 
     def _clone(self, identifier=None, with_tree=False, deep=False):
@@ -1702,31 +1776,78 @@ class SearchTree(BaseSearchTree):
                 self.refinement_params,
             )
 
-        slots = bgmn_slots_per_worker()
-        if slots > 1:
-            # Fewer ray workers than cores: screen in threads of this process, one BGMN each.
-            pool = ThreadPoolExecutor(cluster_cpus() * slots)
+        if not _ray_active():
+            parallel, threads = plan_bgmn_concurrency(len(phases))
+            screen_params = {**self.refinement_params, "n_threads": threads}
+
+            def make_local_args(phase, timeout):
+                return (
+                    self.pattern_path,
+                    [*pinned, phase],
+                    self.wavelength,
+                    self.instrument_profile,
+                    self.phase_params,
+                    screen_params,
+                )
+
+            pool = ThreadPoolExecutor(max_workers=max(1, parallel))
             screen = remote_screen_refinement._function
             calls = {
-                "submit": lambda args, timeout: pool.submit(screen, *args, bgmn_timeout=timeout),
+                "submit": lambda args, timeout: pool.submit(
+                    screen, *args, bgmn_timeout=timeout, attach_peak_markers=False
+                ),
                 "wait": lambda futures: wait_futures(futures, timeout=1.0, return_when=FIRST_COMPLETED),
                 "get": lambda future: future.result(),
                 "cancel": lambda future: future.cancel(),
             }
+            make_args_fn = make_local_args
         else:
-            pool = None
-            calls = {
-                "submit": lambda args, timeout: remote_screen_refinement.options(
-                    num_cpus=min(BGMN_N_THREADS, cluster_threads(1))
-                ).remote(*args, bgmn_timeout=timeout),
-                "wait": lambda refs: ray.wait(refs, num_returns=len(refs), timeout=1.0),
-                "get": ray.get,
-                "cancel": lambda ref: ray.cancel(ref, force=False),
-            }
+            slots = bgmn_slots_per_worker()
+            make_args_fn = make_args
+            if slots > 1:
+                # Fewer ray workers than cores: screen in threads of this process, one BGMN each.
+                pool = ThreadPoolExecutor(cluster_cpus() * slots)
+                screen = remote_screen_refinement._function
+                calls = {
+                    "submit": lambda args, timeout: pool.submit(
+                        screen, *args, bgmn_timeout=timeout, attach_peak_markers=False
+                    ),
+                    "wait": lambda futures: wait_futures(futures, timeout=1.0, return_when=FIRST_COMPLETED),
+                    "get": lambda future: future.result(),
+                    "cancel": lambda future: future.cancel(),
+                }
+            else:
+                pool = None
+                cpus_avail = cluster_cpus()
+                if phases and len(phases) < cpus_avail:
+                    threads = max(BGMN_N_THREADS, min(8, cluster_threads(len(phases))))
+                    screen_params = {**self.refinement_params, "n_threads": threads}
+
+                    def make_args_fn(phase, timeout):
+                        return (
+                            self.pattern_path,
+                            [*pinned, phase],
+                            self.wavelength,
+                            self.instrument_profile,
+                            self.phase_params,
+                            screen_params,
+                        )
+
+                    req_cpus = threads
+                else:
+                    req_cpus = min(BGMN_N_THREADS, cluster_threads(1))
+                calls = {
+                    "submit": lambda args, timeout: remote_screen_refinement.options(
+                        num_cpus=req_cpus
+                    ).remote(*args, bgmn_timeout=timeout, attach_peak_markers=False),
+                    "wait": lambda refs: ray.wait(refs, num_returns=len(refs), timeout=1.0),
+                    "get": ray.get,
+                    "cancel": lambda ref: ray.cancel(ref, force=False),
+                }
         try:
             results, report = run_screening(
                 phases,
-                make_args,
+                make_args_fn,
                 timeouts=self.screening_timeouts,
                 weights=weights,
                 priority=self.screening_priority,

@@ -20,6 +20,11 @@ from dara.client import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cli_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DARA_CLI_CONFIG", str(tmp_path / "cli-defaults.json"))
+
+
 class _FakeResponse:
     def __init__(self, payload: Any, status_code: int = 200) -> None:
         self._payload = payload
@@ -899,3 +904,193 @@ def test_cli_watch_once_baseline_stability_archive_and_per_file_chemistry(
     ])
     assert code == 0
     assert fake_client.submit.call_count == 1
+
+
+def test_client_loopback_disables_connect_retries() -> None:
+    local_client = DaraClient("http://127.0.0.1:8898")
+    assert local_client.session.get_adapter("http://127.0.0.1:8898").max_retries.connect == 0
+
+    remote_client = DaraClient("http://192.168.1.50:8898")
+    assert remote_client.session.get_adapter("http://192.168.1.50:8898").max_retries.connect == 3
+
+
+def test_cli_offline_profiles_fallback_and_clean_errors(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import requests
+
+    fake_client = MagicMock(spec=DaraClient)
+    fake_client.profiles.side_effect = requests.exceptions.ConnectionError("refused")
+    fake_client.health.side_effect = requests.exceptions.ConnectionError("refused")
+    monkeypatch.setattr(cli, "DaraClient", lambda base_url=None: fake_client)
+
+    # Default loopback URL falls back cleanly to local disk profiles with no stderr spam.
+    assert cli.main(["profiles"]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload["source"] == "local"
+    assert isinstance(payload["profiles"], list) and len(payload["profiles"]) > 0
+
+    # Remote server URL does NOT fall back to local disk and emits a clean error.
+    assert cli.main(["profiles", "--server", "http://192.168.1.50:8898"]) == 1
+    captured = capsys.readouterr()
+    assert "Error: Cannot connect to DARA server at http://192.168.1.50:8898" in captured.err
+    assert "urllib3" not in captured.err
+
+    # Loopback health command gives actionable guidance without raw urllib3 text.
+    assert cli.main(["health"]) == 1
+    captured = capsys.readouterr()
+    assert "http://127.0.0.1:8898" in captured.err
+    assert "server" in captured.err
+    assert "urllib3" not in captured.err
+
+    # KeyboardInterrupt exits cleanly with 130.
+    fake_client.health.side_effect = KeyboardInterrupt()
+    assert cli.main(["health"]) == 130
+
+    # Top-level --help exits 0.
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["--help"])
+    assert exc_info.value.code == 0
+
+
+def test_cli_config_persistence_validation_and_aliases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg_path = tmp_path / "cli-defaults.json"
+
+    # Empty initially (bare `config` and `config show`).
+    assert cli.main(["config"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"path": str(cfg_path), "defaults": {}}
+    assert cli.main(["config", "show"]) == 0
+    assert json.loads(capsys.readouterr().out)["defaults"] == {}
+
+    # Saving profile + defaults persists to disk.
+    assert cli.main([
+        "config", "set",
+        "--profile", "Aeris-fds-Pixcel1d-Medipix3",
+        "--wavelength", "Cu",
+        "--cod-only",
+        "--user", "krict",
+        "--excluded", "28-29.5",
+        "--two-theta-min", "10",
+        "--two-theta-max", "90",
+    ]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["defaults"] == {
+        "instrument_profile": "Aeris-fds-Pixcel1d-Medipix3",
+        "wavelength": "Cu",
+        "use_mp": False,
+        "user": "krict",
+        "excluded_ranges": [[28.0, 29.5]],
+        "two_theta_min": 10.0,
+        "two_theta_max": 90.0,
+    }
+    assert json.loads(cfg_path.read_text(encoding="utf-8")) == saved["defaults"]
+
+    # Typo in --profile fails with closest-match hint; --force overrides.
+    assert cli.main(["config", "set", "--profile", "Aeris-fds-Pixcel1d-Medipix"]) == 1
+    err = capsys.readouterr().err
+    assert "Aeris-fds-Pixcel1d-Medipix3" in err
+    assert cli.main(["config", "set", "--profile", "Custom-Lab-XRD", "--force"]) == 0
+    assert json.loads(capsys.readouterr().out)["defaults"]["instrument_profile"] == "Custom-Lab-XRD"
+
+    # Import from YAML recipe, unset via CLI aliases, and reset.
+    recipe = tmp_path / "base.yaml"
+    recipe.write_text(
+        yaml.safe_dump({"elements": ["Bi", "O", "V"], "instrument_profile": "Aeris-fds-Pixcel1d-Medipix3"}),
+        encoding="utf-8",
+    )
+    assert cli.main(["config", "set", "--from-recipe", str(recipe)]) == 0
+    merged = json.loads(capsys.readouterr().out)["defaults"]
+    assert merged["elements"] == ["Bi", "O", "V"]
+    assert merged["instrument_profile"] == "Aeris-fds-Pixcel1d-Medipix3"
+
+    assert cli.main(["config", "unset", "profile", "cod-only"]) == 0
+    after_unset = json.loads(capsys.readouterr().out)
+    assert after_unset["removed"] == ["instrument_profile", "use_mp"]
+    assert "instrument_profile" not in after_unset["defaults"]
+    assert "use_mp" not in after_unset["defaults"]
+
+    assert cli.main(["config", "reset"]) == 0
+    assert json.loads(capsys.readouterr().out)["defaults"] == {}
+    assert not cfg_path.exists()
+
+    # Help exits 0.
+    for argv in (["config", "--help"], ["config", "set", "--help"]):
+        with pytest.raises(SystemExit) as exc_info:
+            cli.main(argv)
+        assert exc_info.value.code == 0
+
+
+def test_cli_config_precedence_and_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pat = tmp_path / "sample.xy"
+    pat.write_text("10 100\n20 200\n", encoding="utf-8")
+
+    # Save defaults including mode=identification and server_url.
+    assert cli.main([
+        "config", "set",
+        "--server", "http://saved-host:8898",
+        "--profile", "Aeris-fds-Pixcel1d-Medipix3",
+        "--wavelength", "Cu",
+        "--mode", "identification",
+        "--cod-only",
+        "--auto-adopt",
+        "--user", "krict",
+        "--quiet",
+    ]) == 0
+
+    seen_urls: list[str | None] = []
+    fake_client = MagicMock(spec=DaraClient)
+    fake_client.submit.return_value = {"task_id": 1, "status": "COMPLETED", "needs_human_review": False}
+    fake_client.identify.return_value = {"task_id": 2, "status": "COMPLETED", "needs_human_review": False}
+    fake_client.health.return_value = {"status": "ok"}
+
+    def _capture_client(base_url: str | None = None) -> MagicMock:
+        seen_urls.append(base_url)
+        return fake_client
+
+    monkeypatch.setattr(cli, "DaraClient", _capture_client)
+    monkeypatch.delenv("DARA_SERVER_URL", raising=False)
+
+    # 1. Saved defaults flow into health (server_url) and run (stripping mode="identification").
+    assert cli.main(["health", "--quiet"]) == 0
+    assert seen_urls[-1] == "http://saved-host:8898"
+
+    assert cli.main(["run", str(pat), "--quiet"]) == 0
+    run_kw = fake_client.submit.call_args.kwargs
+    assert "mode" not in run_kw["recipe"]
+    assert run_kw["recipe"]["instrument_profile"] == "Aeris-fds-Pixcel1d-Medipix3"
+    assert run_kw["recipe"]["wavelength"] == "Cu"
+    assert run_kw["recipe"]["use_mp"] is False
+    assert run_kw["recipe"]["auto_adopt_high"] is True
+    assert run_kw["recipe"]["user"] == "krict"
+
+    # 2. Explicit env DARA_SERVER_URL beats saved server_url; explicit CLI flags beat saved defaults.
+    monkeypatch.setenv("DARA_SERVER_URL", "http://env-host:8898")
+    assert cli.main(["identify", str(pat), "--mp", "--no-auto-adopt", "--quiet"]) == 0
+    assert seen_urls[-1] == "http://env-host:8898"
+    id_kw = fake_client.identify.call_args.kwargs
+    assert id_kw["use_mp"] is True
+    assert id_kw["auto_adopt_high"] is False
+
+    # 3. Explicit --recipe beats saved defaults (and its server_url beats DARA_SERVER_URL).
+    recipe = tmp_path / "override.yaml"
+    recipe.write_text(
+        yaml.safe_dump({"server_url": "http://recipe-host:8898", "wavelength": "Mo", "user": "recipe-user"}),
+        encoding="utf-8",
+    )
+    assert cli.main(["run", str(pat), "--recipe", str(recipe), "--quiet"]) == 0
+    assert seen_urls[-1] == "http://recipe-host:8898"
+    rec_kw = fake_client.submit.call_args.kwargs
+    assert rec_kw["recipe"]["wavelength"] == "Mo"
+    assert rec_kw["recipe"]["user"] == "recipe-user"
+    assert rec_kw["recipe"]["instrument_profile"] == "Aeris-fds-Pixcel1d-Medipix3"
+
+    # 4. --no-defaults ignores saved defaults completely.
+    assert cli.main(["run", str(pat), "--no-defaults", "--quiet"]) == 0
+    assert seen_urls[-1] == "http://env-host:8898"
+    assert fake_client.submit.call_args.kwargs["recipe"] is None

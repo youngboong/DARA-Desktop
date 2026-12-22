@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any
 
+import requests
 from pydantic import BaseModel
 from pydantic_settings import CliApp, CliSubCommand
 
-from dara.client import DaraClient, load_recipe
+from dara.client import RECIPE_ALLOWED_KEYS, DaraClient, _validate_recipe, is_loopback_url, load_recipe
 from dara.server.setting import DaraServerSettings
 
 
@@ -35,6 +37,93 @@ class DaraCli(BaseModel):
 DEFAULT_CLI_SERVER_URL = "http://127.0.0.1:8898"
 FAILED_STATUSES = frozenset({"FIZZLED", "CANCELLED", "FAILED", "ERROR"})
 IN_PROGRESS_STATUSES = frozenset({"READY", "QUEUED", "RUNNING", "CANCELLING"})
+
+_CONFIG_KEY_ALIASES: dict[str, str] = {
+    "profile": "instrument_profile",
+    "instrument-profile": "instrument_profile",
+    "server": "server_url",
+    "server-url": "server_url",
+    "must": "must_elements",
+    "must-elements": "must_elements",
+    "excluded": "excluded_ranges",
+    "excluded-ranges": "excluded_ranges",
+    "target": "target_phase",
+    "target-phase": "target_phase",
+    "purity": "target_purity_pct",
+    "target-purity-pct": "target_purity_pct",
+    "auto-adopt": "auto_adopt_high",
+    "auto-adopt-high": "auto_adopt_high",
+    "escalate": "escalate_to_rietveld",
+    "escalate-to-rietveld": "escalate_to_rietveld",
+    "sequential-fallback": "sequential_fallback",
+    "cod": "use_cod",
+    "use-cod": "use_cod",
+    "mp": "use_mp",
+    "cod-only": "use_mp",
+    "use-mp": "use_mp",
+    "mp-e-hull": "mp_e_hull_cutoff",
+    "mp-e-hull-cutoff": "mp_e_hull_cutoff",
+    "max-mp": "max_mp_structures",
+    "max-mp-structures": "max_mp_structures",
+    "two-theta-min": "two_theta_min",
+    "two-theta-max": "two_theta_max",
+}
+
+
+def cli_config_path() -> Path:
+    """Return the path to the persistent CLI defaults JSON file."""
+    override = (os.environ.get("DARA_CLI_CONFIG") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".dara" / "cli-defaults.json"
+
+
+def load_cli_defaults(path: Path | None = None) -> dict[str, Any]:
+    """Load and validate persistent CLI defaults, returning {} if not created yet."""
+    cfg_path = path if path is not None else cli_config_path()
+    if not cfg_path.is_file():
+        return {}
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    return _validate_recipe(data, source=str(cfg_path))
+
+
+def save_cli_defaults(data: dict[str, Any], path: Path | None = None) -> Path:
+    """Validate and atomically write persistent CLI defaults."""
+    validated = _validate_recipe(data, source="cli defaults")
+    cfg_path = path if path is not None else cli_config_path()
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = cfg_path.with_name(f".{cfg_path.name}.{os.getpid()}.tmp")
+    tmp_path.write_text(json.dumps(validated, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, cfg_path)
+    return cfg_path
+
+
+def _normalize_config_key(raw: str) -> str:
+    cleaned = raw.strip().lstrip("-").lower()
+    canonical = _CONFIG_KEY_ALIASES.get(cleaned, cleaned.replace("-", "_"))
+    if canonical not in RECIPE_ALLOWED_KEYS:
+        valid = ", ".join(sorted(RECIPE_ALLOWED_KEYS))
+        raise ValueError(f"Unknown config key '{raw}'. Valid keys: {valid}.")
+    return canonical
+
+
+def _validate_profile_name(profile: str, server_url: str, *, force: bool) -> None:
+    if force or not is_loopback_url(server_url):
+        return
+    try:
+        from dara.instrument_profiles import builtin_instrument_profiles, registered_profiles
+
+        known = builtin_instrument_profiles() + list(registered_profiles())
+    except Exception:
+        return
+    if not known or profile in known:
+        return
+    matches = difflib.get_close_matches(profile, known, n=3, cutoff=0.4)
+    hint = f" Did you mean: {', '.join(matches)}?" if matches else ""
+    raise ValueError(
+        f"Unknown instrument profile '{profile}'.{hint} "
+        f"Run '{_cli_prog()} profiles' to list available profiles or pass --force."
+    )
 
 
 def _cli_prog() -> str:
@@ -141,13 +230,17 @@ def _add_analysis_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--target", dest="target_phase", default=None, help="Target phase formula.")
     parser.add_argument("--purity", dest="target_purity_pct", type=float, default=None, help="Target purity threshold (wt%%).")
     parser.add_argument("--auto-adopt", dest="auto_adopt_high", action="store_true", default=None, help="Auto-adopt high-confidence results.")
+    parser.add_argument("--no-auto-adopt", dest="auto_adopt_high", action="store_false", default=None, help="Disable auto-adopt (overrides saved defaults/recipe).")
     parser.add_argument("--user", default=None, help="Submitting user name (default: recipe user or 'cli').")
     parser.add_argument("--profile", dest="instrument_profile", default=None, help="Instrument profile name.")
     parser.add_argument("--wavelength", default=None, help="X-ray wavelength (Cu, Co, Cr, Fe, Mo, or numeric nm).")
     parser.add_argument("--confirm-wavelength", action="store_true", default=False, help="Proceed even if pattern wavelength differs.")
+    parser.add_argument("--mp", dest="use_mp", action="store_true", default=None, help="Enable Materials Project lookup (overrides saved defaults/recipe).")
     parser.add_argument("--no-mp", "--cod-only", dest="use_mp", action="store_false", default=None, help="Disable Materials Project lookup (use COD only).")
+    parser.add_argument("--cod", dest="use_cod", action="store_true", default=None, help="Enable COD lookup (overrides saved defaults/recipe).")
     parser.add_argument("--no-cod", dest="use_cod", action="store_false", default=None, help="Disable COD lookup.")
     parser.add_argument("--excluded", default=None, help="Excluded 2-theta ranges (e.g. '28-29.5,43-45').")
+    parser.add_argument("--no-defaults", action="store_true", default=False, help="Ignore saved defaults from 'xrd config' for this run.")
     parser.add_argument("--max-wait", type=float, default=None, help="Maximum polling wait time in seconds.")
     parser.add_argument("--poll-interval", type=float, default=None, help="Polling interval in seconds.")
     parser.add_argument("--no-wait", action="store_true", default=False, help="Submit and return immediately without polling.")
@@ -178,10 +271,64 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     p_cancel.add_argument("task_id", type=int, help="Numeric DARA task ID.")
     _add_common_flags(p_cancel)
 
+    p_config = sub.add_parser("config", help="View or save default CLI options (instrument profile, wavelength, etc.).")
+    p_config.add_argument("--out", default=None, help="Write JSON output to this file path.")
+    p_config.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
+    config_sub = p_config.add_subparsers(dest="config_action")
+
+    p_cfg_show = config_sub.add_parser("show", help="Show saved CLI defaults and config file path.")
+    p_cfg_show.add_argument("--out", default=None, help="Write JSON output to this file path.")
+    p_cfg_show.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
+
+    p_cfg_set = config_sub.add_parser("set", help="Save default CLI options to ~/.dara/cli-defaults.json.")
+    p_cfg_set.add_argument("--from-recipe", default=None, help="Import defaults from a YAML or JSON recipe file.")
+    p_cfg_set.add_argument("--server", dest="server_url", default=None, help="Default DARA server URL.")
+    p_cfg_set.add_argument("--user", default=None, help="Default submitting user name.")
+    p_cfg_set.add_argument("--mode", choices=["identification", "elemental", "reaction", "known_mixture"], default=None, help="Default analysis mode.")
+    p_cfg_set.add_argument("--profile", dest="instrument_profile", default=None, help="Default instrument profile name.")
+    p_cfg_set.add_argument("--wavelength", default=None, help="Default X-ray wavelength (Cu, Co, Cr, Fe, Mo, or numeric nm).")
+    p_cfg_set.add_argument("--elements", default=None, help="Default comma-separated elements.")
+    p_cfg_set.add_argument("--must", dest="must_elements", default=None, help="Default comma-separated required elements.")
+    p_cfg_set.add_argument("--precursors", default=None, help="Default comma-separated precursor formulas.")
+    p_cfg_set.add_argument("--two-theta-min", type=float, default=None, help="Default minimum 2-theta angle.")
+    p_cfg_set.add_argument("--two-theta-max", type=float, default=None, help="Default maximum 2-theta angle.")
+    p_cfg_set.add_argument("--excluded", default=None, help="Default excluded 2-theta ranges (e.g. '28-29.5,43-45').")
+    p_cfg_set.add_argument("--target", dest="target_phase", default=None, help="Default target phase formula.")
+    p_cfg_set.add_argument("--purity", dest="target_purity_pct", type=float, default=None, help="Default target purity threshold (wt%%).")
+    p_cfg_set.add_argument("--auto-adopt", dest="auto_adopt_high", action="store_true", default=None, help="Default to auto-adopt high-confidence results.")
+    p_cfg_set.add_argument("--no-auto-adopt", dest="auto_adopt_high", action="store_false", default=None, help="Default to disable auto-adopt.")
+    p_cfg_set.add_argument("--escalate", dest="escalate_to_rietveld", action="store_true", default=None, help="Default to escalate identification to Rietveld.")
+    p_cfg_set.add_argument("--no-escalate", dest="escalate_to_rietveld", action="store_false", default=None, help="Default to disable escalation.")
+    p_cfg_set.add_argument("--sequential", dest="sequential", action="store_true", default=None, help="Default to sequential series refinement.")
+    p_cfg_set.add_argument("--no-sequential", dest="sequential", action="store_false", default=None, help="Default to disable sequential series mode.")
+    p_cfg_set.add_argument("--sequential-fallback", dest="sequential_fallback", action="store_true", default=None, help="Default to enable sequential fallback.")
+    p_cfg_set.add_argument("--no-sequential-fallback", dest="sequential_fallback", action="store_false", default=None, help="Default to disable sequential fallback.")
+    p_cfg_set.add_argument("--cod", dest="use_cod", action="store_true", default=None, help="Default to enable COD lookup.")
+    p_cfg_set.add_argument("--no-cod", dest="use_cod", action="store_false", default=None, help="Default to disable COD lookup.")
+    p_cfg_set.add_argument("--mp", dest="use_mp", action="store_true", default=None, help="Default to enable Materials Project lookup.")
+    p_cfg_set.add_argument("--no-mp", "--cod-only", dest="use_mp", action="store_false", default=None, help="Default to disable Materials Project lookup (COD only).")
+    p_cfg_set.add_argument("--mp-e-hull", dest="mp_e_hull_cutoff", type=float, default=None, help="Default MP energy above hull cutoff (eV/atom).")
+    p_cfg_set.add_argument("--max-mp", dest="max_mp_structures", type=int, default=None, help="Default max MP structures.")
+    p_cfg_set.add_argument("--temperature", type=float, default=None, help="Default reaction temperature (C).")
+    p_cfg_set.add_argument("--atmosphere", default=None, help="Default reaction atmosphere.")
+    p_cfg_set.add_argument("--force", action="store_true", default=False, help="Save instrument profile without checking local profile list.")
+    p_cfg_set.add_argument("--out", default=None, help="Write JSON output to this file path.")
+    p_cfg_set.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
+
+    p_cfg_unset = config_sub.add_parser("unset", help="Remove one or more saved default keys.")
+    p_cfg_unset.add_argument("keys", nargs="+", help="Config keys or CLI aliases to remove (e.g. profile cod-only).")
+    p_cfg_unset.add_argument("--out", default=None, help="Write JSON output to this file path.")
+    p_cfg_unset.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
+
+    p_cfg_reset = config_sub.add_parser("reset", help="Delete the saved CLI defaults file.")
+    p_cfg_reset.add_argument("--out", default=None, help="Write JSON output to this file path.")
+    p_cfg_reset.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
+
     p_ident = sub.add_parser("identify", help="Submit an automatic phase identification task.")
     p_ident.add_argument("pattern", help="Path to XRD pattern file.")
     _add_analysis_flags(p_ident)
     p_ident.add_argument("--escalate", dest="escalate_to_rietveld", action="store_true", default=None, help="Escalate to Rietveld refinement when needed.")
+    p_ident.add_argument("--no-escalate", dest="escalate_to_rietveld", action="store_false", default=None, help="Disable escalation to Rietveld (overrides saved defaults/recipe).")
     p_ident.add_argument("--follow-escalation", action="store_true", default=False, help="Wait for escalated Rietveld task when waiting.")
     p_ident.add_argument("--external-id", default=None, help="External correlation ID.")
     p_ident.add_argument("--idempotency-key", default=None, help="Idempotency key to avoid duplicate submissions.")
@@ -210,6 +357,7 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     p_batch.add_argument("--mode", choices=["identification", "elemental", "reaction", "known_mixture"], default=None, help="Analysis mode.")
     _add_analysis_flags(p_batch)
     p_batch.add_argument("--escalate", dest="escalate_to_rietveld", action="store_true", default=None, help="Escalate identification tasks to Rietveld.")
+    p_batch.add_argument("--no-escalate", dest="escalate_to_rietveld", action="store_false", default=None, help="Disable escalation to Rietveld (overrides saved defaults/recipe).")
     p_batch.add_argument("--follow-escalation", action="store_true", default=False, help="Wait for escalated Rietveld tasks.")
     p_batch.add_argument("--sequential", action="store_true", default=None, help="Run as a sequential Rietveld series.")
     p_batch.add_argument("--no-sequential-fallback", dest="sequential_fallback", action="store_false", default=None, help="Disable fallback to full search during sequential series.")
@@ -242,6 +390,7 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     p_watch.add_argument("--once", action="store_true", default=False, help="Process currently ready files once and exit.")
     p_watch.add_argument("--per-file-chemistry", action="store_true", default=False, help="Infer elements/formulas from each filename.")
     p_watch.add_argument("--escalate", dest="escalate_to_rietveld", action="store_true", default=None, help="Escalate identification tasks to Rietveld.")
+    p_watch.add_argument("--no-escalate", dest="escalate_to_rietveld", action="store_false", default=None, help="Disable escalation to Rietveld (overrides saved defaults/recipe).")
     p_watch.add_argument("--follow-escalation", action="store_true", default=False, help="Wait for escalated Rietveld tasks.")
     p_watch.add_argument("--external-id", default=None, help="Prefix for generated external IDs.")
     p_watch.add_argument("--two-theta-min", type=float, default=None, help="Minimum 2-theta angle.")
@@ -264,18 +413,30 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_server_url(
+    server_url: str | None,
+    recipe_data: dict[str, Any] | None = None,
+    saved_defaults: dict[str, Any] | None = None,
+) -> str:
+    return (
+        server_url
+        if server_url is not None
+        else (recipe_data or {}).get("server_url")
+        or os.environ.get("DARA_SERVER_URL")
+        or (saved_defaults or {}).get("server_url")
+        or DEFAULT_CLI_SERVER_URL
+    )
+
+
 def _make_client(
     server_url: str | None,
     recipe_data: dict[str, Any] | None = None,
     *,
+    saved_defaults: dict[str, Any] | None = None,
     timeout: float | None = None,
     api_token: str | None = None,
 ) -> DaraClient:
-    effective_url = (
-        server_url
-        if server_url is not None
-        else (recipe_data or {}).get("server_url") or os.environ.get("DARA_SERVER_URL") or DEFAULT_CLI_SERVER_URL
-    )
+    effective_url = _resolve_server_url(server_url, recipe_data, saved_defaults)
     client_kwargs: dict[str, Any] = {}
     if timeout is not None:
         client_kwargs["timeout"] = timeout
@@ -308,11 +469,86 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    effective_url = DEFAULT_CLI_SERVER_URL
     try:
-        recipe_data = load_recipe(args.recipe) if getattr(args, "recipe", None) else None
+        if args.command == "config":
+            cfg_path = cli_config_path()
+            action = args.config_action or "show"
+            if action == "show":
+                result = {"path": str(cfg_path), "defaults": load_cli_defaults(cfg_path)}
+                _emit_output(result, out=args.out, quiet=args.quiet)
+                return 0
+            if action == "reset":
+                if cfg_path.exists():
+                    cfg_path.unlink()
+                result = {"path": str(cfg_path), "defaults": {}}
+                _emit_output(result, out=args.out, quiet=args.quiet)
+                return 0
+            if action == "unset":
+                current = load_cli_defaults(cfg_path)
+                removed: list[str] = []
+                for raw_key in args.keys:
+                    key = _normalize_config_key(raw_key)
+                    if key in current:
+                        current.pop(key)
+                        removed.append(key)
+                save_cli_defaults(current, cfg_path)
+                result = {"path": str(cfg_path), "removed": removed, "defaults": current}
+                _emit_output(result, out=args.out, quiet=args.quiet)
+                return 0
+            if action == "set":
+                current = load_cli_defaults(cfg_path)
+                imported = load_recipe(args.from_recipe) if args.from_recipe else {}
+                updates = _optional_kwargs(
+                    {
+                        "server_url": args.server_url,
+                        "user": args.user,
+                        "mode": args.mode,
+                        "instrument_profile": args.instrument_profile,
+                        "wavelength": args.wavelength,
+                        "elements": _parse_csv_list(args.elements),
+                        "must_elements": _parse_csv_list(args.must_elements),
+                        "precursors": _parse_csv_list(args.precursors),
+                        "two_theta_min": args.two_theta_min,
+                        "two_theta_max": args.two_theta_max,
+                        "excluded_ranges": _parse_excluded_ranges(args.excluded),
+                        "target_phase": args.target_phase,
+                        "target_purity_pct": args.target_purity_pct,
+                        "auto_adopt_high": args.auto_adopt_high,
+                        "escalate_to_rietveld": args.escalate_to_rietveld,
+                        "sequential": args.sequential,
+                        "sequential_fallback": args.sequential_fallback,
+                        "use_cod": args.use_cod,
+                        "use_mp": args.use_mp,
+                        "mp_e_hull_cutoff": args.mp_e_hull_cutoff,
+                        "max_mp_structures": args.max_mp_structures,
+                        "temperature": args.temperature,
+                        "atmosphere": args.atmosphere,
+                    }
+                )
+                if not imported and not updates:
+                    raise ValueError(f"Specify at least one option to save (run '{_cli_prog()} config set --help').")
+                merged = {**current, **imported, **updates}
+                profile_to_check = updates.get("instrument_profile") or imported.get("instrument_profile")
+                if profile_to_check:
+                    check_url = _resolve_server_url(None, imported, merged)
+                    _validate_profile_name(str(profile_to_check), check_url, force=args.force)
+                save_cli_defaults(merged, cfg_path)
+                result = {"path": str(cfg_path), "defaults": merged}
+                _emit_output(result, out=args.out, quiet=args.quiet)
+                return 0
+            parser.print_help()
+            return 1
+
+        saved_defaults = {} if getattr(args, "no_defaults", False) else load_cli_defaults()
+        explicit_recipe = load_recipe(args.recipe) if getattr(args, "recipe", None) else None
+        merged_recipe = {**saved_defaults, **(explicit_recipe or {})}
+        recipe_data = merged_recipe if merged_recipe else None
+        effective_url = _resolve_server_url(args.server, explicit_recipe, saved_defaults)
         client = _make_client(
             args.server,
-            recipe_data,
+            explicit_recipe,
+            saved_defaults=saved_defaults,
             timeout=getattr(args, "timeout", None),
             api_token=getattr(args, "token", None),
         )
@@ -328,7 +564,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "profiles":
-            result = client.profiles()
+            try:
+                result = client.profiles()
+            except requests.exceptions.ConnectionError:
+                if not is_loopback_url(effective_url):
+                    raise
+                from dara.instrument_profiles import local_instrument_profiles
+
+                result = local_instrument_profiles()
             _emit_output(result, out=args.out, quiet=args.quiet)
             return 0
 
@@ -389,13 +632,18 @@ def main(argv: list[str] | None = None) -> int:
                     "max_wait": args.max_wait,
                 }
             )
+            run_recipe = (
+                ({k: v for k, v in recipe_data.items() if k != "mode"} or None)
+                if recipe_data and recipe_data.get("mode") == "identification" and args.mode is None
+                else recipe_data
+            )
             result = client.submit(
                 args.pattern,
                 mode=args.mode,
                 elements=_parse_csv_list(args.elements),
                 must_elements=_parse_csv_list(args.must_elements),
                 precursors=_parse_csv_list(args.precursors),
-                recipe=recipe_data,
+                recipe=run_recipe,
                 user=args.user,
                 sample=args.sample,
                 instrument_profile=args.instrument_profile,
@@ -548,6 +796,22 @@ def main(argv: list[str] | None = None) -> int:
 
         parser.print_help()
         return 1
+    except requests.exceptions.ConnectionError:
+        if is_loopback_url(effective_url):
+            print(
+                f"Error: Cannot connect to DARA server at {effective_url}. "
+                f"Launch DARA Desktop or run '{_cli_prog()} server' first.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"Error: Cannot connect to DARA server at {effective_url}. "
+                "Check --server URL and network access.",
+                file=sys.stderr,
+            )
+        return 1
+    except KeyboardInterrupt:
+        return 130
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

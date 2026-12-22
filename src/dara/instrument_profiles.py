@@ -545,3 +545,31 @@ def stored_fwhm_curves():
         curves[path.stem] = {key: curve.get(key) for key in (
             "standard", "measured_on", "two_theta_min", "two_theta_max", "rms_deg", "peak_count", "pattern")}
     return curves
+
+
+def builtin_instrument_profiles() -> list[str]:
+    device_dir = Path(__file__).parent / "data" / "BGMN-Templates" / "Devices"
+    return sorted(path.stem for path in device_dir.glob("*.geq"))
+
+
+def local_instrument_profiles() -> dict[str, object]:
+    """Return built-in and user-registered instrument profiles directly from local disk."""
+    from dara.fpa_instrument import supported
+
+    custom = registered_profiles()
+    profiles = builtin_instrument_profiles() + list(custom)
+    calibratable = []
+    for name in profiles:
+        try:
+            device = device_file_text(name)
+            if device is not None and device_detw(device) is not None and supported(device):
+                calibratable.append(name)
+        except (OSError, ValueError):
+            continue
+    return {
+        "profiles": profiles,
+        "details": custom,
+        "calibratable": calibratable,
+        "fwhm_curves": stored_fwhm_curves(),
+        "source": "local",
+    }

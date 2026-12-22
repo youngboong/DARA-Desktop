@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from inspect import signature
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from monty.serialization import dumpfn
@@ -19,8 +22,15 @@ from pymatgen.core import Composition
 from dara import known_phases
 from dara.cif import Cif
 from dara.cif_names import unique_stems
+from dara.hardware import plan_bgmn_concurrency
 from dara.prediction.core import PhasePredictor
-from dara.refine import RefinementPhase, do_refinement, do_refinement_no_saving, with_single_refinement_threads
+from dara.refine import (
+    RefinementPhase,
+    adaptive_single_refinement_threads,
+    do_refinement,
+    do_refinement_no_saving,
+    with_single_refinement_threads,
+)
 from dara.schema import PhaseSearchDocument, RefinementDocument
 from dara.search import candidate_cost, search_phases
 from dara.search.data_model import SearchResult
@@ -217,6 +227,69 @@ def _without_phases(result: SearchResult, names: set[str]) -> SearchResult:
     return result.model_copy(
         update={"phases": pick(result.phases), "foms": pick(result.foms), "lattice_strains": pick(result.lattice_strains)}
     )
+
+
+#: Rwp ceiling above which the direct fixed-phase fast path falls back to full search.
+DIRECT_KNOWN_MAX_RWP = 25.0
+
+
+def _can_use_direct_known_refinement(
+    analysis_mode: str,
+    fixed_stems: list[str],
+    cif_paths: list,
+    max_phases: int,
+    run_final_refinement: bool,
+    user_formulas: dict[str, str] | None = None,
+) -> bool:
+    """True when confirmed ``fixed_phase_cifs`` can skip screening/tree search safely."""
+    if os.environ.get("DARA_DIRECT_KNOWN_REFINEMENT", "on").strip().lower() == "off":
+        return False
+    if analysis_mode != "known_mixture" or not fixed_stems or not run_final_refinement:
+        return False
+    if not (1 <= len(cif_paths) <= int(max_phases)):
+        return False
+    from dara.search.prefilter import stem_formula
+
+    entries: list[tuple[str, int | None, set[str]]] = []
+    for item in cif_paths:
+        stem = Path(getattr(item, "path", item)).stem
+        formula = (user_formulas or {}).get(stem) or stem_formula(stem)
+        formula = known_phases.reduced_formula(formula) if formula else None
+        if not formula:
+            return False
+        try:
+            elements = {str(el) for el in Composition(formula).elements}
+        except Exception:  # noqa: BLE001
+            return False
+        sg = candidate_cost.stem_spacegroup(stem)
+        for other_formula, other_sg, other_elements in entries:
+            if formula == other_formula:
+                return False
+            if sg is not None and sg == other_sg and (elements & other_elements):
+                return False
+        entries.append((formula, sg, elements))
+    return True
+
+
+def _load_observed_peaks_safe(pattern_path: Path, search_kwargs: dict):
+    """Load cached EFLECH observed peaks once for final refinement (best effort)."""
+    try:
+        from dara.peak_detection import detect_peaks
+
+        range_params = {
+            key: value
+            for key, value in (search_kwargs.get("refinement_params") or {}).items()
+            if key in {"wmin", "wmax", "excluded_ranges"}
+        }
+        return detect_peaks(
+            pattern_path,
+            wavelength=search_kwargs.get("wavelength", "Cu"),
+            instrument_profile=search_kwargs.get("instrument_profile", "Aeris-fds-Pixcel1d-Medipix3"),
+            **range_params,
+        )
+    except Exception:  # noqa: BLE001 - fall back to per-refinement peak detection
+        logger.debug("Could not preload observed peaks for final refinement", exc_info=True)
+        return None
 
 
 def _phases_key(phases) -> tuple:
@@ -912,7 +985,6 @@ class PhaseSearchMaker(Maker):
                 precursors, (Path(getattr(path, "path", path)).stem for path in cif_paths), user_formulas
             )
 
-        report_progress("Peak detection, reference screening and phase-combination search")
         screening_timeouts = candidate_cost.resolve_screening_timeouts(screening_timeout_s)
         runtime_report: dict = {}
         _explicit_search_keys = {
@@ -930,35 +1002,200 @@ class PhaseSearchMaker(Maker):
             for key, value in search_kwargs.items()
             if key in signature(search_phases).parameters and key not in _explicit_search_keys
         }
-        results = search_phases(
-            pattern_path=pattern_path,
-            phases=cif_paths,
-            **search_phase_kwargs,
-            screening_timeouts=screening_timeouts,
-            screening_deadline=screening_deadline,
-            screening_priority=(outcome.scores or None) if budget else None,
-            search_deadline=search_deadline,
-            expansion_bgmn_timeout=expansion_bgmn_timeout,
-            search_report=runtime_report,
-        )
-        t_search = time.monotonic()
-        screening_report = runtime_report.get("screening") or {}
-        search_loop = runtime_report.get("search") or {}
-        candidate_summary["screening"] = screening_report
-        result_limit = self.max_num_results or 10
-        results, screening_rwps, search_summary = _expanded_search_results(
-            results, result_limit
-        )
-        if known_groups and results:
-            results, screening_rwps = _one_structure_per_formula(
-                results, screening_rwps, known_groups, screening_report.get("rwp_by_reference") or {}
-            )
-        self._save_results(results)
 
-        best_result = None
-        mp_applied_all: set[str] = set()
-        final_refinement_skipped = 0
-        if self.run_final_refinement and results:
+        from dara.refinement_controls import override_phase_settings
+        from dara.structure_quality import apply_mp_lattice_window, mp_window_enabled
+
+        direct_done = False
+        direct_candidates = []
+        direct_pruned_phases: list[dict] = []
+        direct_removed_by_dir: dict[Path, dict[str, tuple[str, float | None]]] = {}
+        direct_mp_applied: set[str] = set()
+        max_phases_req = int(search_kwargs.get("max_phases", 5))
+        if _can_use_direct_known_refinement(
+            analysis_mode, fixed_stems, cif_paths, max_phases_req, self.run_final_refinement, user_formulas
+        ):
+            report_progress("Final candidate refinement", 0, 1)
+            refinement_kwargs = {
+                key: value
+                for key, value in search_kwargs.items()
+                if key in signature(do_refinement).parameters
+            }
+            refinement_kwargs.pop("bgmn_timeout", None)
+            observed_peaks = _load_observed_peaks_safe(pattern_path, search_kwargs)
+            direct_threads = adaptive_single_refinement_threads()
+            direct_dir = directory / "_final_candidate_1"
+            if direct_dir.exists():
+                shutil.rmtree(direct_dir)
+            direct_dir.mkdir()
+
+            def _direct_prepare(result_obj):
+                phases_list = final_refinement_phases(result_obj, additional_cifs_name_set, additional_cif_params)
+                phases_list, applied = apply_mp_lattice_window(
+                    phases_list, final_refinement_params, enabled=mp_window_enabled()
+                )
+                direct_mp_applied.update(applied)
+                if final_refinement_overrides:
+                    phases_list = override_phase_settings(phases_list, final_refinement_overrides)
+                return phases_list
+
+            def _direct_refit(phases_list, working_dir):
+                dumpfn(final_refinement_params, working_dir / "phase_params.json")
+                params = {**(refinement_kwargs.get("refinement_params") or {}), "n_threads": direct_threads}
+                extra = {"observed_peaks": observed_peaks} if observed_peaks is not None else {}
+                return do_refinement(
+                    pattern_path=pattern_path,
+                    phases=phases_list,
+                    working_dir=working_dir,
+                    phase_params=final_refinement_params,
+                    show_progress=True,
+                    **{**refinement_kwargs, "refinement_params": params},
+                    **extra,
+                )
+
+            direct_phases = [RefinementPhase.make(path) for path in cif_paths]
+            try:
+                selected_direct = _direct_prepare(
+                    SimpleNamespace(phases=tuple((p,) for p in direct_phases))
+                )
+                direct_refined = _direct_refit(selected_direct, direct_dir)
+                direct_rwp = float(direct_refined.lst_data.rwp)
+                if direct_rwp <= DIRECT_KNOWN_MAX_RWP:
+                    direct_result = _with_refinement(
+                        SearchResult.model_construct(
+                            refinement_result=direct_refined,
+                            phases=tuple((p,) for p in selected_direct),
+                            foms=tuple((0.0,) for _ in selected_direct),
+                            lattice_strains=tuple((0.0,) for _ in selected_direct),
+                            missing_peaks=None,
+                            extra_peaks=None,
+                        ),
+                        direct_refined,
+                    )
+                    ref_kw_for_prune = {
+                        **refinement_kwargs,
+                        "refinement_params": {**(refinement_kwargs.get("refinement_params") or {}), "n_threads": direct_threads},
+                        **({"observed_peaks": observed_peaks} if observed_peaks is not None else {}),
+                    }
+                    weights_before = _fit_weights(direct_refined) if known_groups else {}
+                    direct_refined, selected_direct, dropped = _prune_final_fit(
+                        direct_refined, selected_direct, pattern_path, direct_dir,
+                        final_refinement_params, ref_kw_for_prune, additional_cifs_name_set, None,
+                    )
+                    direct_removed_by_dir.setdefault(direct_dir, {}).update(
+                        {name: (reason, float(weights_before.get(name, 0.0))) for name, reason in dropped.items()}
+                    )
+                    if dropped:
+                        direct_result = _without_phases(direct_result, set(dropped))
+                        direct_pruned_phases.extend(
+                            {"candidate": 1, "phase": name, "reason": reason}
+                            for name, reason in sorted(dropped.items())
+                        )
+                    direct_result = _with_refinement(direct_result, direct_refined)
+                    if known_groups:
+                        direct_result, trial_phases, changed = _check_listed_phases(
+                            direct_result, direct_dir, known_groups, {},
+                            {Path(getattr(p, "path", p)).stem: RefinementPhase.make(p) for p in cif_paths},
+                            direct_removed_by_dir.setdefault(direct_dir, {}),
+                            prepare=_direct_prepare, refit=_direct_refit,
+                            count=lambda fit: _unexplained_peaks(fit, xrd_data, search_kwargs),
+                            out_of_time=lambda: final_deadline is not None and time.monotonic() >= final_deadline,
+                        )
+                        direct_pruned_phases.extend(
+                            {"candidate": 1, "phase": stem, "reason": reason, "weight_percent": round(100 * weight, 2)}
+                            for stem, (reason, weight) in direct_removed_by_dir[direct_dir].items()
+                            if reason == "removed_no_peak_evidence"
+                        )
+                        if changed:
+                            direct_refined, _, dropped2 = _prune_final_fit(
+                                direct_result.refinement_result, trial_phases, pattern_path, direct_dir,
+                                final_refinement_params, ref_kw_for_prune, additional_cifs_name_set, None,
+                            )
+                            if dropped2:
+                                direct_result = _without_phases(direct_result, set(dropped2))
+                            direct_result = _with_refinement(direct_result, direct_refined)
+                    checkpoint_candidate(1, direct_result.refinement_result, direct_dir)
+                    report_progress("Final candidate refinement", 1, 1)
+                    direct_candidates = [(direct_result, float(direct_result.refinement_result.lst_data.rwp), direct_dir)]
+                    direct_done = True
+                else:
+                    logger.warning(
+                        "Direct known-phase refinement gave Rwp %.2f%% (> %.1f%%); falling back to full search.",
+                        direct_rwp, DIRECT_KNOWN_MAX_RWP,
+                    )
+                    shutil.rmtree(direct_dir, ignore_errors=True)
+            except Exception:
+                logger.warning(
+                    "Direct known-phase refinement failed; falling back to full search.",
+                    exc_info=True,
+                )
+                shutil.rmtree(direct_dir, ignore_errors=True)
+
+        if direct_done:
+            t_search = t_prefilter
+            screening_report = {"total": 0, "skipped": "direct_known_refinement"}
+            search_loop = {"setup_s": 0.0, "tree_s": 0.0, "nodes_expanded": 0, "tree_fits": 0, "workers": direct_threads}
+            candidate_summary["screening"] = screening_report
+            results = [direct_candidates[0][0]]
+            screening_rwps = [direct_candidates[0][1]]
+            mp_applied_all = direct_mp_applied
+            final_refinement_skipped = 0
+            best_result = results[0].refinement_result
+            search_summary = {
+                "screening_results_retained": 0,
+                "combinations_evaluated": 1,
+                "structurally_distinct_considered": 1,
+                "equivalent_combinations_merged": 0,
+                "selected_for_final_refinement": 1,
+                "final_refinement_attempted": 1,
+                "final_refinement_succeeded": 1,
+                "final_refinement_failed": 0,
+                "displayed_hypotheses": 1,
+                "pruned_phases": direct_pruned_phases,
+                "direct_known_refinement": True,
+            }
+            if known_groups:
+                search_summary["known_phases"] = known_phases.known_phase_report(
+                    known_groups,
+                    _fit_weights(best_result),
+                    direct_removed_by_dir.get(direct_dir, {}),
+                )
+            target_dir = directory / f"0_best_rwp_{round(best_result.lst_data.rwp, 2)}"
+            if target_dir.exists():
+                shutil.rmtree(target_dir)
+            direct_dir.rename(target_dir)
+        else:
+            report_progress("Peak detection, reference screening and phase-combination search")
+            results = search_phases(
+                pattern_path=pattern_path,
+                phases=cif_paths,
+                **search_phase_kwargs,
+                screening_timeouts=screening_timeouts,
+                screening_deadline=screening_deadline,
+                screening_priority=(outcome.scores or None) if budget else None,
+                search_deadline=search_deadline,
+                expansion_bgmn_timeout=expansion_bgmn_timeout,
+                search_report=runtime_report,
+            )
+            t_search = time.monotonic()
+            screening_report = runtime_report.get("screening") or {}
+            search_loop = runtime_report.get("search") or {}
+            candidate_summary["screening"] = screening_report
+            result_limit = self.max_num_results or 10
+            results, screening_rwps, search_summary = _expanded_search_results(
+                results, result_limit
+            )
+            if known_groups and results:
+                results, screening_rwps = _one_structure_per_formula(
+                    results, screening_rwps, known_groups, screening_report.get("rwp_by_reference") or {}
+                )
+            self._save_results(results)
+
+            best_result = None
+            mp_applied_all = set()
+            final_refinement_skipped = 0
+
+        if not direct_done and self.run_final_refinement and results:
             logger.info("Final-refining %d distinct candidate hypotheses...", len(results))
             refinement_kwargs = {
                 key: value
@@ -966,12 +1203,21 @@ class PhaseSearchMaker(Maker):
                 if key in signature(do_refinement).parameters
             }
             refinement_kwargs.pop("bgmn_timeout", None)
+            observed_peaks = _load_observed_peaks_safe(pattern_path, search_kwargs)
+            if len(results) >= 2:
+                final_parallel, final_threads = plan_bgmn_concurrency(len(results))
+            else:
+                final_parallel, final_threads = 1, adaptive_single_refinement_threads()
             refined_candidates = []
             pruned_phases = []
             removed_by_dir: dict[Path, dict[str, tuple[str, float | None]]] = {}
             final_refinement_attempted = len(results)
-            from dara.refinement_controls import override_phase_settings
-            from dara.structure_quality import apply_mp_lattice_window, mp_window_enabled
+            state_lock = threading.Lock()
+
+            def _final_kwargs(threads: int) -> dict:
+                params = {**(refinement_kwargs.get("refinement_params") or {}), "n_threads": threads}
+                extra = {"observed_peaks": observed_peaks} if observed_peaks is not None else {}
+                return {**refinement_kwargs, "refinement_params": params, **extra}
 
             def prepare(result):
                 """Phases of one hypothesis for the final refinement."""
@@ -979,12 +1225,13 @@ class PhaseSearchMaker(Maker):
                 phases, applied = apply_mp_lattice_window(
                     phases, final_refinement_params, enabled=mp_window_enabled()
                 )
-                mp_applied_all.update(applied)
+                with state_lock:
+                    mp_applied_all.update(applied)
                 if final_refinement_overrides:
                     phases = override_phase_settings(phases, final_refinement_overrides)
                 return phases
 
-            def refit(phases, working_dir):
+            def refit(phases, working_dir, threads=final_threads):
                 dumpfn(final_refinement_params, working_dir / "phase_params.json")
                 return do_refinement(
                     pattern_path=pattern_path,
@@ -992,42 +1239,35 @@ class PhaseSearchMaker(Maker):
                     working_dir=working_dir,
                     phase_params=final_refinement_params,
                     show_progress=True,
-                    **with_single_refinement_threads(refinement_kwargs),
+                    **_final_kwargs(threads),
                 )
 
             finished: dict[tuple, tuple] = {}  # final phase set of a finished candidate -> (fit, directory, phases)
 
-            def prune(result, refined, phases, working_dir, candidate_index, finished=None):
+            def prune(result, refined, phases, working_dir, candidate_index, finished=None, threads=final_threads):
                 # A phase that collapsed (zero weight, undefined lattice) or repeats a heavier
                 # phase of the fit is dropped and the fit refined again, if it fits as well.
                 weights_before = _fit_weights(refined) if known_groups else {}
+                with state_lock:
+                    finished_snap = dict(finished) if finished is not None else None
                 refined, phases, dropped = _prune_final_fit(
                     refined, phases, pattern_path, working_dir, final_refinement_params,
-                    with_single_refinement_threads(refinement_kwargs), additional_cifs_name_set, finished,
+                    _final_kwargs(threads), additional_cifs_name_set, finished_snap,
                 )
-                removed_by_dir.setdefault(working_dir, {}).update(
-                    {name: (reason, float(weights_before.get(name, 0.0))) for name, reason in dropped.items()}
-                )
+                with state_lock:
+                    removed_by_dir.setdefault(working_dir, {}).update(
+                        {name: (reason, float(weights_before.get(name, 0.0))) for name, reason in dropped.items()}
+                    )
+                    if dropped:
+                        pruned_phases.extend(
+                            {"candidate": candidate_index, "phase": name, "reason": reason}
+                            for name, reason in sorted(dropped.items())
+                        )
                 if dropped:
                     result = _without_phases(result, set(dropped))
-                    pruned_phases.extend(
-                        {"candidate": candidate_index, "phase": name, "reason": reason}
-                        for name, reason in sorted(dropped.items())
-                    )
                 return result, refined, phases
-            for candidate_index, (result, screening_rwp) in enumerate(
-                zip(results, screening_rwps), start=1
-            ):
-                if (
-                    final_deadline is not None
-                    and candidate_index >= 2
-                    and refined_candidates
-                    and time.monotonic() >= final_deadline
-                ):
-                    final_refinement_skipped = len(results) - candidate_index + 1
-                    final_refinement_attempted = candidate_index - 1
-                    break
-                report_progress("Final candidate refinement", candidate_index - 1, len(results))
+
+            def _fit_candidate(candidate_index: int, result, screening_rwp):
                 candidate_dir = directory / f"_final_candidate_{candidate_index}"
                 if candidate_dir.exists():
                     shutil.rmtree(candidate_dir)
@@ -1042,23 +1282,63 @@ class PhaseSearchMaker(Maker):
                     },
                 )
                 try:
-                    refined = refit(selected_phases, candidate_dir)
+                    refined = refit(selected_phases, candidate_dir, threads=final_threads)
                 except Exception:
                     logger.exception(
                         "Final refinement failed for candidate %d; omitting it.",
                         candidate_index,
                     )
                     shutil.rmtree(candidate_dir, ignore_errors=True)
-                    report_progress("Final candidate refinement", candidate_index, len(results))
-                    continue
+                    with state_lock:
+                        report_progress("Final candidate refinement", candidate_index, len(results))
+                    return None
+                return (candidate_index, result, refined, selected_phases, screening_rwp, candidate_dir)
 
-                result, refined, selected_phases = prune(
-                    result, refined, selected_phases, candidate_dir, candidate_index, finished
-                )
-                finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
-                checkpoint_candidate(candidate_index, refined, candidate_dir)
-                report_progress("Final candidate refinement", candidate_index, len(results))
-                refined_candidates.append((_with_refinement(result, refined), screening_rwp, candidate_dir))
+            indexed_results = list(enumerate(zip(results, screening_rwps), start=1))
+            collected: list[tuple] = []
+            if final_parallel > 1 and final_deadline is None:
+                with ThreadPoolExecutor(max_workers=final_parallel) as pool:
+                    futures = [
+                        pool.submit(_fit_candidate, idx, res, srwp)
+                        for idx, (res, srwp) in indexed_results
+                    ]
+                    fitted_items = [item for fut in futures if (item := fut.result()) is not None]
+                for idx, _, refined, selected_phases, _, candidate_dir in fitted_items:
+                    finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
+                for idx, result, refined, selected_phases, screening_rwp, candidate_dir in fitted_items:
+                    result, refined, selected_phases = prune(
+                        result, refined, selected_phases, candidate_dir, idx, finished, threads=final_threads
+                    )
+                    finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
+                    checkpoint_candidate(idx, refined, candidate_dir)
+                    report_progress("Final candidate refinement", idx, len(results))
+                    collected.append((idx, _with_refinement(result, refined), screening_rwp, candidate_dir))
+            else:
+                for candidate_index, (result, screening_rwp) in indexed_results:
+                    if (
+                        final_deadline is not None
+                        and candidate_index >= 2
+                        and collected
+                        and time.monotonic() >= final_deadline
+                    ):
+                        final_refinement_skipped = len(results) - candidate_index + 1
+                        final_refinement_attempted = candidate_index - 1
+                        break
+                    report_progress("Final candidate refinement", candidate_index - 1, len(results))
+                    item = _fit_candidate(candidate_index, result, screening_rwp)
+                    if item is None:
+                        continue
+                    idx, result, refined, selected_phases, screening_rwp, candidate_dir = item
+                    result, refined, selected_phases = prune(
+                        result, refined, selected_phases, candidate_dir, idx, finished, threads=final_threads
+                    )
+                    finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
+                    checkpoint_candidate(idx, refined, candidate_dir)
+                    report_progress("Final candidate refinement", idx, len(results))
+                    collected.append((idx, _with_refinement(result, refined), screening_rwp, candidate_dir))
+
+            collected.sort(key=lambda item: item[0])
+            refined_candidates = [(item[1], item[2], item[3]) for item in collected]
 
             if not refined_candidates:
                 raise ValueError("Final refinement failed for every candidate hypothesis.")
@@ -1072,10 +1352,12 @@ class PhaseSearchMaker(Maker):
                 # phase the search did not pick joins it only if a trial fit shows it does.
                 best, screening_rwp, best_dir = refined_candidates[0]
                 best_index = int(best_dir.name.rsplit("_", 1)[1])
+                best_threads = adaptive_single_refinement_threads()
                 best, trial_phases, changed = _check_listed_phases(
                     best, best_dir, known_groups, screening_report.get("rwp_by_reference") or {},
                     {Path(getattr(path, "path", path)).stem: RefinementPhase.make(path) for path in cif_paths},
-                    removed_by_dir.setdefault(best_dir, {}), prepare=prepare, refit=refit,
+                    removed_by_dir.setdefault(best_dir, {}), prepare=prepare,
+                    refit=lambda p, d: refit(p, d, threads=best_threads),
                     count=lambda fit: _unexplained_peaks(fit, xrd_data, search_kwargs),
                     out_of_time=lambda: final_deadline is not None and time.monotonic() >= final_deadline,
                 )
@@ -1085,7 +1367,7 @@ class PhaseSearchMaker(Maker):
                     if reason == "removed_no_peak_evidence"
                 )
                 if changed:  # the checked fit stays the first candidate, whatever its Rwp
-                    best, refined, _ = prune(best, best.refinement_result, trial_phases, best_dir, best_index)
+                    best, refined, _ = prune(best, best.refinement_result, trial_phases, best_dir, best_index, threads=best_threads)
                     checkpoint_candidate(best_index, refined, best_dir)
                     refined_candidates[0] = (_with_refinement(best, refined), screening_rwp, best_dir)
             results = [item[0] for item in refined_candidates]
@@ -1117,7 +1399,7 @@ class PhaseSearchMaker(Maker):
                     shutil.rmtree(target_dir)
                 source_dir.rename(target_dir)
             best_result = results[0].refinement_result
-        else:
+        elif not direct_done:
             search_summary.update(
                 {
                     "final_refinement_attempted": 0,

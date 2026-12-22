@@ -301,11 +301,17 @@ def _extract_task_id(payload: dict[str, Any]) -> int:
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
+def is_loopback_url(url: str) -> bool:
+    """Return True when the URL targets the local loopback interface."""
+    return (urlparse(url).hostname or "").lower() in _LOOPBACK_HOSTS
+
+
 def _build_resilient_session(base_url: str) -> requests.Session:
     session = requests.Session()
+    is_loopback = is_loopback_url(base_url)
     retry = Retry(
         total=3,
-        connect=3,
+        connect=0 if is_loopback else 3,
         read=2,
         status=3,
         backoff_factor=0.5,
@@ -315,8 +321,7 @@ def _build_resilient_session(base_url: str) -> requests.Session:
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("http://", adapter)
     session.mount("https://", adapter)
-    hostname = (urlparse(base_url).hostname or "").lower()
-    if hostname in _LOOPBACK_HOSTS:
+    if is_loopback:
         session.trust_env = False
     return session
 

@@ -33,6 +33,16 @@ def single_refinement_threads() -> int:
     return max(1, (os.cpu_count() or 2) - 1)
 
 
+def adaptive_single_refinement_threads() -> int:
+    """BGMN threads for a lone refinement, honoring live CPU load and free memory."""
+    value = os.environ.get("DARA_SINGLE_BGMN_THREADS", "").strip()
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    from dara.hardware import effective_cpu_budget
+
+    return max(1, min(single_refinement_threads(), effective_cpu_budget()))
+
+
 def with_single_refinement_threads(refinement_kwargs: dict) -> dict:
     """Copy of ``do_refinement`` keyword arguments that runs BGMN with all available threads."""
     params = dict(refinement_kwargs.get("refinement_params") or {})
@@ -234,6 +244,7 @@ def do_refinement(
     bgmn_timeout: float | None = None,
     observed_peaks: Any = None,
     cancel_event: Any = None,
+    attach_peak_markers: bool = True,
 ) -> RefinementResult:
     """Refine the structure using BGMN.
 
@@ -311,6 +322,9 @@ def do_refinement(
         result.peak_data = result.peak_data.loc[
             analysis_mask(result.peak_data["2theta"], **range_params)
         ].reset_index(drop=True)
+    if not attach_peak_markers:
+        result.refinement_metrics = RefinementMetrics(rwp=result.lst_data.rwp)
+        return result
     marker_extra = {} if observed_peaks is None else {"observed_peaks": observed_peaks}
     _attach_peak_markers(
         result, pattern_path, wavelength, instrument_profile,
@@ -345,6 +359,8 @@ def do_refinement_no_saving(
     intensity_mismatch_height_tolerance: float = 0.40,
     intensity_mismatch_area_tolerance: float = 0.60,
     bgmn_timeout: float | None = None,
+    observed_peaks: Any = None,
+    attach_peak_markers: bool = True,
 ) -> RefinementResult:
     """Refine the structure using BGMN in a temporary directory without saving.
 
@@ -358,6 +374,8 @@ def do_refinement_no_saving(
         intensity_mismatch_height_tolerance: see ``_attach_peak_markers``.
         intensity_mismatch_area_tolerance: see ``_attach_peak_markers``.
         bgmn_timeout: seconds before the BGMN subprocess is killed (``None``: legacy 1200 s).
+        observed_peaks: optional pre-computed observed peaks (see ``_attach_peak_markers``).
+        attach_peak_markers: when False, skip peak-matching/residual diagnostics (e.g. screening).
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         return do_refinement(
@@ -378,4 +396,6 @@ def do_refinement_no_saving(
             intensity_mismatch_height_tolerance=intensity_mismatch_height_tolerance,
             intensity_mismatch_area_tolerance=intensity_mismatch_area_tolerance,
             bgmn_timeout=bgmn_timeout,
+            observed_peaks=observed_peaks,
+            attach_peak_markers=attach_peak_markers,
         )

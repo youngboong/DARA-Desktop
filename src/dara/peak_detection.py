@@ -87,7 +87,7 @@ def detect_peaks(
     epsilon: float = None,
     possible_changes: str = None,
     show_progress: bool = False,
-    nthreads: int = 8,
+    nthreads: int | None = None,
     timeout: int = 1800,
     excluded_ranges: list[list[float]] | None = None,
 ) -> pd.DataFrame:
@@ -166,10 +166,14 @@ def _detect_peaks(
     epsilon: float = None,
     possible_changes: str = None,
     show_progress: bool = False,
-    nthreads: int = 8,
+    nthreads: int | None = None,
     timeout: int = 1800,
     excluded_ranges: list[list[float]] | None = None,
 ) -> pd.DataFrame:
+    if nthreads is None:
+        from dara.hardware import effective_cpu_budget
+
+        nthreads = min(12, effective_cpu_budget())
     eflech_worker = EflechWorker()
     exclusions = normalize_excluded_ranges(excluded_ranges)
     if exclusions:

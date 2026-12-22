@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +88,7 @@ class ObservedProfile:
     config: PrefilterConfig = field(default_factory=PrefilterConfig)
     net: np.ndarray | None = None  # background-subtracted (smoothed) pattern, not clipped
     background: np.ndarray | None = None  # the background subtracted from the smoothed pattern
+    uniform_step: float | None = None  # set when samples are uniformly spaced for O(1) interp
 
     @property
     def usable(self) -> bool:
@@ -284,11 +286,16 @@ def observed_profile(
         return empty
     lo = max(float(x[0]), float(wmin) if wmin is not None else -math.inf)
     hi = min(float(x[-1]), float(wmax) if wmax is not None else math.inf)
-    steps = np.diff(x)
-    steps = steps[steps > 0]
+    raw_diffs = np.diff(x)
+    steps = raw_diffs[raw_diffs > 0]
     if not len(steps) or hi <= lo:
         return empty
     step = float(np.median(steps))
+    uniform_step = (
+        step
+        if len(raw_diffs) == len(steps) and float(np.max(np.abs(raw_diffs - step))) <= 1e-5 * step
+        else None
+    )
 
     m = max(1, 2 * round(config.smooth_half_width_deg / step) + 1)
     ys = uniform_filter1d(y, m, mode="nearest") if m > 1 else y
@@ -317,7 +324,7 @@ def observed_profile(
     return ObservedProfile(
         angles=x, window_max=window_max, lo=lo, hi=hi, step=step, sigma=float(sigma),
         net_max=net_max, excluded=excluded, n_points=int(in_range.sum()), config=config, net=net,
-        background=background,
+        background=background, uniform_step=uniform_step,
     )
 
 
@@ -377,6 +384,109 @@ def _merge_reflections(two_theta, intensity, d, merge_deg):
     return pos, weight, dsp
 
 
+def _simulate_batch_cached(items: list[tuple[str, str | None]], wavelength_a: float, two_theta_range: tuple[float, float]):
+    """Simulate reflections for ``(path_str, source_id_or_None)``, populating the stick cache."""
+    from dara.search.quick_rank import simulate_sticks
+
+    out = []
+    for path_str, source_id in items:
+        path = Path(path_str)
+        stem = path.stem
+        try:
+            if source_id is not None:
+                res = simulate_sticks(source_id, path, wavelength_a, two_theta_range)
+                if res is None:
+                    out.append((stem, None, None, None, "ValueError: simulation failed"))
+                else:
+                    out.append((stem, res[0], res[1], res[2]))
+            else:
+                two_theta, intensity, d = simulate_reflections(path, wavelength_a, two_theta_range)
+                out.append((stem, two_theta, intensity, d))
+        except Exception as exc:  # noqa: BLE001
+            out.append((stem, None, None, None, f"{type(exc).__name__}: {str(exc)[:200]}"))
+    return out
+
+
+def _fast_interp(pos, angles: np.ndarray, values: np.ndarray, uniform_step: float | None = None):
+    """Linear interpolation matching ``np.interp``; O(1) index arithmetic on uniform grids."""
+    if uniform_step is None or uniform_step <= 0 or len(angles) < 2:
+        return np.interp(pos, angles, values)
+    n = len(values)
+    t = np.clip((pos - angles[0]) / uniform_step, 0.0, n - 1.0)
+    i0 = np.floor(t).astype(np.intp)
+    i1 = np.minimum(i0 + 1, n - 1)
+    frac = t - i0
+    return values[i0] + frac * (values[i1] - values[i0])
+
+
+@lru_cache(maxsize=32)
+def _scale_shift_grid(
+    scale_lo: float, scale_hi: float, scale_step: float, shift_max: float, shift_step: float
+) -> tuple[np.ndarray, np.ndarray]:
+    scales = np.arange(scale_lo, scale_hi + scale_step / 2, scale_step)
+    shifts = np.arange(-shift_max, shift_max + shift_step / 2, shift_step)
+    return scales, shifts
+
+
+def prepare_candidate_geometry(
+    profile: ObservedProfile,
+    two_theta,
+    intensity,
+    d,
+    *,
+    wavelength_a: float,
+    excluded_ranges=None,
+    config: PrefilterConfig = PrefilterConfig(),
+) -> dict | None:
+    """Precompute grid positions and masks reusable across greedy scoring steps."""
+    two_theta = np.asarray(two_theta, dtype=float)
+    intensity = np.asarray(intensity, dtype=float)
+    d = np.asarray(d, dtype=float)
+    ok = np.isfinite(two_theta) & np.isfinite(intensity) & np.isfinite(d) & (d > 0) & (intensity > 0)
+    if not ok.any():
+        return {"judgeable": False, "n_strong": 0, "strong_2theta": []}
+    x, weight, dsp = _merge_reflections(two_theta[ok], intensity[ok], d[ok], config.merge_deg)
+    excluded = _normalized_excluded(excluded_ranges) if excluded_ranges is not None else profile.excluded
+    lo, hi = profile.lo, profile.hi
+    inside = (x > lo + config.edge_margin_deg) & (x < hi - config.edge_margin_deg)
+    if not inside.any():
+        return {"judgeable": False, "n_strong": 0, "strong_2theta": []}
+    rel = weight / weight[inside].max()
+    usable = inside & ~_in_ranges(x, excluded, config.excluded_margin_deg) & (rel >= config.strong_rel)
+    strong = np.where(usable)[0]
+    strong = strong[np.argsort(-rel[strong], kind="stable")][: config.max_strong]
+    n = len(strong)
+    strong_2theta = [round(float(v), 2) for v in x[strong][:5]]
+    if n < config.min_strong:
+        return {"judgeable": False, "n_strong": int(n), "strong_2theta": strong_2theta}
+    scales, shifts = _scale_shift_grid(
+        config.scale_range[0], config.scale_range[1], config.scale_step,
+        config.shift_max_deg, config.shift_step_deg,
+    )
+    s = scales[:, None, None]
+    dz = shifts[None, :, None]
+    d_strong = dsp[strong][None, None, :]
+    arg = wavelength_a / (2.0 * s * d_strong)
+    reachable = arg < 1.0
+    t2 = 2.0 * np.degrees(np.arcsin(np.clip(arg, 0.0, 1.0)))
+    pos = t2 + dz * np.cos(np.radians(t2 / 2.0))
+    neutral = ~reachable | (pos < lo) | (pos > hi) | _in_ranges(pos, excluded, config.excluded_margin_deg)
+    return {
+        "judgeable": True,
+        "pos": pos,
+        "neutral": neutral,
+        "rel_strong": rel[strong][None, None, :],
+        "n_strong": int(n),
+        "strong_2theta": strong_2theta,
+        "strong_indices": strong,
+        "inside_mask": inside,
+        "rel_all": rel,
+        "k_idx": int(math.floor(config.outlier_fraction * n)),
+        "scales": scales,
+        "shifts": shifts,
+    }
+
+
 def candidate_bound(
     profile: ObservedProfile,
     two_theta,
@@ -387,6 +497,7 @@ def candidate_bound(
     excluded_ranges=None,
     config: PrefilterConfig = PrefilterConfig(),
     top_k: int = 1,
+    geom: dict | None = None,
 ) -> dict:
     """Amount upper bound ``K`` of one candidate (``None`` if it cannot be judged).
 
@@ -394,54 +505,35 @@ def candidate_bound(
     as ``(K, scale, shift)``, best finite first (infinite points, where too many strong peaks
     are neutral, come last).
     """
-    result = {"K": None, "n_strong": 0, "best_scale": None, "best_shift": None, "strong_2theta": []}
-    two_theta = np.asarray(two_theta, dtype=float)
-    intensity = np.asarray(intensity, dtype=float)
-    d = np.asarray(d, dtype=float)
-    ok = np.isfinite(two_theta) & np.isfinite(intensity) & np.isfinite(d) & (d > 0) & (intensity > 0)
-    if not ok.any():
-        return result
-    x, weight, dsp = _merge_reflections(two_theta[ok], intensity[ok], d[ok], config.merge_deg)
-
-    excluded = _normalized_excluded(excluded_ranges) if excluded_ranges is not None else profile.excluded
-    lo, hi = profile.lo, profile.hi
-    inside = (x > lo + config.edge_margin_deg) & (x < hi - config.edge_margin_deg)
-    if not inside.any():
-        return result
-    rel = weight / weight[inside].max()
-    usable = inside & ~_in_ranges(x, excluded, config.excluded_margin_deg) & (rel >= config.strong_rel)
-    strong = np.where(usable)[0]
-    strong = strong[np.argsort(-rel[strong], kind="stable")][: config.max_strong]
-    n = len(strong)
-    result["n_strong"] = int(n)
-    result["strong_2theta"] = [round(float(v), 2) for v in x[strong][:5]]
-    if n < config.min_strong:
-        return result
-
-    scales = np.arange(
-        config.scale_range[0], config.scale_range[1] + config.scale_step / 2, config.scale_step
-    )
-    shifts = np.arange(
-        -config.shift_max_deg, config.shift_max_deg + config.shift_step_deg / 2, config.shift_step_deg
-    )
-    s = scales[:, None, None]
-    dz = shifts[None, :, None]
-    d_strong = dsp[strong][None, None, :]
-    arg = wavelength_a / (2.0 * s * d_strong)
-    reachable = arg < 1.0
-    t2 = 2.0 * np.degrees(np.arcsin(np.clip(arg, 0.0, 1.0)))
-    pos = t2 + dz * np.cos(np.radians(t2 / 2.0))
-    height = np.maximum(np.interp(pos, profile.angles, profile.window_max), 0.0)
-    ratio = height / rel[strong][None, None, :]
-    neutral = ~reachable | (pos < lo) | (pos > hi) | _in_ranges(pos, excluded, config.excluded_margin_deg)
-    ratio = np.where(neutral, np.inf, ratio)
-    ratio = np.sort(ratio, axis=-1)
-    k = int(math.floor(config.outlier_fraction * n))
-    grid = ratio[..., k]
+    if geom is None:
+        geom = prepare_candidate_geometry(
+            profile, two_theta, intensity, d,
+            wavelength_a=wavelength_a, excluded_ranges=excluded_ranges, config=config,
+        )
+    if not geom or not geom.get("judgeable"):
+        return {
+            "K": None,
+            "n_strong": geom["n_strong"] if geom else 0,
+            "best_scale": None,
+            "best_shift": None,
+            "strong_2theta": geom["strong_2theta"] if geom else [],
+        }
+    pos = geom["pos"]
+    scales = geom["scales"]
+    shifts = geom["shifts"]
+    k = geom["k_idx"]
+    height = np.maximum(_fast_interp(pos, profile.angles, profile.window_max, profile.uniform_step), 0.0)
+    ratio = height / geom["rel_strong"]
+    ratio = np.where(geom["neutral"], np.inf, ratio)
+    grid = np.partition(ratio, k, axis=-1)[..., k]
     best = np.unravel_index(int(np.argmax(grid)), grid.shape)
-    result["K"] = float(grid[best])
-    result["best_scale"] = round(float(scales[best[0]]), 4)
-    result["best_shift"] = round(float(shifts[best[1]]), 4)
+    result = {
+        "K": float(grid[best]),
+        "n_strong": geom["n_strong"],
+        "best_scale": round(float(scales[best[0]]), 4),
+        "best_shift": round(float(shifts[best[1]]), 4),
+        "strong_2theta": geom["strong_2theta"],
+    }
     if top_k > 1:
         # inf = too many strong peaks neutral (outside the range / excluded): not a real match
         flat = np.argsort(-np.where(np.isfinite(grid), grid, -np.inf), axis=None, kind="stable")[:top_k]
@@ -535,6 +627,125 @@ def _simulate_all(
 ) -> dict[str, tuple | str]:
     """stem -> (two_theta, intensity, d) or an error string ``"failed:..."``/``"timeout"``."""
     results: dict[str, tuple | str] = {}
+    if simulate is None:
+        from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+
+        from dara.hardware import process_pool_workers
+        from dara.search.quick_rank import cached_sticks, simulate_sticks
+        from dara.structure_quality import reference_provenance
+
+        misses: list[tuple[Path, str | None]] = []
+        for path in paths:
+            prov = reference_provenance(path.stem)
+            source_id = (
+                f"{prov['source']}:{prov['database_id']}"
+                if prov.get("source") in {"cod", "mp"} and prov.get("database_id")
+                else None
+            )
+            if source_id is not None:
+                hit = cached_sticks(source_id, wavelength_a, two_theta_range)
+                if hit == "failed":
+                    results[path.stem] = "failed:cached"
+                    continue
+                if isinstance(hit, tuple):
+                    results[path.stem] = hit
+                    continue
+            misses.append((path, source_id))
+        if not misses:
+            return results
+        use_ray = False
+        if parallel:
+            try:
+                import ray
+
+                use_ray = bool(ray.cluster_resources().get("CPU", 0))
+            except Exception:  # noqa: BLE001
+                use_ray = False
+        if use_ray:
+            import ray
+
+            remote = ray.remote(num_cpus=1)(_simulate_batch_cached)
+            batches = [misses[i : i + config.batch_size] for i in range(0, len(misses), config.batch_size)]
+            refs = [
+                remote.remote([(str(p), sid) for p, sid in batch], wavelength_a, two_theta_range)
+                for batch in batches
+            ]
+            done, pending = ray.wait(refs, num_returns=len(refs), timeout=config.sim_timeout_s)
+            for ref in pending:
+                try:
+                    ray.cancel(ref, force=False)
+                except Exception:  # noqa: BLE001
+                    pass
+            done_set = set(done)
+            for batch, ref in zip(batches, refs):
+                if ref not in done_set:
+                    for path, _ in batch:
+                        results[path.stem] = "timeout"
+                    continue
+                try:
+                    items = ray.get(ref)
+                except Exception as exc:  # noqa: BLE001
+                    for path, _ in batch:
+                        results[path.stem] = f"failed:{type(exc).__name__}: {str(exc)[:200]}"
+                    continue
+                for item in items:
+                    if len(item) == 5:
+                        results[item[0]] = f"failed:{item[4]}"
+                    else:
+                        results[item[0]] = (item[1], item[2], item[3])
+            return results
+        if parallel and len(misses) >= config.batch_size:
+            batches = [misses[i : i + config.batch_size] for i in range(0, len(misses), config.batch_size)]
+            workers = process_pool_workers(len(batches))
+            deadline = time.monotonic() + config.sim_timeout_s
+            try:
+                with ProcessPoolExecutor(max_workers=workers) as pool:
+                    pending = {
+                        pool.submit(_simulate_batch_cached, [(str(p), sid) for p, sid in batch], wavelength_a, two_theta_range): batch
+                        for batch in batches
+                    }
+                    while pending:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            for fut, batch in pending.items():
+                                fut.cancel()
+                                for path, _ in batch:
+                                    results[path.stem] = "timeout"
+                            break
+                        finished, _ = wait(pending, timeout=min(1.0, left), return_when=FIRST_COMPLETED)
+                        for fut in finished:
+                            batch = pending.pop(fut)
+                            try:
+                                items = fut.result()
+                            except Exception as exc:  # noqa: BLE001
+                                for path, _ in batch:
+                                    results[path.stem] = f"failed:{type(exc).__name__}: {str(exc)[:200]}"
+                                continue
+                            for item in items:
+                                if len(item) == 5:
+                                    results[item[0]] = f"failed:{item[4]}"
+                                else:
+                                    results[item[0]] = (item[1], item[2], item[3])
+                return results
+            except Exception:  # noqa: BLE001
+                logger.warning("Pre-filter parallel stick simulation failed; simulating serially", exc_info=True)
+        deadline = time.monotonic() + config.sim_timeout_s if parallel else None
+        for path, source_id in misses:
+            if path.stem in results:
+                continue
+            if deadline is not None and time.monotonic() > deadline:
+                results[path.stem] = "timeout"
+                continue
+            try:
+                if source_id is not None:
+                    res = simulate_sticks(source_id, path, wavelength_a, two_theta_range)
+                    results[path.stem] = "failed:simulation failed" if res is None else res
+                else:
+                    results[path.stem] = tuple(simulate_reflections(path, wavelength_a, two_theta_range))
+            except Exception as exc:  # noqa: BLE001
+                results[path.stem] = f"failed:{type(exc).__name__}: {str(exc)[:200]}"
+        return results
+
     use_ray = False
     if parallel and simulate is None:
         try:
