@@ -991,7 +991,9 @@ const Workspace = styled.section`
   .dara-qr-shift-phase { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .dara-qr-shift-phase b { color: var(--dara-text); font-weight: 600; }
   .dara-qr-shift-slider { flex: 1 1 160px; max-width: 240px; margin: 0 4px; }
-  .dara-qr-shift-input { width: 96px; }
+  .dara-qr-shift-input { flex: none; width: 112px; }
+  .dara-qr-shift-input .ant-input-number { width: 100%; min-width: 0; }
+  .dara-qr-shift-input .ant-input-number-group-addon { padding: 0 6px; }
   .dara-qr-shift-input .ant-input-number-input { text-align: right; font-variant-numeric: tabular-nums; padding: 0 6px; }
   .dara-qr-range-form { display: flex; flex-direction: column; gap: 10px; width: 320px; }
   .dara-qr-range-section { display: flex; flex-direction: column; gap: 4px; }

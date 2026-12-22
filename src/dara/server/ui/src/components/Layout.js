@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button, Layout as LayoutAntd } from 'antd';
 import styled from 'styled-components';
 import HeaderMenu, { GuardedLink } from './HeaderMenu';
@@ -387,6 +387,83 @@ const ContentContainer = styled(LayoutAntd)`
   margin: 0 auto;
 `;
 
+/** Chrome-style transient zoom indicator for the WebView2 desktop window (no-op in regular browsers). */
+function ZoomBadge() {
+  const [percent, setPercent] = useState(100);
+  const [visible, setVisible] = useState(false);
+  const hideTimer = useRef(null);
+  const lastPercent = useRef(100);
+  const hovered = useRef(false);
+
+  useEffect(() => {
+    const webview = typeof window !== 'undefined' ? window.chrome?.webview : null;
+    if (!webview?.addEventListener) return undefined;
+    const scheduleHide = () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+      if (hovered.current) return;
+      hideTimer.current = setTimeout(() => {
+        hideTimer.current = null;
+        setVisible(false);
+      }, 1800);
+    };
+    const onMessage = event => {
+      let msg = event?.data;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch (_) { return; }
+      }
+      if (msg?.type !== 'zoom') return;
+      const factor = Number(msg.factor);
+      if (!Number.isFinite(factor) || factor <= 0) return;
+      const next = Math.round(factor * 100);
+      if (next === lastPercent.current) return;
+      lastPercent.current = next;
+      setPercent(next);
+      setVisible(true);
+      scheduleHide();
+    };
+    webview.addEventListener('message', onMessage);
+    return () => {
+      webview.removeEventListener('message', onMessage);
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+    };
+  }, []);
+
+  const resumeHide = () => {
+    hovered.current = false;
+    if (!visible) return;
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => {
+      hideTimer.current = null;
+      setVisible(false);
+    }, 1800);
+  };
+
+  return (
+    <div
+      className={`dara-zoom-badge${visible ? ' is-visible' : ''}`}
+      role="status"
+      aria-live="polite"
+      onMouseEnter={() => {
+        hovered.current = true;
+        if (hideTimer.current) { clearTimeout(hideTimer.current); hideTimer.current = null; }
+      }}
+      onMouseLeave={resumeHide}
+    >
+      <span className="dara-zoom-value">{percent}%</span>
+      {percent !== 100 ? (
+        <button
+          type="button"
+          className="dara-zoom-reset"
+          title="Reset zoom (Ctrl+0)"
+          onClick={() => window.chrome?.webview?.postMessage({ type: 'zoom-reset' })}
+        >
+          Reset
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function Layout({ children, hasSider, title, current }) {
   useEffect(() => { startPresence(); }, []);
   useEffect(() => {
@@ -425,6 +502,7 @@ function Layout({ children, hasSider, title, current }) {
         </Helmet>
 
         <Header current={current}></Header>
+        <ZoomBadge />
         <ContentContainer className='main-container'>
           <ContentAntd id='main' tabIndex={-1}>
             <ErrorBoundary>{children}</ErrorBoundary>

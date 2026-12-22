@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -270,12 +271,42 @@ namespace Dara.Desktop
             return true;
         }
 
+        void PostZoomFactor()
+        {
+            if (webView == null || webView.CoreWebView2 == null) return;
+            try
+            {
+                string factor = webView.ZoomFactor.ToString("0.####", CultureInfo.InvariantCulture);
+                webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"zoom\",\"factor\":" + factor + "}");
+            }
+            catch (Exception) { }
+        }
+
         async Task InitializeWebView()
         {
             var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(dataDir, "WebView2"), null);
             await webView.EnsureCoreWebView2Async(environment);
             var core = webView.CoreWebView2;
             core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsWebMessageEnabled = true;
+            core.Settings.IsZoomControlEnabled = true;
+            webView.ZoomFactorChanged += delegate
+            {
+                PostZoomFactor();
+            };
+            core.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+            {
+                try
+                {
+                    string json = e.WebMessageAsJson;
+                    if (json != null && json.IndexOf("\"zoom-reset\"", StringComparison.Ordinal) >= 0)
+                    {
+                        webView.ZoomFactor = 1.0;
+                        PostZoomFactor();
+                    }
+                }
+                catch (Exception) { }
+            };
             core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
             {
                 e.Handled = true;   // target=_blank and window.open go to the default browser

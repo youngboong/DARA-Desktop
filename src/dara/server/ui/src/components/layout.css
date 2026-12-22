@@ -2442,3 +2442,59 @@ a.dara-phase-db-link:focus-visible {
   padding-top: 8px;
   border-top: 1px solid var(--dara-border);
 }
+
+/* Transient Chrome-style zoom indicator shown in WebView2 desktop window. */
+.dara-zoom-badge {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  z-index: 1200;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--dara-surface);
+  color: var(--dara-text);
+  border: 1px solid var(--dara-border-strong);
+  border-radius: var(--dara-radius-md);
+  box-shadow: 0 2px 8px rgba(28, 31, 29, 0.14);
+  font-size: var(--dara-font-12);
+  line-height: 20px;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.dara-zoom-badge.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.dara-zoom-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dara-zoom-reset {
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--dara-radius);
+  background: none;
+  color: var(--dara-accent);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dara-zoom-reset:hover,
+.dara-zoom-reset:focus-visible {
+  background: var(--dara-accent-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dara-zoom-badge {
+    transition: none;
+  }
+}

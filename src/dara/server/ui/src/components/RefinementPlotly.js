@@ -3,7 +3,7 @@ import createPlotlyComponent from 'react-plotly.js/factory';
 import Plotly from 'plotly.js/lib/core';
 import Scatter from 'plotly.js/lib/scatter';
 import {
-  clampRange, finiteRange, insideRange, panRange, viewChangeFromRelayout, wheelNotches, wheelZoomRange, xRangeUpdate,
+  clampRange, finiteRange, insideRange, panRange, viewChangeFromRelayout, viewRangeUpdate, wheelNotches, wheelZoomRange, xRangeUpdate,
 } from './plotNavigation.mjs';
 import { HIT_PX, addAnchor } from './backgroundAnchors.mjs';
 import { axisToIntensity } from './plotAnnotations.mjs';
@@ -49,7 +49,7 @@ function dataXBounds(gd) {
   return lo < hi ? [lo, hi] : null;
 }
 
-/** `{xa, px}` of the main 2θ axis under a client position inside a panel (pattern, Bragg band, Obs − calc), or `null`. */
+/** `{xa, ya, yName, px, py}` of the panel under a client position (pattern, Bragg band, Obs − calc), or `null`. */
 function plotAreaTarget(gd, clientX, clientY) {
   const full = gd?._fullLayout;
   if (!full?.xaxis) return null;
@@ -60,7 +60,9 @@ function plotAreaTarget(gd, clientX, clientY) {
   if (px < xa._offset || px > xa._offset + xa._length) return null;
   for (const name of ['yaxis', 'yaxis2', 'yaxis3']) {
     const ya = full[name];
-    if (ya && py >= ya._offset && py <= ya._offset + ya._length) return { xa, px: px - xa._offset };
+    if (ya && py >= ya._offset && py <= ya._offset + ya._length) {
+      return { xa, ya, yName: name, px: px - xa._offset, py: py - ya._offset };
+    }
   }
   return null;
 }
@@ -88,12 +90,15 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
   let frame = null;
   let pending = null;
   let settleTimer = null;
-  let settledRange = null;
+  let settledView = null;
 
   const bounds = () => finiteRange(boundsRef.current) || dataXBounds(gd);
   const hasX2 = () => Boolean(gd._fullLayout?.xaxis2);
   const hasX3 = () => Boolean(gd._fullLayout?.xaxis3);
   const currentRange = () => finiteRange(gd._fullLayout?.xaxis?.range);
+  const currentYRange = () => finiteRange(gd._fullLayout?.yaxis?.range);
+  const canPanY = target => target.yName === 'yaxis' && target.ya?.type !== 'category' && Boolean(currentYRange());
+  const sameRange = (a, b) => Boolean(a && b && Math.abs(a[0] - b[0]) < 1e-12 && Math.abs(a[1] - b[1]) < 1e-12);
 
   const inPlotArea = (clientX, clientY) => plotAreaTarget(gd, clientX, clientY);
 
@@ -108,29 +113,29 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
       window.clearTimeout(settleTimer);
       settleTimer = null;
     }
-    settledRange = null;
+    settledView = null;
   };
   cancelSettleRef.current = cancelSettle;
 
-  const commitNow = range => {
+  const commitNow = view => {
     cancelSettle();
-    if (range && navigateRef.current) {
-      lastCommittedRef.current = range;
-      navigateRef.current(range);
+    if ((view?.x || view?.y) && navigateRef.current) {
+      lastCommittedRef.current = view;
+      navigateRef.current(view.x, view.y);
     }
   };
 
-  const scheduleCommit = range => {
+  const scheduleCommit = view => {
     if (!navigateRef.current) return;
-    settledRange = range;
+    settledView = view;
     if (settleTimer !== null) window.clearTimeout(settleTimer);
     settleTimer = window.setTimeout(() => {
       settleTimer = null;
-      const commit = settledRange;
-      settledRange = null;
-      if (commit && navigateRef.current) {
+      const commit = settledView;
+      settledView = null;
+      if ((commit?.x || commit?.y) && navigateRef.current) {
         lastCommittedRef.current = commit;
-        navigateRef.current(commit);
+        navigateRef.current(commit.x, commit.y);
       }
     }, NAVIGATE_SETTLE_MS);
   };
@@ -145,10 +150,18 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
     frame = null;
     const next = pending;
     pending = null;
-    const shown = currentRange();
-    if (next && !(shown && Math.abs(shown[0] - next[0]) < 1e-12 && Math.abs(shown[1] - next[1]) < 1e-12)) {
-      const update = xRangeUpdate(next, { xaxis2: hasX2() });
-      if (hasX3()) Object.assign(update, { 'xaxis3.range': [...next], 'xaxis3.autorange': false });
+    if (!next) return;
+    const shownX = currentRange();
+    const shownY = currentYRange();
+    const xChanged = Boolean(next.x && !sameRange(shownX, next.x));
+    const yChanged = Boolean(next.y && !sameRange(shownY, next.y));
+    if (xChanged || yChanged) {
+      const update = viewRangeUpdate({
+        xRange: xChanged ? next.x : null,
+        yRange: yChanged ? next.y : null,
+        xaxis2: hasX2(),
+        xaxis3: hasX3(),
+      });
       if (navigateRef.current) {
         suppressRelayoutRef.current += 1;
         Promise.resolve(Plotly.relayout(gd, update)).finally(() => {
@@ -160,8 +173,8 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
       }
     }
   };
-  const apply = range => {
-    pending = range;
+  const apply = view => {
+    pending = view;
     if (frame !== null) return;
     frame = { raf: window.requestAnimationFrame(flush), timer: window.setTimeout(flush, 50) };
   };
@@ -180,19 +193,23 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
     if (!drag.moved) gd.style.cursor = 'grabbing';
     drag.moved = true;
     const degreesPerPixel = (drag.range[1] - drag.range[0]) / drag.length;
-    apply(panRange(drag.range, -(event.clientX - drag.x) * degreesPerPixel, bounds()));
+    const nextX = panRange(drag.range, -(event.clientX - drag.x) * degreesPerPixel, bounds());
+    const nextY = drag.yRange
+      ? panRange(drag.yRange, (event.clientY - drag.y) * ((drag.yRange[1] - drag.yRange[0]) / drag.yLength), null)
+      : undefined;
+    apply({ x: nextX, y: nextY });
   }
 
   function onUp(event) {
     if (!drag) return;
     event.preventDefault();
     event.stopPropagation();
-    const { moved, button } = drag;
+    const { moved, button, yRange: hadY } = drag;
+    const finalView = pending || settledView || { x: currentRange(), y: hadY ? currentYRange() : undefined };
     stopDrag();
     if (moved) {
-      const finalRange = pending || settledRange || currentRange();
       if (frame !== null) flush();
-      if (finalRange) commitNow(finalRange);
+      if (finalView?.x || finalView?.y) commitNow(finalView);
       return;
     }
     // Shift+click (several peaks) must still reach the plot: Plotly never saw this mousedown,
@@ -211,7 +228,12 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
     // Capture phase: Plotly's drag layer must not start a zoom box or its own (unclamped) pan.
     event.preventDefault();
     event.stopPropagation();
-    drag = { x: event.clientX, y: event.clientY, button: event.button, moved: false, range, length: Math.max(target.xa._length, 1) };
+    const yRange = canPanY(target) ? currentYRange() : null;
+    drag = {
+      x: event.clientX, y: event.clientY, button: event.button, moved: false,
+      range, length: Math.max(target.xa._length, 1),
+      yRange, yLength: yRange ? Math.max(target.ya._length, 1) : 1,
+    };
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);
   };
@@ -222,11 +244,11 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
-    const range = pending || currentRange();
+    const range = pending?.x || currentRange();
     const notches = wheelNotches(event);
     if (!range || !notches) return;
     const center = target.xa.p2l(target.px);
-    apply(wheelZoomRange(range, center, notches, bounds()));
+    apply({ x: wheelZoomRange(range, center, notches, bounds()), y: undefined });
   };
 
   const onContextMenu = event => {
@@ -611,6 +633,9 @@ export default function RefinementPlotly({
   const xRangeProp = layout?.xaxis?.range;
   const xRange0 = Array.isArray(xRangeProp) ? xRangeProp[0] : undefined;
   const xRange1 = Array.isArray(xRangeProp) ? xRangeProp[1] : undefined;
+  const yRangeProp = layout?.yaxis?.range;
+  const yRange0 = Array.isArray(yRangeProp) ? yRangeProp[0] : undefined;
+  const yRange1 = Array.isArray(yRangeProp) ? yRangeProp[1] : undefined;
   // Cancel any pending wheel-zoom settle timer when React updates the view externally (Reset zoom,
   // Max residual, keyboard shortcuts, banner peak zoom), while ignoring our own settled commit.
   React.useEffect(() => {
@@ -618,12 +643,15 @@ export default function RefinementPlotly({
     prevUiRevisionRef.current = uiRevision;
     const committed = lastCommittedRef.current;
     lastCommittedRef.current = null;
-    if (!revChanged && committed && Number.isFinite(xRange0) && Number.isFinite(xRange1)
-      && Math.abs(committed[0] - xRange0) < 1e-9 && Math.abs(committed[1] - xRange1) < 1e-9) {
+    const xMatch = !committed?.x || (Number.isFinite(xRange0) && Number.isFinite(xRange1)
+      && Math.abs(committed.x[0] - xRange0) < 1e-9 && Math.abs(committed.x[1] - xRange1) < 1e-9);
+    const yMatch = committed?.y === undefined || (Number.isFinite(yRange0) && Number.isFinite(yRange1)
+      && Math.abs(committed.y[0] - yRange0) < 1e-9 && Math.abs(committed.y[1] - yRange1) < 1e-9);
+    if (!revChanged && committed && xMatch && yMatch) {
       return;
     }
     cancelSettleRef.current?.();
-  }, [uiRevision, xRange0, xRange1]);
+  }, [uiRevision, xRange0, xRange1, yRange0, yRange1]);
   React.useEffect(() => () => { if (detach.current) detach.current(); }, []);
   // Every click event carries `cursorX`, the 2θ under the mouse (see cursorTwoTheta).
   const handleClick = onClick ? event => onClick({

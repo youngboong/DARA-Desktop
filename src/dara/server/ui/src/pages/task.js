@@ -10,7 +10,7 @@ import { buildRefinementView, countedUnexplained, exclusionViewRange, isTraceSel
 import { clampRange, finiteRange, panRangeBy, topResidualPeaks, viewChangeFromRelayout, zoomRangeBy } from '../components/plotNavigation.mjs';
 import { NAVIGATION_CONFIG, NAVIGATION_DRAGMODE } from '../components/usePlotView';
 import { formatParameterWithEsd, latticeParameterRows, latticeStateNote } from '../components/latticeParameters.mjs';
-import { crystalliteSizeCell, microstrainCell, orientationCell } from '../components/crystalliteSize.mjs';
+import { crystalliteSizeCell, microstrainCell, orientationCell, orientationSummary, showOrientationColumn } from '../components/crystalliteSize.mjs';
 import { amountTag } from '../components/statusTags.mjs';
 import { knownPhaseNotes, mpFallbackNotes, phaseSetUrl } from '../components/knownPhases.mjs';
 import StatusTag from '../components/StatusTag';
@@ -737,7 +737,10 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     onAfterPlot: hidePoint,
     onCursor: showCursor,
     // Wheel and pan: the window is drawn once, with its Auto-Y range and labels.
-    onNavigate: range => setXRange(clampRange(range, view.fullXRange)),
+    onNavigate: (range, nextY) => {
+      if (range) setXRange(clampRange(range, view.fullXRange));
+      if (nextY !== undefined) setYRange(nextY);
+    },
     onRelayout: event => {
       const change = viewChangeFromRelayout(event, { full: view.fullXRange });
       if ('xRange' in change) setXRange(change.xRange);
@@ -1104,8 +1107,8 @@ function PhaseRefinementTable({ phases = [], metadata = {}, details = {}, confid
     key: 'verdict', showSorterTooltip: false,
     sorter: (a, b) => levelRank(confidence.phases[a.phase]?.level) - levelRank(confidence.phases[b.phase]?.level),
     render: (_, row) => <VerdictTag verdict={confidence.phases[row.phase]} format={format} phase={row.phase} /> }] : [];
-  // A quiet column, only when a phase of this fit was refined with a texture correction.
-  const orientationColumn = dataSource.some(row => orientationView(row)) ? [{
+  // A quiet column, only when phases of this fit differ in preferred orientation.
+  const orientationColumn = showOrientationColumn(dataSource) ? [{
     title: <Tooltip title="Correction for crystallites that lie in a preferred direction (texture)">
       <span>Pref. orientation</span></Tooltip>,
     key: 'orientation', render: (_, row) => {
@@ -1309,11 +1312,11 @@ function TaskTitle({ taskId, name, series = null, context, children = null, meta
     </div>
     <Space wrap align="center" style={{ justifyContent: 'flex-end' }}>
       {position ? <nav aria-label={seriesId ? 'Samples of the series' : 'Samples of the Results list'} className="dara-sample-nav">
-        <Tooltip title="Previous sample ([ or Alt+←)"><GuardedLink as={Button} size="small" type="text" icon={<LeftOutlined aria-hidden="true" />} disabled={context.prev === null}
-          to={context.prev === null ? undefined : taskHref(context.prev, context)}>Previous</GuardedLink></Tooltip>
+        <GuardedLink as={Button} size="small" type="text" icon={<LeftOutlined aria-hidden="true" />} disabled={context.prev === null}
+          to={context.prev === null ? undefined : taskHref(context.prev, context)}>Previous</GuardedLink>
         <span className="dara-num">{position}</span>
-        <Tooltip title="Next sample (] or Alt+→)"><GuardedLink as={Button} size="small" type="text" disabled={context.next === null}
-          to={context.next === null ? undefined : taskHref(context.next, context)}>Next <RightOutlined aria-hidden="true" /></GuardedLink></Tooltip>
+        <GuardedLink as={Button} size="small" type="text" disabled={context.next === null}
+          to={context.next === null ? undefined : taskHref(context.next, context)}>Next <RightOutlined aria-hidden="true" /></GuardedLink>
       </nav> : null}
       {/* The actions wrap as one group, never Download on one line and Rerun on the next. */}
       {React.Children.toArray(children).length ? <Space align="center">{children}</Space> : null}
@@ -2590,6 +2593,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               {searchOptionsSummary ? <Descriptions.Item label="Search options">{searchOptionsSummary}</Descriptions.Item> : null}
               {backgroundText(data.final_result?.background) ? <Descriptions.Item label="Background polynomial terms">
                 {backgroundText(data.final_result.background)}</Descriptions.Item> : null}
+              {orientationSummary(summary?.phase_details, shownPhases) ? <Descriptions.Item label="Preferred orientation">
+                {orientationSummary(summary?.phase_details, shownPhases)}</Descriptions.Item> : null}
               {excludedRanges.length ? <Descriptions.Item label="Excluded 2θ">
                 <Tooltip title="Shaded in the fit plot; omitted from fitting">
                   <span>{excludedRanges.map(([lo, hi]) => `${lo}–${hi}°`).join(', ')}</span>

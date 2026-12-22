@@ -20,7 +20,7 @@ export const NAVIGATION_DRAGMODE = 'zoom';
 export function plotNavigationHelp({ wheelNeedsCtrl = false, dSpacing = true } = {}) {
   const wheel = wheelNeedsCtrl ? 'Ctrl + mouse wheel' : 'mouse wheel';
   const hover = dSpacing ? ' Hover shows 2θ and d-spacing.' : '';
-  return `Left-drag to zoom into a box, Shift- or right-drag to pan 2θ, ${wheel} to zoom 2θ at the cursor, double-click to reset.${hover}`;
+  return `Left-drag to zoom into a box, Shift- or right-drag to pan, ${wheel} to zoom 2θ at the cursor, double-click to reset.${hover}`;
 }
 
 export const NAVIGATION_HELP = plotNavigationHelp();

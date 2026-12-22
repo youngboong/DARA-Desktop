@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { buildRefinementView } from '../src/dara/server/ui/src/components/refinementPlotState.mjs';
 import {
-  clampRange, insideRange, panRange, panRangeBy, viewChangeFromRelayout, wheelNotches, wheelZoomRange, xRangeUpdate, zoomRangeBy, WHEEL_STEP,
+  clampRange, insideRange, panRange, panRangeBy, viewChangeFromRelayout, viewRangeUpdate, wheelNotches, wheelZoomRange, xRangeUpdate, zoomRangeBy, WHEEL_STEP,
 } from '../src/dara/server/ui/src/components/plotNavigation.mjs';
 
 const x = Array.from({ length: 101 }, (_, i) => 10 + i);
@@ -106,6 +106,16 @@ assert.deepEqual(panRangeBy([20, 30], NaN, full), [20, 30]);
 assert.deepEqual(xRangeUpdate([1, 2], { xaxis2: true }),
   { 'xaxis.range': [1, 2], 'xaxis.autorange': false, 'xaxis2.range': [1, 2], 'xaxis2.autorange': false });
 assert.deepEqual(xRangeUpdate([1, 2]), { 'xaxis.range': [1, 2], 'xaxis.autorange': false });
+// 2D panning updates X (main, residual, top d-axis) and/or Y independently; Y pan is unclamped.
+assert.deepEqual(viewRangeUpdate({ xRange: [1, 2], xaxis2: true, xaxis3: true }),
+  { 'xaxis.range': [1, 2], 'xaxis.autorange': false, 'xaxis2.range': [1, 2], 'xaxis2.autorange': false, 'xaxis3.range': [1, 2], 'xaxis3.autorange': false });
+assert.deepEqual(viewRangeUpdate({ yRange: [200, 1200] }),
+  { 'yaxis.range': [200, 1200], 'yaxis.autorange': false });
+assert.deepEqual(viewRangeUpdate({ xRange: [10, 20], yRange: [0, 500], xaxis2: true }),
+  { 'xaxis.range': [10, 20], 'xaxis.autorange': false, 'xaxis2.range': [10, 20], 'xaxis2.autorange': false, 'yaxis.range': [0, 500], 'yaxis.autorange': false });
+assert.deepEqual(viewRangeUpdate({}), {});
+assert(near(panRange([0, 1000], 250, null), [250, 1250]));
+assert(near(panRange([0, 1000], -250, null), [-250, 750]));
 
 // Relayout events -> view state.
 assert.deepEqual(viewChangeFromRelayout({ 'xaxis.range[0]': 20, 'xaxis.range[1]': 25 }), { xRange: [20, 25] });

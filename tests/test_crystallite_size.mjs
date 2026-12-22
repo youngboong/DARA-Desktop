@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { crystalliteSizeCell, microstrainCell, orientationCell } from '../src/dara/server/ui/src/components/crystalliteSize.mjs';
+import { crystalliteSizeCell, microstrainCell, orientationCell, orientationSummary, showOrientationColumn } from '../src/dara/server/ui/src/components/crystalliteSize.mjs';
 
 const refined = crystalliteSizeCell({
   grain_sizes: [{ direction: 'GrainSize(1,1,1)', value: 47.67, esd: 0.53, unit: 'nm' }],
@@ -52,5 +52,22 @@ assert.deepEqual(orientationCell({ model: 'SPHAR2', corrected: true, requested: 
 assert.equal(orientationCell({ model: 'none', corrected: false, requested: 'SPHAR4', reduced_by_bgmn: true }).text, 'None (reduced during the fit)');
 assert.equal(orientationCell({ model: 'none', corrected: false, requested: null, reduced_by_bgmn: false }), null);
 assert.equal(orientationCell(undefined), null);
+
+// showOrientationColumn / orientationSummary: hide column when all phases share one setting
+const sphar4 = { model: 'SPHAR4', spherical_harmonics_order: 4, corrected: true, requested: 'SPHAR4', reduced_by_bgmn: false };
+const sphar2Reduced = { model: 'SPHAR2', corrected: true, requested: 'SPHAR6', reduced_by_bgmn: true };
+const noneUnreq = { model: 'none', corrected: false, requested: null, reduced_by_bgmn: false };
+const noneReq = { model: 'none', corrected: false, requested: 'SPHAR4', reduced_by_bgmn: true };
+assert.equal(showOrientationColumn([{ preferred_orientation: sphar4 }]), false);
+assert.equal(showOrientationColumn([{ preferred_orientation: sphar4 }, { preferred_orientation: sphar4 }]), false);
+assert.equal(showOrientationColumn([{ preferred_orientation: sphar4 }, { preferred_orientation: noneReq }]), true);
+assert.equal(showOrientationColumn([{ preferred_orientation: sphar4 }, { preferred_orientation: sphar2Reduced }]), true);
+assert.equal(showOrientationColumn([{ preferred_orientation: noneUnreq }]), false);
+assert.equal(showOrientationColumn([]), false);
+assert.equal(orientationSummary({ A: { preferred_orientation: sphar4 }, B: { preferred_orientation: sphar4 } }, ['A', 'B']), 'Spherical harmonics, order 4');
+assert.equal(orientationSummary({ A: { preferred_orientation: sphar4 }, B: { preferred_orientation: noneReq } }, ['A', 'B']), 'Varies by phase');
+assert.equal(orientationSummary({ A: { preferred_orientation: sphar4 }, B: { preferred_orientation: sphar2Reduced } }, ['A', 'B']), 'Varies by phase');
+assert.equal(orientationSummary({ A: { preferred_orientation: noneUnreq } }, ['A']), null);
+assert.equal(orientationSummary({}), null);
 
 console.log('crystallite size cell tests passed');

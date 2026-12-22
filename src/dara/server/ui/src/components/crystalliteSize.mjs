@@ -49,6 +49,21 @@ export function orientationCell(po) {
   return { text: `${text} (reduced during the fit)`, tooltip: requested ? `Order ${requested} was requested; the fit lowered it.` : null };
 }
 
+/** Whether phase rows differ in preferred orientation (shows the table column only when informative). */
+export function showOrientationColumn(rows = []) {
+  const keys = (rows || []).map(row => orientationCell(row?.preferred_orientation)?.text ?? '');
+  return keys.some(Boolean) && new Set(keys).size > 1;
+}
+
+/** Single summary line for Run details > Analysis settings, or null when no phase reports one. */
+export function orientationSummary(details, phases = null) {
+  const list = Array.isArray(phases) ? phases : Object.keys(details || {});
+  const texts = list.map(name => orientationCell(details?.[name]?.preferred_orientation)?.text).filter(Boolean);
+  if (!texts.length) return null;
+  const unique = [...new Set(texts)];
+  return unique.length === 1 ? unique[0] : 'Varies by phase';
+}
+
 /** `{ text, tooltip }` for one phase-details row; tooltip is null for a refined size. */
 export function crystalliteSizeCell(row) {
   if (isFailed(row)) return FAILED; // "Not resolvable" is only for phases that did not fail

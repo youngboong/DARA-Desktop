@@ -153,6 +153,14 @@ export function xRangeUpdate(range, { xaxis2 = false } = {}) {
   return update;
 }
 
+/** Relayout payload for 2θ (main, residual, top d-axis) and/or intensity (main panel) windows. */
+export function viewRangeUpdate({ xRange = null, yRange = null, xaxis2 = false, xaxis3 = false } = {}) {
+  const update = xRange ? xRangeUpdate(xRange, { xaxis2 }) : {};
+  if (xRange && xaxis3) Object.assign(update, { 'xaxis3.range': [...xRange], 'xaxis3.autorange': false });
+  if (yRange) Object.assign(update, { 'yaxis.range': [...yRange], 'yaxis.autorange': false });
+  return update;
+}
+
 // Read a Plotly relayout event into the React view state. Returns only the
 // keys that changed: { xRange } (array or null for a full reset) and/or { yRange }.
 // With `full` (the measured 2θ range) the 2θ window is clamped to it.
