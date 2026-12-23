@@ -76,10 +76,10 @@ JOB_ID_RE = re.compile(r"^q-[0-9a-f]{12}$")
 COD_SOURCE_RE = re.compile(r"^cod:(\d{1,9})$")
 MP_SOURCE_RE = re.compile(r"^mp:((?:mp|mvc)-\d{1,9})$")
 LIBRARY_SOURCE_RE = re.compile(r"^library:([A-Za-z0-9_-]{1,64})$")
-# Iteration steps per BGMN stage for quick re-refinements (BGMN default: 10x the parameter
-# count). Measured on well-converged fits: 1.1-1.7x faster, Rwp within 0.03 and weight fractions
-# within about 2 %. Unstable fits (several minima) can end in a different minimum.
-QUICK_REFINE_ITMAX = 25
+# Full Fit-workspace re-refinements run to BGMN's native convergence (matching automatic
+# final refinement) so displaced patterns with broad b1 windows never truncate mid-valley.
+# Quick add-phase previews ("fast" mode, fixed base phases & EPS2) still use FAST_ADD_ITMAX.
+QUICK_REFINE_ITMAX: int | None = None
 # Adding a phase keeps the phases of the base fit at their refined lattice, peak-width and
 # specimen-displacement values (their scale and preferred orientation are still refined) and
 # caps each stage at 15 steps. Measured on 9 candidates: 2.6x faster in total, the same ranking,
@@ -1297,6 +1297,7 @@ def fit_key(stems: list[str], cif_texts: dict, *, refine_mode: str, base, phase_
         "phases": sorted(stems),
         "cifs": {stem: _sha1(cif_texts[stem]) for stem in sorted(stems)},
         "refine_mode": refine_mode,
+        "iteration_cap": FAST_ADD_ITMAX if refine_mode == "fast" else QUICK_REFINE_ITMAX,
         "base": base if refine_mode == "fast" else None,
         "phase_params": versions.encode_json(phase_params),
         "overrides": versions.encode_json(overrides),
@@ -1455,7 +1456,10 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
 
     run_dir = task_dir / "runs" / job.job_id
     run_kwargs = with_single_refinement_threads(spec.refinement_kwargs)
-    run_kwargs["refinement_params"]["itmax"] = QUICK_REFINE_ITMAX
+    if QUICK_REFINE_ITMAX is not None:
+        run_kwargs["refinement_params"]["itmax"] = QUICK_REFINE_ITMAX
+    else:
+        run_kwargs["refinement_params"].pop("itmax", None)
     fixed_stems: list[str] = []
     if fast:
         raw_lst = getattr(getattr(base_refinement(document, selection, base_version), "lst_data", None), "raw_lst", "")
@@ -1522,7 +1526,7 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
         "effective_phase_params": versions.encode_json(effective_final),
         "elapsed_s": None,
         "bgmn_s": round(bgmn_s, 3),
-        "iteration_cap": run_kwargs["refinement_params"]["itmax"],
+        "iteration_cap": run_kwargs["refinement_params"].get("itmax"),
         "n_threads": run_kwargs["refinement_params"].get("n_threads"),
         "fit_key": key,
         "replaces": replaces,

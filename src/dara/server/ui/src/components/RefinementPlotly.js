@@ -7,6 +7,7 @@ import {
 } from './plotNavigation.mjs';
 import { HIT_PX, addAnchor } from './backgroundAnchors.mjs';
 import { axisToIntensity } from './plotAnnotations.mjs';
+import { drawSnugOverbars } from './svgOverbars.mjs';
 
 // The refinement view only renders scatter traces. Importing react-plotly.js
 // directly pulls every Plotly trace type (maps, 3-D, finance, etc.) into the
@@ -682,6 +683,9 @@ export default function RefinementPlotly({
     const detachCursor = attachCursor(gd, cursorRef);
     const detachEditing = attachAnchorEditing(gd, editRef);
     const detachAnnotating = attachAnnotating(gd, annotateRef);
+    const onAfterPlot = () => drawSnugOverbars(gd);
+    gd.on?.('plotly_afterplot', onAfterPlot);
+    onAfterPlot();
     // Keep Plotly fitted to its parent on container resizes (drawer toggle, tab switch, narrow screens), and
     // on a height-only change too (a plot that fills its column: a chip row wraps, a notice shows above it).
     let raf = null;
@@ -708,6 +712,7 @@ export default function RefinementPlotly({
       if (timer !== null) window.clearTimeout(timer);
       if (raf !== null) window.cancelAnimationFrame(raf);
       observer?.disconnect();
+      gd.removeListener?.('plotly_afterplot', onAfterPlot);
       detachNavigation(); detachCursor(); detachEditing(); detachAnnotating();
     };
     if (onInitialized) onInitialized(figure, gd);

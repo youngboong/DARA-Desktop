@@ -549,9 +549,9 @@ def test_a_shift_at_the_edge_of_its_window_is_marked():
     x, y = _pattern([(A_D, A_I, 20000, 1.0)])
     row = qr.rank(x, y, cands)["ranking"][0]
     assert abs(row["shift"]) < qr.CONFIG.shift_max_deg and row["shift_at_limit"] is False
-    displaced = qr.rank(x, np.interp(x - 0.45, x, y), cands)["ranking"][0]
+    displaced = qr.rank(x, np.interp(x - 0.60, x, y), cands)["ranking"][0]
     assert displaced["shift"] == pytest.approx(qr.CONFIG.shift_max_deg) and displaced["shift_at_limit"] is True
-    assert qr.shift_at_limit(-0.3) and not qr.shift_at_limit(-0.25)
+    assert qr.shift_at_limit(-0.45) and not qr.shift_at_limit(-0.40)
 
 
 def test_ranking_reports_a_wavelength_mismatch_without_blocking(monkeypatch):
@@ -880,6 +880,24 @@ def test_search_candidate_cap_keeps_everything_for_an_unrankable_pattern():
     assert dropped == set() and report["reason_not_applied"]
 
 
+def test_search_candidate_cap_protects_minor_phase_via_residual():
+    # Major phase A plus a weak minor phase B (~8 % amplitude), plus 20 decoys overlapping A so B
+    # falls below keep_rows=5 in single-pass unmasked scoring.
+    x, y = _pattern([(A_D, A_I, 4000, 1.0), (B_D, B_I, 320, 1.0)])
+    sticks = {
+        "Aa_1_(cod_1)-0": _raw_sticks(A_D, A_I),
+        "Bb_2_(cod_2)-0": _raw_sticks(B_D, B_I),
+    }
+    for i in range(20):
+        # Slightly perturbed versions of A that share its strong peaks and outrank weak B in pass 0.
+        d_var = [d * (1.0 + 0.0008 * ((i % 5) - 2)) for d in A_D]
+        sticks[f"Var{i}O_{10 + i}_(cod_{100 + i})-0"] = _raw_sticks(d_var, A_I)
+    dropped, report = qr.search_candidate_cap(x, y, sticks, list(sticks), keep_rows=5, wavelength="Cu")
+    assert "Aa_1_(cod_1)-0" not in dropped
+    assert "Bb_2_(cod_2)-0" not in dropped
+    assert report["residual_kept_rows"] >= 1
+
+
 def test_a_misfit_left_inside_an_accepted_phase_does_not_pick_a_phase(monkeypatch):
     """The measured A has more intensity in two of its lines than its card: what is left inside them
     is not another phase. Ww (lines only there) explains more of the residual than the true minor Bb,
@@ -977,9 +995,9 @@ def test_a_saved_identification_keeps_the_ranking_it_was_accepted_from(tmp_path,
     result_back, candidates = router_module.stored_ranking(uuid, params)
     assert result_back == result and [c.source for c in candidates] == ["cod:1"] and candidates[0].sticks is not None
     # a row kept before rows carried shift_at_limit gets it on the way back
-    router_module.store_ranking(uuid, params, {**result, "ranking": [{"source": "cod:1", "shift": -0.3}]}, [cand])
+    router_module.store_ranking(uuid, params, {**result, "ranking": [{"source": "cod:1", "shift": -0.45}]}, [cand])
     assert router_module.stored_ranking(uuid, params)[0]["ranking"] == [
-        {"source": "cod:1", "shift": -0.3, "shift_at_limit": True}]
+        {"source": "cod:1", "shift": -0.45, "shift_at_limit": True}]
     router_module.store_ranking(uuid, job["params"], {**result, "_candidates": [cand], "status": "done"}, [cand])
     assert router_module.stored_ranking(uuid, {**params, "use_mp": False}) is None  # other inputs
     kept = router_module.stored_ranking

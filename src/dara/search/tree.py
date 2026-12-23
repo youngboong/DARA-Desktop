@@ -95,10 +95,10 @@ def _acquire_bgmn_slot():
     return sem if sem is not None else nullcontext()
 
 
-SCREENING_ITMAX: int | None = 30
-HEAVY_SCREENING_ITMAX = 12
-MEDIUM_SCREENING_ITMAX = 18
-TREE_ITMAX: int | None = 40
+SCREENING_ITMAX: int | None = 45
+HEAVY_SCREENING_ITMAX = 25
+MEDIUM_SCREENING_ITMAX = 35
+TREE_ITMAX: int | None = None
 
 
 class _CoreBudgetPool:

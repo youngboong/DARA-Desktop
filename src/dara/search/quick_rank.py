@@ -2013,6 +2013,9 @@ def search_candidate_cap(
     computed = {stem for stem in stems if stem in set(computed_only) and stem not in protected}
     best: dict[tuple, float] = {}
     scored: dict[str, tuple[tuple, float, int]] = {}
+    raw_scored: list[tuple[Candidate, dict]] = []
+    geoms: dict[int, dict] = {}
+    stem_key: dict[str, tuple] = {}
     for stem in stems:
         if stem in computed:
             continue
@@ -2024,34 +2027,107 @@ def search_candidate_cap(
         if not ok.any():
             continue
         merged = _merge_reflections(two_theta[ok], intensity[ok], d[ok], CONFIG.merge_deg)
+        key = _stem_key(stem)
+        geom = prepare_candidate_geometry(
+            ctx.profile, *merged, wavelength_a=ctx.lam1,
+            excluded_ranges=ctx.profile.excluded, config=CONFIG,
+        )
+        cand = Candidate(
+            source=stem,
+            formula=key[0],
+            spacegroup=int(key[1]) if key[1].isdigit() else None,
+            path=Path(stem),
+            sticks=merged,
+        )
         try:
-            result = _score(ctx, Candidate(source="", formula="", spacegroup=None, path=Path(stem), sticks=merged))
+            result = _score(ctx, cand, geom=geom)
         except Exception:  # noqa: BLE001 - an unscored structure is kept
             continue
         if result is None:
             continue
-        key = _stem_key(stem)
         score = float(result["score"])
         scored[stem] = (key, score, int(len(merged[0])))
+        raw_scored.append((cand, result))
+        geoms[id(cand)] = geom
+        stem_key[stem] = key
         best[key] = max(best.get(key, float("-inf")), score)
     rows = sorted(best, key=lambda key: -best[key])
-    kept_rows = set(rows[:keep_rows])
+    top_rows = set(rows[:keep_rows])
+    residual_kept_rows: set[tuple] = set()
+    top_score = max(best.values(), default=0.0)
+    RESIDUAL_PROTECT_STEPS = 4
+    RESIDUAL_PROTECT_PER_STEP = 3
+    if len(scored) > 15 and top_score >= 0.15:
+        picked_keys: set[tuple] = set()
+        lines: list[np.ndarray] = []
+        masks: list[np.ndarray] = []
+        step0 = sorted(
+            (
+                (cand, res)
+                for cand, res in raw_scored
+                if res["model"] is not None and res["correlated"] >= MIN_CORRELATED
+            ),
+            key=lambda item: -item[1]["score"],
+        )
+        if step0:
+            first_c, first_r = step0[0]
+            picked_keys.add(stem_key[first_c.source])
+            lines.append(_line_positions(ctx, first_c, first_r))
+            masks.append(_line_positions(ctx, first_c, first_r, MASK_REL))
+            _subtract(ctx, first_r["model"])
+            for _ in range(RESIDUAL_PROTECT_STEPS - 1):
+                if not residual_maxima(ctx, np.concatenate(lines)):
+                    break
+                remaining = [cand for cand, _ in raw_scored if stem_key[cand.source] not in picked_keys]
+                if not remaining:
+                    break
+                masked_ctx = _masked(ctx, np.concatenate(masks))
+                res_scored = _score_all(masked_ctx, remaining, set(), geoms=geoms)
+                by_row: dict[tuple, tuple[float, Candidate, dict]] = {}
+                for cand, res in res_scored:
+                    rkey = stem_key[cand.source]
+                    if rkey in picked_keys:
+                        continue
+                    prev = by_row.get(rkey)
+                    if prev is None or res["score"] > prev[0]:
+                        by_row[rkey] = (float(res["score"]), cand, res)
+                eligible = [
+                    (sc, cand, res, rkey)
+                    for rkey, (sc, cand, res) in by_row.items()
+                    if res["model"] is not None
+                    and res["correlated"] >= MIN_CORRELATED
+                    and res["explained"] >= STOP_GAIN
+                    and sc >= 0.05
+                ]
+                if not eligible:
+                    break
+                eligible.sort(key=lambda item: -item[0])
+                for _, _, _, rkey in eligible[:RESIDUAL_PROTECT_PER_STEP]:
+                    residual_kept_rows.add(rkey)
+                _, top_c, _, top_key = eligible[0]
+                unmasked = _score(ctx, top_c, geom=geoms.get(id(top_c)))
+                if unmasked is None or unmasked["model"] is None:
+                    break
+                picked_keys.add(top_key)
+                lines.append(_line_positions(ctx, top_c, unmasked))
+                masks.append(_line_positions(ctx, top_c, unmasked, MASK_REL))
+                _subtract(ctx, unmasked["model"])
+    kept_rows = top_rows | residual_kept_rows
     dropped = {stem for stem, (key, _, _) in scored.items() if key not in kept_rows and stem not in protected}
     zero_match_dropped = 0
     per_row_dropped = 0
-    top_score = max(best.values(), default=0.0)
     if len(scored) > 15 and top_score >= 0.15:
-        by_row: dict[tuple, list[tuple[float, str]]] = {}
+        by_row_keep: dict[tuple, list[tuple[float, str]]] = {}
         for stem, (key, score, n_peaks) in scored.items():
             if stem in dropped or stem in protected:
                 continue
-            if score < 0.015 or (score < 0.04 and n_peaks >= 150):
+            if key not in residual_kept_rows and (score < 0.015 or (score < 0.04 and n_peaks >= 150)):
                 dropped.add(stem)
                 zero_match_dropped += 1
                 continue
-            by_row.setdefault(key, []).append((score, stem))
+            by_row_keep.setdefault(key, []).append((score, stem))
         if max_per_row > 0:
-            for entries in by_row.values():
+            for entries in by_row_keep.values():
                 if len(entries) <= max_per_row:
                     continue
                 entries.sort(key=lambda item: -item[0])
@@ -2066,6 +2142,7 @@ def search_candidate_cap(
         "computed_only_dropped": len(computed),
         "zero_match_dropped": zero_match_dropped,
         "per_row_dropped": per_row_dropped,
+        "residual_kept_rows": len(residual_kept_rows - top_rows),
     })
     return dropped, report
 

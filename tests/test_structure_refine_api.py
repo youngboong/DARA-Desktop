@@ -146,7 +146,7 @@ def test_structure_run_rewrites_the_str_and_stores_the_model(monkeypatch, env):
     assert "TDS=Ball" in texts[stem] and "TDS=0.010000" not in texts[stem]
     assert "PARAM=z=0.221200_0.201200^0.241200" in texts[stem]  # site 0 (Fe) frees z only
     assert "Ball" not in texts[env["references"][1].filename]  # other phases keep the plain .str
-    assert captured[0]["refinement_params"]["itmax"] == quick_refine.QUICK_REFINE_ITMAX
+    assert captured[0]["refinement_params"].get("itmax") == quick_refine.QUICK_REFINE_ITMAX
 
     record = env["versions"].query({"uuid": env["record"]["uuid"]})[0]
     assert record["refine_mode"] == "full"

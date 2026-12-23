@@ -412,11 +412,11 @@ def test_screening_phase_plan_tiers_and_env_override(monkeypatch):
     monkeypatch.delenv("DARA_HEAVY_SCREENING_ITMAX", raising=False)
     monkeypatch.delenv("DARA_MEDIUM_SCREENING_ITMAX", raising=False)
 
-    assert tree_mod._screening_phase_plan(900, budget=23, base_threads=2, caller_params={}) == (8, 12)
-    assert tree_mod._screening_phase_plan(900, budget=6, base_threads=2, caller_params={}) == (3, 12)
-    assert tree_mod._screening_phase_plan(238, budget=23, base_threads=2, caller_params={}) == (4, 18)
-    assert tree_mod._screening_phase_plan(170, budget=23, base_threads=2, caller_params={}) == (4, 30)
-    assert tree_mod._screening_phase_plan(100, budget=23, base_threads=2, caller_params={}) == (2, 30)
+    assert tree_mod._screening_phase_plan(900, budget=23, base_threads=2, caller_params={}) == (8, 25)
+    assert tree_mod._screening_phase_plan(900, budget=6, base_threads=2, caller_params={}) == (3, 25)
+    assert tree_mod._screening_phase_plan(238, budget=23, base_threads=2, caller_params={}) == (4, 35)
+    assert tree_mod._screening_phase_plan(170, budget=23, base_threads=2, caller_params={}) == (4, 45)
+    assert tree_mod._screening_phase_plan(100, budget=23, base_threads=2, caller_params={}) == (2, 45)
     assert tree_mod._screening_phase_plan(900, budget=23, base_threads=2, caller_params={"itmax": 50}) == (8, None)
 
     monkeypatch.setenv("DARA_SCREENING_ITMAX", "off")
@@ -563,7 +563,7 @@ def test_final_refinement_skips_dominated_screening_hypotheses(monkeypatch, tmp_
         return [
             FakeResult([by_stem["ZnO_186_(cod_1)-0"]], rwp=6.2),
             FakeResult([by_stem["MgO_225_(cod_2)-0"]], rwp=6.4),
-            FakeResult([by_stem["CaO_225_(cod_3)-0"]], rwp=10.1),
+            FakeResult([by_stem["CaO_225_(cod_3)-0"]], rwp=12.5),
         ]
 
     doc, _ = run_job(
@@ -597,3 +597,81 @@ def test_worker_import_skips_ray_and_jobflow():
         check=True,
     )
     assert proc.stdout.strip().endswith("ray=False,jobflow=False")
+
+
+def test_final_refinement_omits_itmax_by_default_and_honors_env_override(monkeypatch, tmp_path):
+    from dara import jobs
+    from test_runtime_budget import FakeRefinement, FakeResult, run_job, salt
+
+    assert jobs.FINAL_REFINEMENT_ITMAX is None
+    monkeypatch.delenv("DARA_FINAL_ITMAX", raising=False)
+    files = {"ZnO_186_(cod_1)-0": salt("Zn", 4.0)}
+
+    def fake_search(by_stem):
+        return [FakeResult([by_stem["ZnO_186_(cod_1)-0"]], rwp=6.0)]
+
+    default_dir = tmp_path / "default"
+    default_dir.mkdir()
+    _, cap_default = run_job(
+        monkeypatch,
+        default_dir,
+        files=files,
+        search_returns=fake_search,
+        refinement_factory=lambda phases: FakeRefinement(5.1),
+    )
+    assert cap_default["refinements"]
+    assert "itmax" not in (cap_default["refinements"][0].get("refinement_params") or {})
+
+    monkeypatch.setenv("DARA_FINAL_ITMAX", "60")
+    env_dir = tmp_path / "env"
+    env_dir.mkdir()
+    _, cap_env = run_job(
+        monkeypatch,
+        env_dir,
+        files=files,
+        search_returns=fake_search,
+        refinement_factory=lambda phases: FakeRefinement(5.1),
+    )
+    assert cap_env["refinements"]
+    assert cap_env["refinements"][0]["refinement_params"]["itmax"] == 60
+
+
+def test_final_refinement_recovers_with_conservative_b1_on_rwp_regression(monkeypatch, tmp_path):
+    from test_runtime_budget import FakeRefinement, FakeResult, run_job, salt
+
+    files = {"ZnO_186_(cod_1)-0": salt("Zn", 4.0)}
+
+    def fake_search(by_stem):
+        return [FakeResult([by_stem["ZnO_186_(cod_1)-0"]], rwp=5.9)]
+
+    # Regression (21.2 > 5.9 + 3.0) triggers one recovery refit with b1=0_0^0.005 and keeps 5.1.
+    def regressed_factory(phases, call_counter=[]):
+        call_counter.append(1)
+        return FakeRefinement(21.2 if len(call_counter) == 1 else 5.1)
+
+    rec_dir = tmp_path / "recover"
+    rec_dir.mkdir()
+    doc_rec, cap_rec = run_job(
+        monkeypatch,
+        rec_dir,
+        files=files,
+        search_returns=fake_search,
+        refinement_factory=lambda phases: regressed_factory(phases),
+    )
+    assert len(cap_rec["refinements"]) == 2
+    saved_phase_params = (next(rec_dir.glob("0_best_rwp_*")) / "phase_params.json").read_text(encoding="utf-8")
+    assert '"b1": "0_0^0.005"' in saved_phase_params
+    assert doc_rec.best_rwp == pytest.approx(5.1)
+
+    # Normal fit (5.5 <= 5.9 + 3.0) does not retry.
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    doc_ok, cap_ok = run_job(
+        monkeypatch,
+        ok_dir,
+        files=files,
+        search_returns=fake_search,
+        refinement_factory=lambda phases: FakeRefinement(5.5),
+    )
+    assert len(cap_ok["refinements"]) == 1
+    assert doc_ok.best_rwp == pytest.approx(5.5)

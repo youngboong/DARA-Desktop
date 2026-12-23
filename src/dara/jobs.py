@@ -52,9 +52,31 @@ except ImportError:
 logger = get_logger(__name__)
 
 
-FINAL_REFINEMENT_ITMAX = 40
+# Full SPHAR4 final refinements (b1 up to 0.05) must run to BGMN's native convergence;
+# capping ITMAX (e.g. 40) can abort mid-valley on displaced patterns (Rwp 21.2% vs 5.1%).
+# DARA_FINAL_ITMAX can still override if needed; FINAL_REFINEMENT_BGMN_TIMEOUT_S bounds runtime.
+FINAL_REFINEMENT_ITMAX: int | None = None
 FINAL_REFINEMENT_BGMN_TIMEOUT_S = 180.0
-FINAL_REFINEMENT_MAX_RWP_GAP = 2.5
+FINAL_REFINEMENT_MAX_RWP_GAP = 5.0
+FINAL_REFINEMENT_REGRESSION_TRIGGER_RWP = 3.0
+
+
+def _conservative_b1_phase_params(phase_params: dict | None) -> dict | None:
+    """Copy of ``phase_params`` with ``b1`` capped at ``0_0^0.005`` when refinable wider."""
+    if not isinstance(phase_params, dict):
+        return None
+    spec = phase_params.get("b1")
+    if not isinstance(spec, str):
+        return None
+    try:
+        from dara.utils import parse_refinement_param
+
+        initial, _lower, upper = parse_refinement_param(spec)
+    except Exception:  # noqa: BLE001
+        return None
+    if initial == "fixed" or upper is None or float(upper) <= 0.005:
+        return None
+    return {**phase_params, "b1": "0_0^0.005"}
 
 
 def _resolve_final_bgmn_timeout(deadline: float | None = None) -> float | None:
@@ -1431,6 +1453,49 @@ class PhaseSearchMaker(Maker):
                     with state_lock:
                         report_progress("Final candidate refinement", candidate_index, len(results))
                     return None
+                if (
+                    screening_rwp is not None
+                    and getattr(refined.lst_data, "rwp", None) is not None
+                    and float(refined.lst_data.rwp) > float(screening_rwp) + FINAL_REFINEMENT_REGRESSION_TRIGGER_RWP
+                ):
+                    conservative_params = _conservative_b1_phase_params(final_refinement_params)
+                    if conservative_params is not None:
+                        retry_dir = candidate_dir.with_name(f"{candidate_dir.name}_recovery")
+                        shutil.rmtree(retry_dir, ignore_errors=True)
+                        retry_dir.mkdir()
+                        try:
+                            dumpfn(conservative_params, retry_dir / "phase_params.json")
+                            retry = do_refinement(
+                                pattern_path=pattern_path,
+                                phases=selected_phases,
+                                working_dir=retry_dir,
+                                phase_params=conservative_params,
+                                show_progress=True,
+                                **_final_kwargs(final_threads),
+                            )
+                            if (
+                                getattr(retry.lst_data, "rwp", None) is not None
+                                and float(retry.lst_data.rwp) < float(refined.lst_data.rwp) - 0.5
+                            ):
+                                logger.info(
+                                    "Recovered final refinement %d with conservative b1: Rwp %.2f%% -> %.2f%% (screening %.2f%%).",
+                                    candidate_index,
+                                    float(refined.lst_data.rwp),
+                                    float(retry.lst_data.rwp),
+                                    float(screening_rwp),
+                                )
+                                shutil.rmtree(candidate_dir)
+                                retry_dir.rename(candidate_dir)
+                                refined = retry
+                            else:
+                                shutil.rmtree(retry_dir, ignore_errors=True)
+                        except Exception:
+                            logger.warning(
+                                "Conservative-b1 recovery refinement failed for candidate %d; keeping original fit.",
+                                candidate_index,
+                                exc_info=True,
+                            )
+                            shutil.rmtree(retry_dir, ignore_errors=True)
                 return (candidate_index, result, refined, selected_phases, screening_rwp, candidate_dir)
 
             indexed_results = list(enumerate(zip(results, screening_rwps), start=1))

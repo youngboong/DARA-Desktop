@@ -56,7 +56,7 @@ class PrefilterConfig:
     window_hw_deg: float = 0.08  # half width of the observed-max window
     scale_range: tuple[float, float] = (0.97, 1.03)  # d_obs = s * d_calc
     scale_step: float = 0.001
-    shift_max_deg: float = 0.30  # displacement-like shift delta*cos(theta)
+    shift_max_deg: float = 0.45  # displacement-like shift delta*cos(theta)
     shift_step_deg: float = 0.05
     edge_margin_deg: float = 0.5
     excluded_margin_deg: float = 0.3

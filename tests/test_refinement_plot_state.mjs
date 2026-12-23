@@ -66,7 +66,7 @@ console.log('Legend selection, compact rows, nonnegative ticks, toolbar persiste
       if (isShort) assert(y2Top * area <= SHORT_RESIDUAL_MAX_PX + 1e-6, `${plotHeight} px: residual ${y2Top * area}`);
       else assert.equal(y2Top, 0.2);
       assert(bottom > y2Top && bottom <= 0.36, 'the band takes the room under the pattern first');
-      assert(BRAGG_ROW_PX >= 14 && COMPACT_BRAGG_ROW_PX >= 10 && COMPACT_BRAGG_ROW_PX <= 14);
+      assert(BRAGG_ROW_PX >= 18 && COMPACT_BRAGG_ROW_PX >= 15 && COMPACT_BRAGG_ROW_PX < BRAGG_ROW_PX);
       assert.deepEqual(view.layout.yaxis3.range, [-bandPx, 0].map(value => Math.round(value * 1e6) / 1e6));
       assert.equal(view.layout.xaxis.anchor, 'y3', 'the 2θ axis runs under the band');
       assert.equal(view.layout.xaxis.mirror, true, 'no tick marks mirrored into the pattern');

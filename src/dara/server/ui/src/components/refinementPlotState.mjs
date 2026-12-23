@@ -236,9 +236,9 @@ export function legendRowCount(data = [], width = 0) {
 // Bragg rows and peak markers are positions, not intensities: they get a band of their own under
 // the pattern (y axis 3, in pixels from its top), the same in Linear, √I and Log.
 /** Pitch of the Bragg tick rows (one line of 12 px text per row). */
-export const BRAGG_ROW_PX = 15;
+export const BRAGG_ROW_PX = 19;
 /** Compact Bragg-row pitch on short plots (< SHORT_PLOT_HEIGHT_PX, e.g. 1366x768) so the pattern keeps room. */
-export const COMPACT_BRAGG_ROW_PX = 14;
+export const COMPACT_BRAGG_ROW_PX = 16;
 /** Height of the row of peak markers above the Bragg rows. */
 export const MARKER_ROW_PX = 12;
 const COMPACT_MARKER_ROW_PX = 10;

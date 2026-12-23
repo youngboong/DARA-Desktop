@@ -190,9 +190,9 @@ def test_parity_with_refine_selected_arguments_and_str(monkeypatch, env, tmp_pat
     quick, selected = captured_quick[0], captured_selected[0]
     for key in ("phase_params", "wavelength", "instrument_profile"):
         assert quick[key] == selected[key], key
-    # Same refinement settings; quick re-refinements only add the per-stage iteration cap.
+    # Same refinement settings; full quick re-refinements run without an iteration cap unless configured.
     quick_params = dict(quick["refinement_params"])
-    assert quick_params.pop("itmax") == quick_refine.QUICK_REFINE_ITMAX
+    assert quick_params.pop("itmax", None) == quick_refine.QUICK_REFINE_ITMAX
     assert quick_params == selected["refinement_params"]
     assert quick["show_progress"] is False
     assert callable(quick["observed_peaks"])
@@ -966,7 +966,7 @@ def test_add_phase_is_a_fast_quick_check_and_refine_all_makes_the_full_fit(monke
     # The added phase keeps its database lattice (ADDED_PHASE_LATTICE_RANGE); its scale is refined.
     assert "PARAM=A=" not in new_text and "GEWICHT" in new_text
     assert stored_narrow(env) == {3: [references[1].filename], 4: [references[1].filename]}
-    assert full_run["refinement_params"]["itmax"] == quick_refine.QUICK_REFINE_ITMAX
+    assert full_run["refinement_params"].get("itmax") == quick_refine.QUICK_REFINE_ITMAX
     assert "eps2" not in full_run["refinement_params"] or isinstance(full_run["refinement_params"]["eps2"], str)
     assert [Path(p).stem for p in full_run["phases"]] == [base_stem, references[1].filename]
     stored = {r["version"]: r for r in env["versions"].query({"uuid": TASK_UUID})}
@@ -974,6 +974,7 @@ def test_add_phase_is_a_fast_quick_check_and_refine_all_makes_the_full_fit(monke
     assert stored[3]["refine_mode"] == "fast" and stored[3]["fixed_phases"] == [base_stem]
     assert stored[3]["iteration_cap"] == 15
     assert stored[4]["refine_mode"] == "full" and stored[4]["origin"]["kind"] == "refine_all"
+    assert stored[4]["iteration_cap"] is None
     # The quick check is removed once refined, so the label repeats what it did (no "from v3").
     assert stored[4]["label"] == f"{stored[3]['label']}, all phases refined"
     assert "eps2" not in (stored[3]["refinement_params"] or {})  # the fixed value is not inherited

@@ -721,7 +721,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     const trace = point.data ? { ...point.data, x: point.fullData?.x ?? point.data.x, y: point.fullData?.y ?? point.data.y } : point.fullData;
     const name = String(trace?.name || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/&lt;(\/?)(sub|i)&gt;/g, '<$1$2>')
-      .replace(/&lt;span style="text-decoration:\s*overline"&gt;([^&<>]*)&lt;\/span&gt;/g, '<span style="text-decoration:overline">$1</span>');
+      .replace(/&lt;span style="text-decoration:\s*overline"&gt;([^&<>]*)&lt;\/span&gt;/g, '<span style="display:inline-block;line-height:0.9;border-top:1px solid currentColor">$1</span>');
     const cell = readoutCell('n');
     if (cell) cell.innerHTML = name;
     hoveredTraceRef.current = name ? trace : null;
