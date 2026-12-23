@@ -690,8 +690,8 @@ class RefinementMaker(Maker):
 
         args = {
             "pattern_path": pattern_path,
-            "phase_paths": phase_paths,
-            "instrument_name": instrument_name,
+            "phases": phase_paths,
+            "instrument_profile": instrument_name,
             "phase_params": phase_params,
             "refinement_params": self.refinement_params,
             "show_progress": self.show_progress,
@@ -1442,8 +1442,6 @@ class PhaseSearchMaker(Maker):
                         for idx, (res, srwp) in indexed_results
                     ]
                     fitted_items = [item for fut in futures if (item := fut.result()) is not None]
-                for idx, _, refined, selected_phases, _, candidate_dir in fitted_items:
-                    finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
                 prune_threads = adaptive_single_refinement_threads()
                 for idx, result, refined, selected_phases, screening_rwp, candidate_dir in fitted_items:
                     result, refined, selected_phases = prune(

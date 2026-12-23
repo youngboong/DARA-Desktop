@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import dara
@@ -48,10 +49,16 @@ MAX_FEED_BYTES = 2 * 2**20
 MAX_NOTES = 20000
 UNVERIFIABLE = "The update cannot be verified"
 BUSY = ("downloading", "verifying", "installing")
+INSTALL_TIMEOUT_S = 30.0
 
 _lock = threading.Lock()
 _check: dict = {"at": None, "result": None}
 _job: dict = {"state": "idle", "progress": None, "error": None}
+_installing_at: float | None = None
+
+
+class InstallFailedRequest(BaseModel):
+    error: str | None = None
 
 
 def parse_version(text) -> tuple[int, ...] | None:
@@ -160,9 +167,26 @@ def parse_release(data: dict, current: str, fetch_text=_fetch_text) -> dict:
     return result
 
 
+def _expire_stuck_installing() -> None:
+    """Reset a stuck ``installing`` state after ``INSTALL_TIMEOUT_S`` (caller holds ``_lock``)."""
+    global _installing_at
+    if _job.get("state") != "installing" or _installing_at is None:
+        return
+    if time.monotonic() - _installing_at >= INSTALL_TIMEOUT_S:
+        _job.update(
+            state="error",
+            progress=None,
+            error="The installer did not start. Close DARA and run the installer manually, or try again.",
+        )
+        _installing_at = None
+
+
 def _set(**fields):
+    global _installing_at
     with _lock:
         _job.update(fields)
+        if "state" in fields:
+            _installing_at = time.monotonic() if fields["state"] == "installing" else None
 
 
 def check(refresh: bool = False) -> dict:
@@ -195,6 +219,7 @@ def check(refresh: bool = False) -> dict:
 def status(refresh: bool = False) -> dict:
     result = check(refresh)
     with _lock:
+        _expire_stuck_installing()
         job = dict(_job)
     size = result["size"]
     return {
@@ -280,8 +305,25 @@ async def install_update(force: bool = False, refresh: bool = False):
     if not release["available"]:
         raise HTTPException(409, release["error"] or f"DARA {current_version()} is up to date.")
     with _lock:
+        _expire_stuck_installing()
         if _job["state"] in BUSY:
             raise HTTPException(409, "An update is already being installed.")
         _job.update(state="downloading", progress=0, error=None)
     threading.Thread(target=_install, args=(release,), name="dara-update", daemon=True).start()
+    return await run_in_threadpool(status)
+
+
+@router.post("/update/install-failed")
+async def install_failed(body: InstallFailedRequest | None = None):
+    """Reset an ``installing`` state back to ``error`` when DARA.exe could not launch the installer."""
+    global _installing_at
+    message = (body.error or "").strip() if body is not None else ""
+    with _lock:
+        if _job.get("state") == "installing":
+            _job.update(
+                state="error",
+                progress=None,
+                error=message or "The installer could not be started. Try again.",
+            )
+            _installing_at = None
     return await run_in_threadpool(status)

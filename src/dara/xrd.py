@@ -962,6 +962,11 @@ def load_raw(file: Path | str) -> tuple[tuple[np.ndarray, np.ndarray], bytes]:
     end_ang = hex2float(content[2966 : 2966 + size_float])
     count = hex2int(content[3154 : 3154 + size_int])
     start_idx = 3158
+    if count < 2 or start_idx + count * size_float > len(content):
+        raise PatternFormatError(
+            f"{name}: unsupported or truncated RAW diffraction file "
+            f"(declared {count} points, file has {len(content)} bytes)"
+        )
     angles = np.zeros(count)
     intensities = np.zeros(count)
 

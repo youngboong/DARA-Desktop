@@ -15,7 +15,7 @@ import { resultColumns } from '../components/ResultColumns';
 import { downloadTable, errorText, responseError } from '../components/exportTable';
 import { postJson } from '../components/QuickRefineProgress';
 import { taskHref } from '../components/sampleNav.mjs';
-import { cancelRowOpen, formatDate, openRowOnClick } from '../components/resultsList.mjs';
+import { cancelRowOpen, formatDate, isIdentificationEntry, openRowOnClick } from '../components/resultsList.mjs';
 import FigureExportDialog, { useFigureStyle } from '../components/FigureExportDialog';
 import ChemicalFormula from '../components/ChemicalFormula';
 import { clipRange, plotText } from '../components/patternComparison.mjs';
@@ -483,12 +483,12 @@ function confirmDeleteSeries(seriesId, name, totalTasks, onDone) {
 }
 
 function seriesActionMenu({
-  seriesId, name, totalTasks, hasActive, hasFailed, fizzledCount = null, cancelledCount = null, onRefresh, onDeleted,
+  seriesId, name, totalTasks, hasActive, hasFailed, fizzledCount = null, cancelledCount = null, isIdentification = false, onRefresh, onDeleted,
 }) {
   return {
     items: [
       { key: 'stop', icon: <StopOutlined aria-hidden="true" />, label: 'Stop active', disabled: !hasActive },
-      { key: 'retry', icon: <ReloadOutlined aria-hidden="true" />, label: 'Retry failed', disabled: !hasFailed },
+      ...(isIdentification ? [] : [{ key: 'retry', icon: <ReloadOutlined aria-hidden="true" />, label: 'Retry failed', disabled: !hasFailed }]),
       { type: 'divider' },
       {
         key: 'delete',
@@ -727,6 +727,7 @@ function SeriesDetail({ id, onName }) {
     hasFailed: failedCount > 0,
     fizzledCount,
     cancelledCount,
+    isIdentification: data.analysis_mode === 'identification' || items.some(isIdentificationEntry),
     onRefresh: () => setAttempt(value => value + 1),
     onDeleted: () => navigate('/series/'),
   });
@@ -844,7 +845,7 @@ function SeriesDetail({ id, onName }) {
       { key: 'trends', label: 'Trends', children: trendsPane },
     ]} />
     {figureReady ? <FigureExportDialog title="Stacked patterns figure" open={figureOpen} onClose={() => setFigureOpen(false)}
-      style={figureStyle} onStyle={setFigureStyle} hrefOf={figureHref} zoomRange={figure.range ?? undefined} rangeLabel="Selected range"
+      style={figureStyle} onStyle={setFigureStyle} hrefOf={figureHref} zoomRange={figure.range ?? null} fullRange={figureOptions?.two_theta_bounds ?? null} rangeLabel="Selected range"
       interactive={{
         endpoint: `${URL}/series/${encodeURIComponent(id)}/figure-interactive`,
         bodyOf: (s, format, custom) => {
@@ -1016,6 +1017,9 @@ function SeriesList() {
                   totalTasks: row.n_tasks,
                   hasActive,
                   hasFailed,
+                  fizzledCount: row.n_fizzled ?? null,
+                  cancelledCount: row.n_cancelled ?? null,
+                  isIdentification: row.analysis_mode === 'identification',
                   onRefresh: reload,
                   onDeleted: reload,
                 })}>

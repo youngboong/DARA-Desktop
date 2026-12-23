@@ -271,13 +271,16 @@ namespace Dara.Desktop
             return true;
         }
 
-        void PostZoomFactor()
+        void PostZoomFactor(bool sync)
         {
             if (webView == null || webView.CoreWebView2 == null) return;
             try
             {
                 string factor = webView.ZoomFactor.ToString("0.####", CultureInfo.InvariantCulture);
-                webView.CoreWebView2.PostWebMessageAsJson("{\"type\":\"zoom\",\"factor\":" + factor + "}");
+                string json = sync
+                    ? "{\"type\":\"zoom\",\"factor\":" + factor + ",\"sync\":true}"
+                    : "{\"type\":\"zoom\",\"factor\":" + factor + ",\"sync\":false}";
+                webView.CoreWebView2.PostWebMessageAsJson(json);
             }
             catch (Exception) { }
         }
@@ -292,7 +295,7 @@ namespace Dara.Desktop
             core.Settings.IsZoomControlEnabled = true;
             webView.ZoomFactorChanged += delegate
             {
-                PostZoomFactor();
+                PostZoomFactor(false);
             };
             core.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
             {
@@ -302,7 +305,11 @@ namespace Dara.Desktop
                     if (json != null && json.IndexOf("\"zoom-reset\"", StringComparison.Ordinal) >= 0)
                     {
                         webView.ZoomFactor = 1.0;
-                        PostZoomFactor();
+                        PostZoomFactor(false);
+                    }
+                    else if (json != null && json.IndexOf("\"zoom-query\"", StringComparison.Ordinal) >= 0)
+                    {
+                        PostZoomFactor(true);
                     }
                 }
                 catch (Exception) { }
@@ -402,6 +409,8 @@ namespace Dara.Desktop
                     return;
                 }
                 status.Text = "Opening DARA…";
+                if (webViewReady == null || webViewReady.IsFaulted || webViewReady.IsCanceled)
+                    webViewReady = InitializeWebView();
                 await webViewReady;
                 webView.CoreWebView2.Navigate(appUrl);
             }
@@ -960,6 +969,19 @@ namespace Dara.Desktop
             catch (Exception error)
             {
                 Log("Update failed: " + error);
+                string failUrl = appUrl;
+                string errMsg = error.Message ?? error.ToString();
+                if (!string.IsNullOrEmpty(failUrl))
+                {
+                    Task.Run(delegate
+                    {
+                        try
+                        {
+                            HttpPost(failUrl + "api/update/install-failed", "{\"error\":\"" + EscapeJson(errMsg) + "\"}");
+                        }
+                        catch (Exception) { }
+                    });
+                }
                 MessageBox.Show(this, "The update could not be started: " + error.Message, "DARA - Update");
             }
         }

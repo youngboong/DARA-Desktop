@@ -511,8 +511,10 @@ async def quick_ranking_task(task_id: int, request: TaskQuickRankingRequest | No
     mp_db = next((db for db in kwargs.get("cif_dbs") or []
                   if isinstance(db, dict) and db.get("@class") == "MaterialsProjectDatabase"), {})
     ranked = stored_search_match(kwargs, saved)  # an identification task's own search-match settings
-    library_ids = request.library_cif_ids or [  # its accepted library structures that still exist
-        ref[4:] for ref in saved.get("reference_ids") or [] if str(ref).startswith("lib:") and _exists(ref)]
+    saved_library_ids = [  # its accepted library structures that still exist
+        ref[4:] for ref in saved.get("reference_ids") or [] if str(ref).startswith("lib:") and _exists(ref)
+    ]
+    library_ids = list(dict.fromkeys([*request.library_cif_ids, *saved_library_ids]))
 
     def option(name, stored):
         value = getattr(request, name)

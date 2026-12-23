@@ -793,6 +793,8 @@ class DaraClient:
             }
             if eff_mode is not None:
                 form["analysis_mode"] = str(eff_mode)
+            elif per_file_chemistry:
+                form["analysis_mode"] = "elemental"
             for str_key in ("instrument_profile", "wavelength", "target_phase", "atmosphere"):
                 if merged.get(str_key) is not None:
                     form[str_key] = str(merged[str_key])

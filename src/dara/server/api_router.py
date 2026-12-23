@@ -1478,6 +1478,8 @@ def build_submission_job(
             # Structures picked from the quick ranking: refine exactly these (Known-phase mode).
             if phase_set_cifs:
                 raise HTTPException(status_code=400, detail="Choose either a phase set or ranked structures")
+            library_ids = []
+            additional_cifs = []
             from dara.search.quick_rank import reference_cifs
 
             try:
@@ -1805,25 +1807,27 @@ async def submit(
                         raise HTTPException(status_code=400, detail=mismatch)
         elif source_task_id is None:
             raise HTTPException(status_code=400, detail="Upload an XRD pattern or select a source task")
+        has_reference_ids = bool(_parse_string_list(reference_ids))
         additional_cifs = []
-        if source_task_id is not None and reuse_additional_cifs:
-            additional_cifs = MontyDecoder().process_decoded(
-                original_kwargs.get("additional_cifs") or original_kwargs.get("cifs") or []
-            )
-        if additional_phases:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                temp_dir = Path(temp_dir)
-                for phase in additional_phases:
-                    phase_name = Path(phase.filename or "reference.cif").name
-                    with open(temp_dir / phase_name, "wb") as f:
-                        shutil.copyfileobj(phase.file, f)
-                    cif_file = Cif.from_file(temp_dir / phase_name)
-                    if not cif_file.data:
-                        raise HTTPException(
-                            status_code=400,
-                            detail="Invalid additional CIF file provided",
-                        )
-                    additional_cifs.append(cif_file)
+        if not has_reference_ids:
+            if source_task_id is not None and reuse_additional_cifs:
+                additional_cifs = MontyDecoder().process_decoded(
+                    original_kwargs.get("additional_cifs") or original_kwargs.get("cifs") or []
+                )
+            if additional_phases:
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    temp_dir = Path(temp_dir)
+                    for phase in additional_phases:
+                        phase_name = Path(phase.filename or "reference.cif").name
+                        with open(temp_dir / phase_name, "wb") as f:
+                            shutil.copyfileobj(phase.file, f)
+                        cif_file = Cif.from_file(temp_dir / phase_name)
+                        if not cif_file.data:
+                            raise HTTPException(
+                                status_code=400,
+                                detail="Invalid additional CIF file provided",
+                            )
+                        additional_cifs.append(cif_file)
 
         phase_set_cifs, phase_set_from, phase_set_warnings = None, phase_set_task_id, []
         if phase_set_task_id is not None:
@@ -2955,6 +2959,10 @@ def _summarize_document(job: dict, document, *, persist_summary: bool = True) ->
                 "screening_rwp": screening_rwp(member),
                 "highlighted_phases": names,
                 "phase_metadata": _refined_phase_metadata(refinement),
+                "phase_details": _phase_refinement_details(
+                    refinement, b1_spec, spec=spec_resolver,
+                    references=_flatten_cifs(d.results[member][0]) + list(getattr(d, "input_cifs", None) or []),
+                ),
                 "weight_percent": _weight_percent(refinement),
                 "fit_quality": _fit_quality(refinement),
                 "differing_phases": [name for name in names if name not in shown],
@@ -3902,11 +3910,16 @@ async def _measured_peak_rows_of(
     instrument_profile and the ``instrument`` block."""
     k = k if isinstance(k, (int, float)) else 0.89  # direct calls leave the Query default objects
     instrument_fwhm = instrument_fwhm if isinstance(instrument_fwhm, (int, float)) else None
-    task, reflections, wavelength, selection, document, refinement, _ = (
+    task, reflections, wavelength, selection, document, refinement, meta = (
         peak_rows if peak_rows is not None else await _peak_rows_of(task_id, sel)
     )
-    correction, applied = _instrument_correction(document, instrument, instrument_fwhm)
-    rows = await _observed_rows(task, document, refinement, reflections, wavelength, k, correction)
+    version_doc = (
+        versions.document_view(document, task, meta["record"])
+        if meta and meta.get("kind") == "version" and meta.get("record") is not None
+        else document
+    )
+    correction, applied = _instrument_correction(version_doc, instrument, instrument_fwhm)
+    rows = await _observed_rows(task, version_doc, refinement, reflections, wavelength, k, correction, meta=meta)
     try:
         if getattr(document, "analysis_mode", None) == "identification":
             # the Search-match workspace's rule for the same selection (quick_rank.residual_maxima)
@@ -3914,7 +3927,7 @@ async def _measured_peak_rows_of(
             diagnostics = None if peaks is None else {
                 "missing_classified": [{"two_theta": peak[0], "class": "significant"} for peak in peaks]}
         else:
-            diagnostics = await asyncio.to_thread(_classified_peak_diagnostics, document, refinement, hint_mode="off")
+            diagnostics = await asyncio.to_thread(_classified_peak_diagnostics, version_doc, refinement, hint_mode="off")
         rows = unassign_unexplained(rows, diagnostics)
     except Exception:  # noqa: BLE001 - the nearest-reflection assignment then stands
         logger.debug("Unexplained peaks of task %s unavailable for the peak table", task_id, exc_info=True)
@@ -3926,7 +3939,7 @@ async def _measured_peak_rows_of(
     return task, rows, wavelength, selection, document, refinement, settings
 
 
-async def _observed_rows(task, document, refinement, reflections, wavelength, k=0.89, correction=None):
+async def _observed_rows(task, document, refinement, reflections, wavelength, k=0.89, correction=None, *, meta=None):
     """``peak_list.observed_peak_rows`` of the task's EFLECH peaks with their profile fits (both cached)."""
     from dara.export.peak_list import observed_peak_rows
     from dara.server import quick_refine
@@ -3934,7 +3947,10 @@ async def _observed_rows(task, document, refinement, reflections, wavelength, k=
     try:
         peaks = await asyncio.to_thread(quick_refine.task_peaks, task["uuid"], document)
         plot_data = refinement.plot_data
-        excluded = ((document.search_kwargs or {}).get("refinement_params") or {}).get("excluded_ranges")
+        params = (meta.get("refinement_params") if meta and meta.get("kind") == "version" else None) or (
+            (document.search_kwargs or {}).get("refinement_params")
+        )
+        excluded = (params or {}).get("excluded_ranges")
         profiles = await asyncio.to_thread(
             quick_refine.task_profile_fits, task["uuid"], plot_data.x, plot_data.y_obs, plot_data.y_bkg,
             list(peaks["2theta"]), wavelength, excluded,
@@ -4524,6 +4540,7 @@ def list_row(task: dict, summary, queue=()) -> dict:
     return {
         "fw_id": task["index"],
         "name": task["job"]["name"],
+        "analysis_mode": settings.get("analysis_mode"),
         "sample": settings.get("sample"),
         "state": state,
         "created_on": convert_to_local_tz(submitted).strftime("%Y-%m-%d %H:%M:%S") if submitted else None,

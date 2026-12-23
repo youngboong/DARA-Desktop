@@ -752,7 +752,8 @@ def calculate_fom_and_strain(
     else:
         c /= b1
 
-    return (1 / (result.lst_data.rho + a * delta_u + 1e-4) + b * geweicht) / (
+    rho = result.lst_data.rho if result.lst_data.rho is not None else 0.0
+    return (1 / (rho + a * delta_u + 1e-4) + b * geweicht) / (
         1 + c
     ), lattice_strain
 
@@ -928,11 +929,16 @@ def get_natural_break_results(
     results: list[SearchResult], sorting: bool = True
 ) -> list[SearchResult]:
     """Get the natural break results based on (1-rho) value."""
-    all_rhos = None
+    if not results:
+        return []
+    all_rhos = [
+        result.refinement_result.lst_data.rho
+        for result in results
+        if result.refinement_result.lst_data.rho is not None
+    ]
 
     # remove results that are too bad (dead end in the tree search)
-    while all_rhos is None or max(all_rhos) > min(all_rhos) + 5:
-        all_rhos = [result.refinement_result.lst_data.rho for result in results]
+    while all_rhos and max(all_rhos) > min(all_rhos) + 5:
         if len(set(all_rhos)) > 2:
             # get the first natural break
             interval = jenkspy.jenks_breaks(all_rhos, n_classes=2)
@@ -944,9 +950,14 @@ def get_natural_break_results(
         results = [
             result
             for result in results
-            if result.refinement_result.lst_data.rho <= rho_cutoff
+            if result.refinement_result.lst_data.rho is None
+            or result.refinement_result.lst_data.rho <= rho_cutoff
         ]
-        all_rhos = [result.refinement_result.lst_data.rho for result in results]
+        all_rhos = [
+            result.refinement_result.lst_data.rho
+            for result in results
+            if result.refinement_result.lst_data.rho is not None
+        ]
     if sorting:
         results = sorted(results, key=lambda x: x.refinement_result.lst_data.rwp)
 
@@ -1120,6 +1131,8 @@ class BaseSearchTree(Tree):
 
                 elif (
                     node.data.current_result is not None
+                    and node.data.current_result.lst_data.rpb is not None
+                    and new_result.lst_data.rpb is not None
                     and (
                         # if the new result is worse than the current result from Rwp perspective
                         node.data.current_result.lst_data.rpb
@@ -1752,20 +1765,28 @@ class SearchTree(BaseSearchTree):
             self.peak_obs = peak_list_array
 
         # estimate the mean b1 value from the pattern
-        estimated_b1 = np.mean(peak_list["b1"].dropna().values)
+        b1_values = peak_list["b1"].dropna().values
+        estimated_b1 = float(np.mean(b1_values)) if b1_values.size else None
         initial, lower, upper = parse_refinement_param(self.phase_params["b1"])
-        if not isinstance(initial, Number) and estimated_b1 is not None:
+        if (
+            initial != "fixed"
+            and not isinstance(initial, Number)
+            and (lower is not None or upper is not None)
+            and estimated_b1 is not None
+            and np.isfinite(estimated_b1)
+        ):
+            span = abs(upper - lower) if (lower is not None and upper is not None) else 0.0
             if lower is not None and estimated_b1 < lower:
-                estimated_b1 = lower + 0.1 * abs(upper - lower)
+                estimated_b1 = lower + 0.1 * span
             if upper is not None and estimated_b1 > upper:
-                estimated_b1 = upper - 0.1 * abs(upper - lower)
+                estimated_b1 = upper - 0.1 * span
             self.phase_params["b1"] = (
                 f"{estimated_b1:.6f}"
                 + (f"_{lower}" if lower is not None else "")
                 + (f"^{upper}" if upper is not None else "")
             )
             logger.info(
-                f"The initial value of b1 is automatically set to {self.refinement_params['b1']}."
+                f"The initial value of b1 is automatically set to {self.phase_params['b1']}."
             )
 
         return peak_list
@@ -1796,56 +1817,64 @@ class SearchTree(BaseSearchTree):
         all_phases_result = self._screen_phases(cif_paths)
 
         # adjust the initial value of eps1 based on the weighted average of all the phases
-        if not isinstance(self.refinement_params.get("eps1", 0), Number):
-            weighted_eps1 = 0
-            weight_sum = 0
+        eps1_spec = self.refinement_params.get("eps1", 0)
+        if not isinstance(eps1_spec, Number):
+            eps1_initial, eps1_lower, eps1_upper = parse_refinement_param(eps1_spec)
+            if eps1_initial != "fixed" and (eps1_lower is not None or eps1_upper is not None):
+                weighted_eps1 = 0
+                weight_sum = 0
 
-            for result in all_phases_result.values():
-                if result is not None:
-                    eps1 = get_number(result.lst_data.EPS1)
-                    if eps1 is None:
-                        continue
-                    weight = 1 / (result.lst_data.rwp + 1e-1)
-                    weighted_eps1 += weight * eps1
-                    weight_sum += weight
-            weighted_eps1 = weighted_eps1 / weight_sum if weight_sum else 0.0
-            _, eps1_lower, eps1_upper = parse_refinement_param(
-                self.refinement_params["eps1"]
-            )
-            self.refinement_params["eps1"] = (
-                f"{weighted_eps1:.6f}"
-                + (f"_{eps1_lower}" if eps1_lower is not None else "")
-                + (f"^{eps1_upper}" if eps1_upper is not None else "")
-            )
-            logger.info(
-                f"The initial value of eps1 is automatically set to {self.refinement_params['eps1']}."
-            )
+                for result in all_phases_result.values():
+                    if result is not None:
+                        eps1 = get_number(getattr(result.lst_data, "EPS1", None))
+                        if eps1 is None:
+                            continue
+                        weight = 1 / (result.lst_data.rwp + 1e-1)
+                        weighted_eps1 += weight * eps1
+                        weight_sum += weight
+                weighted_eps1 = weighted_eps1 / weight_sum if weight_sum else 0.0
+                if eps1_lower is not None:
+                    weighted_eps1 = max(eps1_lower, weighted_eps1)
+                if eps1_upper is not None:
+                    weighted_eps1 = min(eps1_upper, weighted_eps1)
+                self.refinement_params["eps1"] = (
+                    f"{weighted_eps1:.6f}"
+                    + (f"_{eps1_lower}" if eps1_lower is not None else "")
+                    + (f"^{eps1_upper}" if eps1_upper is not None else "")
+                )
+                logger.info(
+                    f"The initial value of eps1 is automatically set to {self.refinement_params['eps1']}."
+                )
 
         # adjust the initial value of eps2 based on the weighted average of all the phases
-        if not isinstance(self.refinement_params.get("eps2", 0), Number):
-            weighted_eps2 = 0
-            weight_sum = 0
+        eps2_spec = self.refinement_params.get("eps2", 0)
+        if not isinstance(eps2_spec, Number):
+            eps2_initial, eps2_lower, eps2_upper = parse_refinement_param(eps2_spec)
+            if eps2_initial != "fixed" and (eps2_lower is not None or eps2_upper is not None):
+                weighted_eps2 = 0
+                weight_sum = 0
 
-            for result in all_phases_result.values():
-                if result is not None:
-                    eps2 = get_number(result.lst_data.EPS2)
-                    if eps2 is None:
-                        continue
-                    weight = 1 / (result.lst_data.rwp + 1e-1)
-                    weighted_eps2 += weight * eps2
-                    weight_sum += weight
-            weighted_eps2 = weighted_eps2 / weight_sum if weight_sum else 0.0
-            _, eps2_lower, eps2_upper = parse_refinement_param(
-                self.refinement_params["eps2"]
-            )
-            self.refinement_params["eps2"] = (
-                f"{weighted_eps2:.6f}"
-                + (f"_{eps2_lower}" if eps2_lower is not None else "")
-                + (f"^{eps2_upper}" if eps2_upper is not None else "")
-            )
-            logger.info(
-                f"The initial value of eps2 is automatically set to {self.refinement_params['eps2']}."
-            )
+                for result in all_phases_result.values():
+                    if result is not None:
+                        eps2 = get_number(getattr(result.lst_data, "EPS2", None))
+                        if eps2 is None:
+                            continue
+                        weight = 1 / (result.lst_data.rwp + 1e-1)
+                        weighted_eps2 += weight * eps2
+                        weight_sum += weight
+                weighted_eps2 = weighted_eps2 / weight_sum if weight_sum else 0.0
+                if eps2_lower is not None:
+                    weighted_eps2 = max(eps2_lower, weighted_eps2)
+                if eps2_upper is not None:
+                    weighted_eps2 = min(eps2_upper, weighted_eps2)
+                self.refinement_params["eps2"] = (
+                    f"{weighted_eps2:.6f}"
+                    + (f"_{eps2_lower}" if eps2_lower is not None else "")
+                    + (f"^{eps2_upper}" if eps2_upper is not None else "")
+                )
+                logger.info(
+                    f"The initial value of eps2 is automatically set to {self.refinement_params['eps2']}."
+                )
 
         # adjust the initial value of k1 and b1 for each phase based on the refinement result.
         # The warm-start values carry the *screening* bounds, so they are written to a copy of
@@ -1855,32 +1884,44 @@ class SearchTree(BaseSearchTree):
         all_phases_result_updated = {}
         for phase, result in all_phases_result.items():
             if result is not None:
-                k1 = get_number(result.lst_data.phases_results[phase.path.stem].k1)
-                b1 = get_number(result.lst_data.phases_results[phase.path.stem].B1)
+                phase_res = result.lst_data.phases_results[phase.path.stem]
+                new_params = dict(phase.params)
 
-                k1_initial, k1_lower, k1_upper = parse_refinement_param(
-                    phase.params.get("k1", self.phase_params["k1"])
-                )
-                k1 = k1 or k1_initial
-                b1_initial, b1_lower, b1_upper = parse_refinement_param(
-                    phase.params.get("b1", self.phase_params["b1"])
-                )
-                b1 = b1 or b1_initial
-                phase = RefinementPhase(
-                    path=phase.path,
-                    params={
-                        **phase.params,
-                        "k1": (
+                k1_spec = phase.params.get("k1", self.phase_params["k1"])
+                k1_initial, k1_lower, k1_upper = parse_refinement_param(k1_spec)
+                if k1_initial != "fixed" and (k1_lower is not None or k1_upper is not None):
+                    k1 = get_number(getattr(phase_res, "k1", None))
+                    k1 = k1_initial if k1 is None else k1
+                    if isinstance(k1, Number):
+                        if k1_lower is not None:
+                            k1 = max(k1_lower, k1)
+                        if k1_upper is not None:
+                            k1 = min(k1_upper, k1)
+                        new_params["k1"] = (
                             f"{k1:.6f}"
                             + (f"_{k1_lower}" if k1_lower is not None else "")
                             + (f"^{k1_upper}" if k1_upper is not None else "")
-                        ),
-                        "b1": (
+                        )
+
+                b1_spec = phase.params.get("b1", self.phase_params["b1"])
+                b1_initial, b1_lower, b1_upper = parse_refinement_param(b1_spec)
+                if b1_initial != "fixed" and (b1_lower is not None or b1_upper is not None):
+                    b1 = get_number(getattr(phase_res, "B1", None))
+                    b1 = b1_initial if b1 is None else b1
+                    if isinstance(b1, Number):
+                        if b1_lower is not None:
+                            b1 = max(b1_lower, b1)
+                        if b1_upper is not None:
+                            b1 = min(b1_upper, b1)
+                        new_params["b1"] = (
                             f"{b1:.6f}"
                             + (f"_{b1_lower}" if b1_lower is not None else "")
                             + (f"^{b1_upper}" if b1_upper is not None else "")
-                        ),
-                    },
+                        )
+
+                phase = RefinementPhase(
+                    path=phase.path,
+                    params=new_params,
                 )
 
             all_phases_result_updated[phase] = result
@@ -2083,7 +2124,7 @@ class SearchTree(BaseSearchTree):
             if node.data.current_result is None:
                 continue
             if node.data.status in {"expanded", "max_depth", "stopped"} and all(
-                child.data.status not in {"expanded", "max_depth", "stopped"}
+                child.data.status not in {"expanded", "max_depth", "stopped", "duplicate_phase_set"}
                 for child in self.children(node.identifier)
             ):
                 (

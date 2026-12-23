@@ -189,12 +189,15 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
   function onMove(event) {
     if (!drag) return;
     event.preventDefault();
-    if (!drag.moved && Math.abs(event.clientX - drag.x) < CLICK_SLOP_PX && Math.abs(event.clientY - drag.y) < CLICK_SLOP_PX) return;
-    if (!drag.moved) gd.style.cursor = 'grabbing';
-    drag.moved = true;
+    const dx = Math.abs(event.clientX - drag.x);
+    const dy = Math.abs(event.clientY - drag.y);
+    if (!drag.movedX && dx >= CLICK_SLOP_PX) drag.movedX = true;
+    if (!drag.movedY && drag.yRange && dy >= CLICK_SLOP_PX) drag.movedY = true;
+    if (!drag.movedX && !drag.movedY) return;
+    gd.style.cursor = 'grabbing';
     const degreesPerPixel = (drag.range[1] - drag.range[0]) / drag.length;
-    const nextX = panRange(drag.range, -(event.clientX - drag.x) * degreesPerPixel, bounds());
-    const nextY = drag.yRange
+    const nextX = drag.movedX ? panRange(drag.range, -(event.clientX - drag.x) * degreesPerPixel, bounds()) : undefined;
+    const nextY = drag.movedY
       ? panRange(drag.yRange, (event.clientY - drag.y) * ((drag.yRange[1] - drag.yRange[0]) / drag.yLength), null)
       : undefined;
     apply({ x: nextX, y: nextY });
@@ -204,8 +207,11 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
     if (!drag) return;
     event.preventDefault();
     event.stopPropagation();
-    const { moved, button, yRange: hadY } = drag;
-    const finalView = pending || settledView || { x: currentRange(), y: hadY ? currentYRange() : undefined };
+    const { movedX, movedY, button } = drag;
+    const moved = movedX || movedY;
+    const finalView = moved
+      ? (pending || settledView || { x: movedX ? currentRange() : undefined, y: movedY ? currentYRange() : undefined })
+      : null;
     stopDrag();
     if (moved) {
       if (frame !== null) flush();
@@ -230,7 +236,7 @@ function attachNavigation(gd, boundsRef, ctrlRef, navigateRef, suppressRelayoutR
     event.stopPropagation();
     const yRange = canPanY(target) ? currentYRange() : null;
     drag = {
-      x: event.clientX, y: event.clientY, button: event.button, moved: false,
+      x: event.clientX, y: event.clientY, button: event.button, movedX: false, movedY: false,
       range, length: Math.max(target.xa._length, 1),
       yRange, yLength: yRange ? Math.max(target.ya._length, 1) : 1,
     };
@@ -308,21 +314,25 @@ function attachCursor(gd, cursorRef) {
   };
 }
 
+const toAxisY = (y, scale) => (scale === 'sqrt' ? Math.sqrt(Math.max(y, 0)) : y);
+
 /** Pixel position of data point (x, y) in the main panel, relative to the plot div, or `null`. */
-function dataToPixel(full, x, y) {
+function dataToPixel(full, x, y, scale = 'linear') {
   const xa = full.xaxis;
   const ya = full.yaxis;
-  const ly = ya.type === 'log' ? (y > 0 ? Math.log10(y) : NaN) : y;
+  const ly = ya.type === 'log' ? (y > 0 ? Math.log10(y) : NaN) : toAxisY(y, scale);
   const px = xa._offset + xa.l2p(x);
   const py = ya._offset + ya.l2p(ly);
   return Number.isFinite(px) && Number.isFinite(py) ? { px, py } : null;
 }
 
 /** Intensity (data units, >= 0) at a pixel row of the main panel. */
-function pixelToIntensity(full, py) {
+function pixelToIntensity(full, py, scale = 'linear') {
   const ya = full.yaxis;
   const value = ya.p2l(py - ya._offset);
-  return Math.max(ya.type === 'log' ? 10 ** value : value, 0);
+  if (ya.type === 'log') return Math.max(10 ** value, 0);
+  if (scale === 'sqrt') return value > 0 ? value * value : 0;
+  return Math.max(value, 0);
 }
 
 const roundTo = (value, digits) => Number(value.toFixed(digits));
@@ -350,7 +360,7 @@ function attachAnchorEditing(gd, editRef) {
     let best = -1;
     let bestDistance = HIT_PX;
     edit.anchors.forEach(([x, y], index) => {
-      const point = dataToPixel(at.full, x, y);
+      const point = dataToPixel(at.full, x, y, edit.scale);
       const distance = point ? Math.hypot(point.px - at.px, point.py - at.py) : Infinity;
       if (distance <= bestDistance) { best = index; bestDistance = distance; }
     });
@@ -363,9 +373,12 @@ function attachAnchorEditing(gd, editRef) {
     const curve = drag.edit.curveOf(drag.anchors);
     const [curveIndex, anchorIndex] = [traceIndex('bg-curve'), traceIndex('bg-anchors')];
     if (curveIndex < 0 || anchorIndex < 0) return;
-    const update = { y: [curve, drag.anchors.map(point => point[1])] };
+    const update = {
+      y: [curve.map(v => toAxisY(v, drag.edit.scale)), drag.anchors.map(point => toAxisY(point[1], drag.edit.scale))],
+    };
     if (drag.edit.moveX || drag.added) update.x = [gd.data[curveIndex].x, drag.anchors.map(point => point[0])];
     Plotly.restyle(gd, update, [curveIndex, anchorIndex]);
+    Plotly.restyle(gd, { customdata: [drag.anchors.map(point => point[1])] }, [anchorIndex]);
   };
 
   // `edit.moveX` ([lo, hi] 2θ) lets a point move sideways too, between its neighbours and inside [lo, hi].
@@ -383,7 +396,7 @@ function attachAnchorEditing(gd, editRef) {
     if (!drag) return;
     event.preventDefault();
     const rect = gd.getBoundingClientRect();
-    const y = roundTo(pixelToIntensity(gd._fullLayout, event.clientY - rect.top), 2);
+    const y = roundTo(pixelToIntensity(gd._fullLayout, event.clientY - rect.top, drag.edit.scale), 2);
     const x = drag.edit.moveX ? xAt(drag.edit, event.clientX, rect) : null;
     drag.anchors = drag.anchors.map((point, index) => (index === drag.index ? [x ?? point[0], y] : point));
     drag.moved = true;
@@ -422,7 +435,7 @@ function attachAnchorEditing(gd, editRef) {
     // the button down drags the new anchor in the same gesture.
     const x = at.full.xaxis.p2l(at.px - at.full.xaxis._offset);
     const [y] = edit.curveOf(edit.anchors, [x]);
-    const point = dataToPixel(at.full, x, y);
+    const point = dataToPixel(at.full, x, y, edit.scale);
     if (!point || Math.abs(point.py - at.py) > HIT_PX || edit.blocked(x)) return;
     const added = [roundTo(x, 4), roundTo(y, 2)];
     // `edit.seed()`: the base points a curve without any (an automatic one) starts from, so it does not jump.
@@ -441,7 +454,7 @@ function attachAnchorEditing(gd, editRef) {
   const onCurve = (edit, at) => {
     const x = at.full.xaxis.p2l(at.px - at.full.xaxis._offset);
     if (edit.blocked(x)) return false;
-    const point = dataToPixel(at.full, x, edit.curveOf(edit.anchors, [x])[0]);
+    const point = dataToPixel(at.full, x, edit.curveOf(edit.anchors, [x])[0], edit.scale);
     return Boolean(point) && Math.abs(point.py - at.py) <= HIT_PX;
   };
   // Plotly's drag layer keeps a crosshair cursor; show what a press would do instead, with `edit.hint`

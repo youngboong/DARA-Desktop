@@ -90,6 +90,7 @@ def _describe(content: bytes, filename: str) -> dict:
 
         formula = None
         spacegroup = None
+        canonical_ref = None
         try:
             structure = cif.to_structure()
             formula = structure.composition.reduced_formula
@@ -99,6 +100,7 @@ def _describe(content: bytes, filename: str) -> dict:
                 spacegroup = int(SpacegroupAnalyzer(structure, symprec=0.1).get_space_group_number())
             except Exception:
                 spacegroup = None
+            canonical_ref = str(cif.name)
         except Exception as exc:
             # Over-occupied sites and similar quirks are kept as warnings, but a file from
             # which no structure can be built for no recognised reason is useless to BGMN too.
@@ -110,7 +112,12 @@ def _describe(content: bytes, filename: str) -> dict:
                 )
     # The user chose to supply this file: keep every remaining issue as a warning.
     validation = [{**issue, "severity": "warning"} for issue in issues]
-    return {"formula": formula, "spacegroup_number": spacegroup, "validation": validation}
+    return {
+        "formula": formula,
+        "spacegroup_number": spacegroup,
+        "ref": canonical_ref or Path(filename).stem,
+        "validation": validation,
+    }
 
 
 @router.get("/reference-cifs")
@@ -143,6 +150,7 @@ async def add_reference_cif(file: UploadFile = File(...), note: str = Form("")):
         item = {
             "id": item_id,
             "filename": filename,
+            "ref": details["ref"],
             "formula": details["formula"],
             "spacegroup_number": details["spacegroup_number"],
             "sha256": digest,
@@ -216,6 +224,7 @@ def library_candidates(ids: list[str]) -> list:
 
 # --------------------------------------------------------------------------- reference search
 _COD_QUERY = re.compile(r"^\s*(?:cod[\s_:-]*)?(\d{5,9})\s*$", re.IGNORECASE)
+_MP_QUERY = re.compile(r"^\s*((?:mp|mvc)-\d{1,9})\s*$", re.IGNORECASE)
 _COD_ROWS_BY_ID: dict | None = None
 SEARCH_LIMIT = 30
 
@@ -317,9 +326,75 @@ def _mp_rows(reduced: str) -> list[dict]:
     return list(rows.values())
 
 
+def _mp_rows_by_id(material_id: str) -> list[dict]:
+    """Materials Project row(s) matching ``material_id`` (local index/cache first, optional API)."""
+    from dara.structure_db import MaterialsProjectDatabase, is_valid_cif_file, mp_cache_dir
+
+    target = material_id.strip().lower()
+    rows: dict[str, dict] = {}
+    cache_dir = mp_cache_dir()
+    for path in sorted(cache_dir.glob("library-rows-*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for row in data.get("rows") or []:
+            rid = str(row.get("material_id") or "").lower()
+            if rid == target:
+                rows.setdefault(rid, row)
+    if not rows:
+        cif_path = cache_dir / f"{target}.cif"
+        if is_valid_cif_file(cif_path):
+            try:
+                cif = Cif.from_file(cif_path)
+                structure = cif.to_structure()
+                from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+
+                try:
+                    sg = int(SpacegroupAnalyzer(structure, symprec=0.1).get_space_group_number())
+                except Exception:
+                    sg = None
+                rows[target] = {
+                    "material_id": target,
+                    "formula": structure.composition.reduced_formula,
+                    "spacegroup": sg,
+                    "e_above_hull": None,
+                }
+            except Exception:  # noqa: BLE001
+                logger.info("Reference search: cached MP CIF %s could not be read", target, exc_info=True)
+    if rows or not os.environ.get("MP_API_KEY"):
+        return list(rows.values())
+    try:
+        db = MaterialsProjectDatabase()
+        for doc in db._query(material_ids=[target], max_structures=5, deduplicate=False):
+            structure = db._doc_value(doc, "structure")
+            row = db._index_row(doc, structure.composition if structure is not None else None)
+            row["e_above_hull"] = row.get("e_above_hull", db._doc_value(doc, "energy_above_hull"))
+            rid = str(row.get("material_id") or "").lower()
+            if rid:
+                rows.setdefault(rid, row)
+    except Exception:  # noqa: BLE001 - offline or a bad key
+        logger.info("Reference search: Materials Project id lookup failed", exc_info=True)
+    return list(rows.values())
+
+
+def _library_ref(item: dict) -> str:
+    """Canonical ``cif.name`` for a library entry so ``existingOf`` matches the refined phase."""
+    if item.get("ref"):
+        return str(item["ref"])
+    item_id = str(item.get("id") or "")
+    path = library_directory() / f"{item_id}.cif"
+    if _ID_PATTERN.match(item_id) and path.is_file():
+        try:
+            return str(Cif.from_file(path).name)
+        except Exception:  # noqa: BLE001
+            pass
+    return Path(item.get("filename") or item_id).stem
+
+
 def search_references(query: str) -> list[dict]:
     """Reference library entries, COD index rows and Materials Project structures for a formula
-    (``Fe2O3``) or a COD id."""
+    (``Fe2O3``), a COD id, or a Materials Project id (``mp-19770``)."""
     from pymatgen.core import Composition
 
     from dara.structure_db import shared_cod_database
@@ -331,16 +406,22 @@ def search_references(query: str) -> list[dict]:
     if found:
         row = _cod_rows_by_id().get(found.group(1))
         return [_cod_item(row)] if row else []
+    mp_found = _MP_QUERY.match(query)
+    if mp_found:
+        return [_mp_item(row) for row in _mp_rows_by_id(mp_found.group(1).lower())]
     try:
         composition = Composition(query)
     except Exception:  # noqa: BLE001 - not a formula
-        raise HTTPException(422, "Enter a chemical formula (for example Fe2O3) or a COD id.")
+        raise HTTPException(
+            422,
+            "Enter a chemical formula (for example Fe2O3), a COD id, or a Materials Project id (for example mp-19770).",
+        )
     reduced = composition.reduced_formula
     with _lock:
         library = _read_registry()
     items = [
         {
-            "ref": Path(item.get("filename") or item["id"]).stem, "source": f"library:{item['id']}",
+            "ref": _library_ref(item), "source": f"library:{item['id']}",
             "database": "Library", "database_id": item.get("filename"), "formula": item.get("formula"),
             "spacegroup_number": item.get("spacegroup_number"),
             "spacegroup_symbol": _spacegroup_symbol(item.get("spacegroup_number")),

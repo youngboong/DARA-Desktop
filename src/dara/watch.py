@@ -281,7 +281,14 @@ def watch_folder(
                 ident_kwargs = {
                     k: v
                     for k, v in call_kwargs.items()
-                    if k not in {"additional_cifs", "internal_standard", "temperature", "atmosphere"}
+                    if k not in {
+                        "additional_cifs",
+                        "internal_standard",
+                        "temperature",
+                        "atmosphere",
+                        "candidate_prefilter",
+                        "screening_timeout_s",
+                    }
                 }
                 if escalate_to_rietveld is not None:
                     ident_kwargs["escalate_to_rietveld"] = escalate_to_rietveld

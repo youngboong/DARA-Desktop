@@ -16,6 +16,7 @@ from dara.utils import (
     get_number,
     get_wavelength,
     intensity_correction,
+    process_phase_name,
 )
 
 if TYPE_CHECKING:
@@ -77,13 +78,13 @@ class PhaseResult(BaseModel):
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    spacegroup_no: Optional[int] = Field(alias="SpacegroupNo")
-    hermann_mauguin: Optional[str] = Field(alias="HermannMauguin")
-    xray_density: Optional[float] = Field(alias="XrayDensity")
-    rphase: Optional[float] = Field(alias="Rphase")
-    unit: str = Field(alias="UNIT")
-    gewicht: Union[float, tuple[float, float], None] = Field(alias="GEWICHT")
-    gewicht_name: Optional[str] = Field(alias="GEWICHT_NAME")
+    spacegroup_no: Optional[int] = Field(None, alias="SpacegroupNo")
+    hermann_mauguin: Optional[str] = Field(None, alias="HermannMauguin")
+    xray_density: Optional[float] = Field(None, alias="XrayDensity")
+    rphase: Optional[float] = Field(None, alias="Rphase")
+    unit: str = Field("NM", alias="UNIT")
+    gewicht: Union[float, tuple[float, float], None] = Field(None, alias="GEWICHT")
+    gewicht_name: Optional[str] = Field(None, alias="GEWICHT_NAME")
 
     a: Optional[Union[float, tuple[float, float]]] = Field(None, alias="A")
     b: Optional[Union[float, tuple[float, float]]] = Field(None, alias="B")
@@ -101,12 +102,23 @@ class PhaseResult(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def check_gewicht(cls, values):
-        if "GEWICHT" in values and isinstance(values["GEWICHT"], str):
-            geweicht = values["GEWICHT"]
-            geweicht_mean = float(re.search(r"(\d+\.\d+)", geweicht).group(1))
-            geweicht_name = re.search(r"^([A-Z\d]+)", geweicht).group(1)
-            values["GEWICHT"] = geweicht_mean
-            values["GEWICHT_NAME"] = geweicht_name
+        if isinstance(values, dict) and "GEWICHT" in values and isinstance(values["GEWICHT"], str):
+            gewicht = values["GEWICHT"].strip()
+            mean_match = re.search(
+                r"MeanValue\(GEWICHT\)=([-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|UNDEF|ERROR)",
+                gewicht,
+            )
+            name_match = re.search(r"^([A-Z\d]+)", gewicht)
+            if mean_match:
+                raw_mean = mean_match.group(1)
+                values["GEWICHT"] = None if raw_mean in ("UNDEF", "ERROR") else float(raw_mean)
+            elif gewicht in ("UNDEF", "ERROR"):
+                values["GEWICHT"] = None
+            else:
+                num_match = re.search(r"([-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", gewicht)
+                values["GEWICHT"] = float(num_match.group(1)) if num_match else None
+            if "GEWICHT_NAME" not in values and "gewicht_name" not in values:
+                values["GEWICHT_NAME"] = name_match.group(1) if name_match else None
         elif isinstance(values, dict) and "GEWICHT_NAME" not in values and "gewicht_name" not in values:
             values["GEWICHT_NAME"] = None  # a stored result keeps its name (SPHAR4) when decoded again
         return values
@@ -186,12 +198,12 @@ class LstResult(BaseModel):
 
     num_steps: int
     rp: float = Field(alias="Rp")
-    rpb: float = Field(alias="Rpb")
+    rpb: float | None = Field(default=None, alias="Rpb")
     r: float = Field(alias="R")
     rwp: float = Field(alias="Rwp")
     rexp: float = Field(alias="Rexp")
-    d: float = Field(alias="d")
-    rho: float = Field(alias="1-rho")
+    d: float | None = Field(default=None, alias="d")
+    rho: float | None = Field(default=None, alias="1-rho")
     phases_results: dict[str, PhaseResult]
 
 
@@ -367,11 +379,21 @@ def get_result(control_file: Path) -> RefinementResult:
         par_path = control_file.parent / f"{control_file.stem}.par"
 
         lst_data = parse_lst(lst_path, phase_names=phase_names)
+        bgmn_to_phase = {
+            bgmn_name: phase_name
+            for (bgmn_name, _), phase_name in zip(
+                lst_phase_sections_by_name(lst_data.raw_lst), phase_names
+            )
+        }
         result = {
             "lst_data": lst_data,
             "plot_data": parse_dia(dia_path, phase_names=phase_names),
-            "peak_data": parse_par(par_path, phase_names=phase_names,
-                                   fixed_eps=fixed_eps_from_control(sav_text)),
+            "peak_data": parse_par(
+                par_path,
+                phase_names=phase_names,
+                fixed_eps=fixed_eps_from_control(sav_text),
+                phase_name_map=bgmn_to_phase,
+            ),
             "refinement_metrics": RefinementMetrics(rwp=lst_data.rwp),
         }
 
@@ -387,7 +409,14 @@ def parse_lst_value(v_: str) -> float | tuple[float, float] | str | int | None:
         if v_ == "ERROR" or v_ == "UNDEF":
             return None
         if "+-" in v_:
-            v_ = (float(v_.split("+-")[0]), float(v_.split("+-")[1]))
+            lhs, rhs = v_.split("+-", 1)
+            lhs = lhs.strip()
+            rhs = rhs.strip()
+            if lhs in ("ERROR", "UNDEF"):
+                return None
+            if rhs in ("ERROR", "UNDEF"):
+                return float(lhs)
+            v_ = (float(lhs), float(rhs))
         else:
             v_ = float(v_)
             if v_.is_integer():
@@ -532,16 +561,23 @@ def parse_lst(lst_path: Path, phase_names: list[str]) -> LstResult:
     num_steps = int(re.search(r"(\d+) iteration steps", texts).group(1))
     result["num_steps"] = num_steps
 
+    num_re = r"[-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
     for var in ["Rp", "Rpb", "R", "Rwp", "Rexp"]:
-        result[var] = float(re.search(rf"{var}=(\d+(\.\d+)?)%", texts).group(1))
+        match = re.search(rf"(?<![A-Za-z0-9_]){var}=({num_re})%", texts)
+        if match:
+            result[var] = float(match.group(1))
+        elif var == "Rpb":
+            result[var] = None
+        else:
+            raise ValueError(f"Cannot find {var}= in .lst file {lst_path}")
     result["d"] = (
         float(d.group(1))
-        if (d := re.search(r"Durbin-Watson d=(\d+(\.\d+)?)", texts))
+        if (d := re.search(rf"Durbin-Watson d=({num_re})", texts))
         else None
     )
     result["1-rho"] = (
         float(rho.group(1))
-        if (rho := re.search(r"1-rho=(\d+(\.\d+)?)%", texts))
+        if (rho := re.search(rf"1-rho=({num_re})%", texts))
         else None
     )
 
@@ -563,18 +599,23 @@ def parse_lst(lst_path: Path, phase_names: list[str]) -> LstResult:
 
     # add atomic positions
     for phase_name, phase_result in zip(phase_names, phases_results):
-        atom_section = re.search(
+        atom_match = re.search(
             r"Atomic positions for phase .+?\n(-+)\n(.*?)$",
             phase_result,
             re.DOTALL,
-        ).group(2)
-        result["phases_results"][phase_name]["atom_positions"] = parse_atom_positions(
-            atom_section
         )
-        # position lines only (the refined x=, y=, z= lines live in ``atom_positions``)
-        result["phases_results"][phase_name]["atom_positions_string"] = "\n".join(
-            line.rstrip() for line in atom_section.splitlines() if _POSITION_LINE.match(line)
-        )
+        if atom_match:
+            atom_section = atom_match.group(2)
+            result["phases_results"][phase_name]["atom_positions"] = parse_atom_positions(
+                atom_section
+            )
+            # position lines only (the refined x=, y=, z= lines live in ``atom_positions``)
+            result["phases_results"][phase_name]["atom_positions_string"] = "\n".join(
+                line.rstrip() for line in atom_section.splitlines() if _POSITION_LINE.match(line)
+            )
+        else:
+            result["phases_results"][phase_name]["atom_positions"] = []
+            result["phases_results"][phase_name]["atom_positions_string"] = ""
     return LstResult(**result)
 
 
@@ -594,8 +635,17 @@ def parse_dia(dia_path: Path, phase_names: list[str]) -> DiaResult:
 
     # read first line to get the keys
     dia_text = dia_path.read_text().split("\n")
+    data_lines = [line for line in dia_text[1:] if line.strip()]
+    if not data_lines:
+        return DiaResult(
+            x=[],
+            y_obs=[],
+            y_calc=[],
+            y_bkg=[],
+            structs={name: [] for name in phase_names},
+        )
 
-    raw_data = np.loadtxt(dia_text[1:])
+    raw_data = np.loadtxt(data_lines, ndmin=2)
     data = {
         "x": raw_data[:, 0].tolist(),
         "y_obs": raw_data[:, 1].tolist(),
@@ -618,7 +668,12 @@ def fixed_eps_from_control(sav_text: str) -> dict:
     return fixed
 
 
-def parse_par(par_file: Path, phase_names: list[str], fixed_eps: dict | None = None) -> pd.DataFrame:
+def parse_par(
+    par_file: Path,
+    phase_names: list[str],
+    fixed_eps: dict | None = None,
+    phase_name_map: dict[str, str] | None = None,
+) -> pd.DataFrame:
     """
     Get the parameters from the .par file (hkl).
 
@@ -685,26 +740,31 @@ def parse_par(par_file: Path, phase_names: list[str], fixed_eps: dict | None = N
     peak_num = int(peak_num.group(1))
 
     # get the mapping between the peak's phase name to the actual phase name
-    all_peak_phase_names = re.findall(r"PHASE=(\w+)", "\n".join(content))
+    phase_index = {name: i for i, name in enumerate(phase_names)}
+    fallback_map = {process_phase_name(name): name for name in phase_names}
+    combined_map = {**fallback_map, **(phase_name_map or {})}
+    all_peak_phase_names = re.findall(r"PHASE=([^\s]+)", "\n".join(content))
     peak_phase_names = list(dict.fromkeys(all_peak_phase_names))
     phase_names_mapping = {
-        peak_phase_name: (phase_name, i)
-        for i, (peak_phase_name, phase_name) in enumerate(
-            zip(peak_phase_names, phase_names)
-        )
+        peak_phase_name: (combined_map[peak_phase_name], phase_index[combined_map[peak_phase_name]])
+        for peak_phase_name in peak_phase_names
+        if peak_phase_name in combined_map and combined_map[peak_phase_name] in phase_index
     }
 
     for i in range(1, peak_num + 1):
         if i >= len(content):
             break
 
-        numbers = re.split(r"\s+", content[i])
+        line = content[i].strip()
+        if not line:
+            continue
+        numbers = re.split(r"\s+", line)
 
         if numbers:
             rp = int(numbers[0])
             intensity = float(numbers[1])
             d_inv = float(numbers[2])
-            gsum = re.search(r"GSUM=(\d+(\.\d+)?)", content[i])
+            gsum = re.search(r"GSUM=(\d+(\.\d+)?)", line)
             gsum = float(gsum.group(1)) if gsum is not None else 1.0
             intensity = intensity_correction(
                 intensity=intensity,
@@ -730,7 +790,10 @@ def parse_par(par_file: Path, phase_names: list[str], fixed_eps: dict | None = N
             k = int(numbers[-2])
             l = int(numbers[-1])  # noqa: E741
 
-            phase = re.search(r"PHASE=(\w+)", content[i]).group(1)
+            phase_match = re.search(r"PHASE=([^\s]+)", line)
+            if not phase_match:
+                continue
+            phase = phase_match.group(1)
             phase, idx = phase_names_mapping[phase]
 
             if intensity > 0:

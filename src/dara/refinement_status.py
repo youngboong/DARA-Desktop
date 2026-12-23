@@ -355,25 +355,36 @@ def structure_results(
             else:
                 value, esd, state = listed, None, "fixed"
             xyz.append({"value": value, "esd": esd, "state": state})
-        species = [
-            {
-                "element": element,
-                "occupancy": {"value": occupancy, "esd": esd_for.get((index, element))},
-            }
-            for element, occupancy in position["species"].items()
-        ]
+        species = []
+        for element, occupancy in position["species"].items():
+            bare_match = re.match(r"[A-Za-z]+", element)
+            bare_el = bare_match.group(0).capitalize() if bare_match else element
+            species.append(
+                {
+                    "element": element,
+                    "occupancy": {"value": occupancy, "esd": esd_for.get((index, bare_el))},
+                }
+            )
         b_iso = {"value": 1.0, "esd": None, "state": "fixed"}  # Angstrom^2, the DARA default
         if thermal in {"overall", "per_element"}:
-            first = next(iter(position["species"]), "")
-            name = "Ball" if thermal == "overall" else f"B{first}"
-            add_parameter(name)
-            number, esd = _value_esd(values.get(name.lower()))
-            if number is not None:  # TDS is in nm^2: 0.01 nm^2 = 1.0 Angstrom^2
-                b_iso = {
-                    "value": number * 100,
-                    "esd": None if esd is None else esd * 100,
-                    "state": "refined" if esd is not None else "at_limit",
-                }
+            if thermal == "overall":
+                name = "Ball"
+            elif position["species"]:
+                primary = max(position["species"].items(), key=lambda kv: kv[1])[0]
+                bare_match = re.match(r"[A-Za-z]+", primary)
+                bare = bare_match.group(0) if bare_match else primary
+                name = f"B{bare.upper()}"
+            else:
+                name = ""
+            if name:
+                add_parameter(name)
+                number, esd = _value_esd(values.get(name.lower()))
+                if number is not None:  # TDS is in nm^2: 0.01 nm^2 = 1.0 Angstrom^2
+                    b_iso = {
+                        "value": number * 100,
+                        "esd": None if esd is None else esd * 100,
+                        "state": "refined" if esd is not None else "at_limit",
+                    }
         sites.append(
             {
                 "index": index,

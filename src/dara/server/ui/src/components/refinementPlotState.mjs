@@ -279,11 +279,12 @@ function hexRgba(color, alpha) {
   return `rgba(${pairs.map(pair => parseInt(pair, 16)).join(', ')}, ${alpha})`;
 }
 
-/** Width in pixels of a Bragg-row name at 12 px (subscripts are smaller). */
-function rowLabelPx(text) {
+/** Width in pixels of a Bragg-row name at 12 px (subscripts are smaller; HTML tags and combining overbars add no width). */
+export function rowLabelPx(text) {
   const html = String(text ?? '');
-  const sub = [...html.matchAll(/<sub>(.*?)<\/sub>/g)].reduce((sum, match) => sum + legendText(match[1]).length, 0);
-  return 7 * (legendText(html).length - sub) + 5 * sub;
+  const clean = value => legendText(value).replace(/\u0304/g, '');
+  const sub = [...html.matchAll(/<sub>(.*?)<\/sub>/g)].reduce((sum, match) => sum + clean(match[1]).length, 0);
+  return 7 * (clean(html).length - sub) + 5 * sub;
 }
 
 export function buildRefinementView(plot, {

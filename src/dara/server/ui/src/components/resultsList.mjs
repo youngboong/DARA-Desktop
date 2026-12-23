@@ -307,7 +307,7 @@ export function partitionSelected(selected = [], rowsById = new Map(), applies =
 /** Rows a bulk delete may remove: anything not queued or running. */
 export const deletable = entry => !isActive(entry);
 /** Failed rows that a retry with the same settings usually fixes. */
-export const retryable = entry => entry?.state === 'FIZZLED' && entry.error_summary?.temporary === true;
+export const retryable = entry => entry?.state === 'FIZZLED' && entry.error_summary?.temporary === true && !isIdentificationEntry(entry);
 /** Failed rows that require a setting change or rerun rather than a plain retry. */
 export const nonTransientFailure = entry => entry?.state === 'FIZZLED' && !retryable(entry);
 /** Count of ids not present in the currently shown `pageIds`. */
@@ -453,7 +453,7 @@ export function noFitHints(settings = {}, data = {}) {
 }
 
 /** Whether a results-list entry is an identification (search-match phases, no refinement). */
-export const isIdentificationEntry = entry => entry?.summary?.analysis_mode === 'identification';
+export const isIdentificationEntry = entry => entry?.analysis_mode === 'identification' || entry?.summary?.analysis_mode === 'identification';
 
 /**
  * Selected task ids for an action that needs a fit (table export): identification tasks among the

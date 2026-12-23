@@ -142,7 +142,7 @@ def run_expansion_loop(
                 key = _phase_set_key(search_tree, nid)
                 if key is not None:
                     if key in seen_phase_sets:
-                        search_tree.get_node(nid).data.status = "similar_structure"
+                        search_tree.get_node(nid).data.status = "duplicate_phase_set"
                         continue
                     seen_phase_sets.add(key)
                 to_be_submitted.append(nid)

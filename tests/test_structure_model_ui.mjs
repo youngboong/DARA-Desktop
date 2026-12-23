@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  constraintComplete, constraintText, countParameters, isEmptyDraft, parameterText, refusalLine, structurePhases, structureRequest, structureResultRows,
+  constraintComplete, constraintText, countParameters, isEmptyDraft, parameterLabel, parameterText, refusalLine, sameStructureDraft, structurePhases, structureRequest, structureResultRows,
 } from '../src/dara/server/ui/src/components/structureModel.mjs';
 
 const sites = [
@@ -56,9 +56,37 @@ assert.deepEqual(structurePhases(undefined), []);
 console.log('structure model ui tests passed');
 
 {
-  const { parameterLabel } = await import('../src/dara/server/ui/src/components/structureModel.mjs');
   assert.equal(parameterLabel('occ0'), 'occupancy 1');
   assert.equal(parameterLabel('Ball'), 'B (all atoms)');
   assert.equal(parameterLabel('BFE'), 'B (Fe)');
+  assert.equal(parameterLabel('BFe'), 'B (Fe)');
   assert.equal(parameterLabel('BY'), 'B (Y)');
+  assert.equal(parameterLabel('By'), 'B (Y)');
+
+  // reset request
+  assert.deepEqual(structureRequest('version:2', 'YFeO3_62', { positions: [0], thermal: 'overall', occupancy: [] }, { reset: true }), {
+    base: 'version:2', origin: 'structure', structure: { phase: 'YFeO3_62', reset: true },
+  });
+
+  // sameStructureDraft ignores duplicate/unsorted positions and incomplete constraints
+  assert.equal(sameStructureDraft(
+    { positions: [2, 0, 2], thermal: 'overall', occupancy: [exchange, { kind: 'vacancy' }] },
+    { positions: [0, 2], thermal: 'overall', occupancy: [{ ...exchange, sites: [0, 1], elements: ['Y', 'Fe'] }] },
+  ), true);
+  assert.equal(sameStructureDraft(
+    { positions: [0], thermal: 'fixed', occupancy: [] },
+    { positions: [0], thermal: 'overall', occupancy: [] },
+  ), false);
+  assert.equal(sameStructureDraft(
+    { positions: [0, 2], thermal: 'fixed', occupancy: [] },
+    { positions: [0], thermal: 'fixed', occupancy: [] },
+  ), false);
+  assert.equal(sameStructureDraft(
+    { positions: [], thermal: 'fixed', occupancy: [exchange] },
+    { positions: [], thermal: 'fixed', occupancy: [{ kind: 'vacancy', site: 2, element: 'O' }] },
+  ), false);
+  assert.equal(sameStructureDraft(
+    { positions: [], thermal: 'fixed', occupancy: [] },
+    { positions: [], thermal: undefined, occupancy: [] },
+  ), true);
 }

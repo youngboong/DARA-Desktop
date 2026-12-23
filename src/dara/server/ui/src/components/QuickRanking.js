@@ -88,7 +88,7 @@ export function useQuickRanking(buildRequest) {
   const backgroundFor = useRef(null); // the pattern they were set on: another pattern ranks with the automatic background
   const preselect = useRef(null); // reference ids to select when the next ranking finishes (a reopened identification)
   const storedFormulas = useRef({}); // {id: formula} of a reopened identification's phases: names one that is not restored
-  const before = useRef(null); // {done, selected, theoretical} when a re-rank started: back on screen if it fails or is cancelled
+  const before = useRef(null); // {done, selected, theoretical, background, backgroundFor, onRestore} when a re-rank started: back on screen if it fails or is cancelled
 
   const setSelected = keys => {
     setSelectedKeys(keys);
@@ -115,6 +115,9 @@ export function useQuickRanking(buildRequest) {
     const kept = before.current;
     before.current = null;
     if (!kept?.done) return false;
+    background.current = kept.background ?? null;
+    backgroundFor.current = kept.backgroundFor ?? null;
+    kept.onRestore?.();
     setState({ status: 'done', ...kept.done, ...extra });
     setSelected(kept.selected);
     setTheoretical(kept.theoretical);
@@ -128,12 +131,29 @@ export function useQuickRanking(buildRequest) {
    * new ranking starts from its suggestion. A failed re-rank leaves the last ranking on screen with the
    * reason (`state.failure`, `retry` when trying again can help); a first ranking fails on its own screen.
    */
-  const start = async (includeTheoretical = theoretical, { keepSelection = false } = {}) => {
+  const start = async (includeTheoretical = theoretical, { keepSelection = false, onRestore = null, previousBackground = null } = {}) => {
     const sequence = ++run.current;
     // the ranking on screen (with the phases added to it)
     const shownDone = state.status === 'done' ? { key: state.key, data: state.data, range: state.range } : null;
     // only a re-rank of the ranking on screen falls back to it; a ranking of other inputs fails on its own screen
-    before.current = keepSelection ? before.current || { done: shownDone, selected: [...selected], theoretical } : null;
+    if (keepSelection) {
+      const prev = before.current;
+      before.current = prev
+        ? {
+            ...prev,
+            onRestore: onRestore ? () => { onRestore(); prev.onRestore?.(); } : prev.onRestore,
+          }
+        : {
+            done: shownDone,
+            selected: [...selected],
+            theoretical,
+            background: previousBackground ? previousBackground.value : background.current,
+            backgroundFor: previousBackground ? previousBackground.for : backgroundFor.current,
+            onRestore,
+          };
+    } else {
+      before.current = null;
+    }
     const failed = (text, retry, key = null) => {
       if (sequence !== run.current) return;
       job.current = null;
@@ -324,8 +344,13 @@ export function useQuickRanking(buildRequest) {
     },
     /** Ranks again with HighScore-style background settings ({method, granularity, bending_factor, anchors}). */
     rankWithBackground(settings) {
+      const prevBackground = background.current;
+      const prevBackgroundFor = backgroundFor.current;
       setBackground(settings);
-      start(theoretical, { keepSelection: true });
+      start(theoretical, {
+        keepSelection: true,
+        previousBackground: { value: prevBackground, for: prevBackgroundFor },
+      });
     },
     /**
      * `onRefine({referenceIds, formulas})` resolves to whether a refinement was submitted; `extra`
@@ -1310,6 +1335,7 @@ export default function QuickRankingWorkspace({
   const startPoints = () => {
     setPoints({ anchors: startingPoints(bgView), selected: null });
     setPointsPreview(null);
+    setZoom(previous => (Array.isArray(previous.y) ? { ...previous, y: null } : previous));
   };
   // Esc (`restoreFocus`) puts the keyboard back on the Background button.
   const closeBackground = React.useCallback(restoreFocus => {
@@ -1655,6 +1681,7 @@ export default function QuickRankingWorkspace({
     setShowBackground(view === 'measured');
     setShowResidual(view === 'residual');
     if (view !== 'measured') setBackgroundPreview(null);
+    setZoom(previous => (Array.isArray(previous.y) ? { ...previous, y: null } : previous));
   };
   const previewRow = peakPreview || focusedRow;
   const previewColor = previewRow && selected.includes(previewRow.key) ? colors[previewRow.key] : nextColor(colors);

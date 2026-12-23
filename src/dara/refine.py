@@ -277,8 +277,7 @@ def do_refinement(
     if refinement_params is None:
         refinement_params = {}
 
-    if pattern_path.suffix.lower() not in (".xy",):
-        pattern_path = convert_pattern_to_xy(pattern_path, working_dir)
+    pattern_path = convert_pattern_to_xy(pattern_path, working_dir)
 
     str_paths = []
     for phase_path in phases:

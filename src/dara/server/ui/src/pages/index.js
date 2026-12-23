@@ -1283,9 +1283,12 @@ function Submission() {
    */
   const identifyAll = async () => {
     let values;
+    const excludedRows = form.getFieldValue('excluded_ranges') || [];
     try {
       values = await form.validateFields(['instrument_profile', ...(grouped ? ['series_name'] : []), 'series_files', 'elements',
-        'precursor_formulas', synchrotron ? 'wavelength_sync_a' : 'wavelength_lab']);
+        'precursor_formulas', synchrotron ? 'wavelength_sync_a' : 'wavelength_lab',
+        'two_theta_min', 'two_theta_max',
+        ...excludedRows.flatMap((_, index) => [['excluded_ranges', index, 0], ['excluded_ranges', index, 1]])]);
     } catch (error) {
       focusFirstError(error);
       return;
@@ -1451,7 +1454,7 @@ function Submission() {
     if (values.standard_formula?.trim()) {
       formData.append('internal_standard', JSON.stringify({ formula: values.standard_formula.trim(), wt_percent: values.standard_wt }));
     }
-    formData.append('library_cif_ids', JSON.stringify(values.library_cif_ids || []));
+    if (referenceIds.current.length === 0) formData.append('library_cif_ids', JSON.stringify(values.library_cif_ids || []));
     if (referenceIds.current.length) formData.append('reference_ids', JSON.stringify(referenceIds.current));
     formData.append('candidate_prefilter', String(values.candidate_prefilter !== false));
     formData.append('screening_timeout_s', values.screening_timeout_s ?? 300);
@@ -1466,12 +1469,12 @@ function Submission() {
     } else {
       if (values.pattern_file) formData.append('pattern_file', uploadFile(values.pattern_file));
       if (cloneSource) formData.append('source_task_id', cloneSource.source_task_id);
-      formData.append('reuse_additional_cifs', values.reuse_additional_cifs !== false);
+      formData.append('reuse_additional_cifs', referenceIds.current.length ? false : values.reuse_additional_cifs !== false);
     }
     if (values.two_theta_min != null) formData.append('two_theta_min', values.two_theta_min);
     if (values.two_theta_max != null) formData.append('two_theta_max', values.two_theta_max);
     formData.append('excluded_ranges', JSON.stringify(completeRanges(values.excluded_ranges)));
-    (values.additional_phases || []).forEach(file => formData.append('additional_phases', uploadFile(file)));
+    if (referenceIds.current.length === 0) (values.additional_phases || []).forEach(file => formData.append('additional_phases', uploadFile(file)));
 
     setMsg(null);
     submitting.current = true;
@@ -1657,25 +1660,48 @@ function Submission() {
     form.setFieldsValue({ elements: text });
   };
   const updateChemistryFromQuick = ({ elements: nextElements = [], mustElements: nextMust = [], formulas: nextFormulas } = {}) => {
+    const prevElements = form.getFieldValue('elements');
+    const prevAutoElements = autoElements.current;
+    const prevRequired = [...requiredRef.current];
+    const hasFormulas = Array.isArray(nextFormulas);
+    const prevFormulas = hasFormulas ? form.getFieldValue('precursor_formulas') : undefined;
+    const prevAutoFormulas = autoFormulas.current;
+    const onRestore = () => {
+      form.setFieldsValue({
+        elements: prevElements,
+        ...(hasFormulas ? { precursor_formulas: prevFormulas } : {}),
+      });
+      autoElements.current = prevAutoElements;
+      autoFormulas.current = prevAutoFormulas;
+      setRequired(prevRequired);
+    };
     const addedRequired = nextMust.some(el => !requiredRef.current.includes(el));
     setPickedElements(nextElements);
     setRequired(keptRequired(nextMust, nextElements));
-    if (Array.isArray(nextFormulas)) {
+    if (hasFormulas) {
       const joined = nextFormulas.join(', ');
-      if (joined !== (form.getFieldValue('precursor_formulas') || '').trim()) autoFormulas.current = null;
+      if (joined !== (prevFormulas || '').trim()) autoFormulas.current = null;
       form.setFieldsValue({ precursor_formulas: joined });
     }
-    form.validateFields(['elements', ...(Array.isArray(nextFormulas) ? ['precursor_formulas'] : [])]).catch(() => {});
-    quick.start(undefined, { keepSelection: addedRequired ? 'ranked' : true });
+    form.validateFields(['elements', ...(hasFormulas ? ['precursor_formulas'] : [])]).catch(() => {});
+    quick.start(undefined, { keepSelection: addedRequired ? 'ranked' : true, onRestore });
   };
   const updateRangeFromQuick = ({ min = null, max = null, excluded = [] } = {}) => {
+    const prevRange = form.getFieldsValue(['two_theta_min', 'two_theta_max', 'excluded_ranges']);
+    const onRestore = () => {
+      form.setFieldsValue({
+        two_theta_min: prevRange.two_theta_min ?? null,
+        two_theta_max: prevRange.two_theta_max ?? null,
+        excluded_ranges: prevRange.excluded_ranges || [],
+      });
+    };
     form.setFieldsValue({
       two_theta_min: min ?? null,
       two_theta_max: max ?? null,
       excluded_ranges: excluded || [],
     });
     form.validateFields(['two_theta_min', 'two_theta_max']).catch(() => {});
-    quick.start(undefined, { keepSelection: true });
+    quick.start(undefined, { keepSelection: true, onRestore });
   };
   const addLibraryCifsFromQuick = async addedIds => {
     await library.reload?.();
@@ -1753,7 +1779,7 @@ function Submission() {
         : null;
   // Once a batch saved any file it is not sent again (a second series of the same files); change the files to start over.
   const batchSaved = Object.values(batch?.rows || {}).some(entry => entry.taskId != null);
-  const identifyReady = seriesCount >= 2 && !batch?.running && !batchSaved && !elementCheck.error && (hasChemistry || perFileChemistry);
+  const identifyReady = seriesCount >= 2 && !batch?.running && !batchSaved && !elementCheck.error && (hasChemistry || (perFileChemistry && !seriesRows.some(r => r.pending)));
   const msgAlert = msg ? <Alert message={msg} type="error" showIcon closable onClose={() => setMsg(null)} /> : null;
   const currentElementsKey = setKey(elementCheck.symbols);
   const otherRecent = recentElements.filter(set => setKey(set) !== currentElementsKey);
@@ -1822,7 +1848,7 @@ function Submission() {
       {/* The workspace replaces the setup on screen; the form stays mounted with its file and values. */}
       {quick.shown ? <QuickRankingWorkspace quick={quick} onRefine={refineRanked} onIdentify={saveIdentification} alert={msgAlert}
         mismatch={wavelengthWarning} onUseRecorded={useRecorded}
-        wavelength={synchrotron ? null : (watchedWavelengthLab || 'Cu')}
+        wavelength={synchrotron ? (Number(watchedWavelengthSync) || null) : (watchedWavelengthLab || 'Cu')}
         elements={usedElements}
         mustElements={mustElements}
         formulas={splitList(watchedPrecursors)}

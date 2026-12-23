@@ -75,7 +75,7 @@ def test_do_refinement_forwards_bgmn_timeout(monkeypatch, tmp_path):
     monkeypatch.setattr(refine, "cif2str", lambda path, *a, **k: tmp_path / "phase.str")
     monkeypatch.setattr(refine, "generate_control_file", lambda **kwargs: tmp_path / "x.sav")
     pattern = tmp_path / "p.xy"
-    pattern.write_text("10 1\n")
+    pattern.write_text("10 1\n11 2\n12 1\n")
     for timeout in (None, 42):
         with pytest.raises(_Sentinel):
             refine.do_refinement(pattern, [tmp_path / "A.cif"], working_dir=tmp_path / "w", bgmn_timeout=timeout)

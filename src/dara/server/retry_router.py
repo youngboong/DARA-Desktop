@@ -42,7 +42,11 @@ def _remedy_input(rerun: dict) -> dict:
 def remedy_settings(record: dict) -> dict | None:
     """Settings a retry of the stored task ``record`` reruns with (the input of
     ``failure_summary.effective_changes``), or ``None`` when no remedy applies (a selected-phase
-    refinement, or settings that cannot be read). Pass them to ``summarize_failure``."""
+    refinement, an identification task, or settings that cannot be read). Pass them to ``summarize_failure``."""
+    from dara.server.identification_router import is_identification
+
+    if is_identification(record):
+        return None
     try:
         kwargs = deepcopy((record.get("job") or {}).get("function_kwargs") or {})
         if _is_selected_phase(record, kwargs):

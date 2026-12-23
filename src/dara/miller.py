@@ -99,7 +99,7 @@ def hkl_html(indices) -> str:
 
 def space_group_number(name: str) -> int:
     """Space group number of a reference name such as ``ZnO_186_(cod_9004178)-0`` (0 if none)."""
-    found = re.search(r"_(\d{1,3})_\(", str(name or ""))
+    found = re.search(r"_(\d{1,3})(?:_\(|$)", str(name or ""))
     return int(found.group(1)) if found else 0
 
 

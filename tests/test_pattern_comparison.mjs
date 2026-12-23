@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   MAX_LINE_PATTERNS, MAX_PATTERNS, OVERLAY_DASHES, applyRestyleVisibility, clipRange, comparisonCsv, comparisonTableOrder,
@@ -265,4 +266,13 @@ test('plotNavigationHelp adapts to wheelNeedsCtrl and dSpacing while preserving 
   const noD = plotNavigationHelp({ wheelNeedsCtrl: true, dSpacing: false });
   assert.match(noD, /Ctrl \+ mouse wheel/);
   assert.ok(!noD.includes('d-spacing'));
+});
+
+test('compare.js guards pair distinctness, angular bounds re-clipping, Stack swap boundary, Offset revision, and Map duplicate ticks', () => {
+  const src = readFileSync(new URL('../src/dara/server/ui/src/pages/compare.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('const pickOther = keep => next.find(pattern => pattern.task_id !== keep)?.task_id ?? null;'), 'removePattern picks a distinct surviving pair id');
+  assert.ok(src.includes('const nextBounds = measuredAngularBounds(next);') && src.includes('const clipped = clipRange(range, nextBounds);'), 'removePattern re-clips range to surviving bounds');
+  assert.ok(src.includes('if (stacked && rowA.inLine !== rowB.inLine) return false;'), 'Stack swaps cannot cross shown/hidden boundary');
+  assert.ok(src.includes('setOffset(value ?? 0); setViewRevision(previous => previous + 1);'), 'Stack Offset change bumps viewRevision');
+  assert.ok(src.includes("tickmode: 'array', tickvals, ticktext: rowLabels"), 'Map !linear uses unique numeric indices with explicit tick labels');
 });

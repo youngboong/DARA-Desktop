@@ -451,10 +451,11 @@ def fwhm_curve_from_standard(angles, intensities, standard, wavelength="Cu", exc
     calculated, height, _ = simulate_reflections(standard_cif(standard), wavelength_lines(wavelength)[0],
                                                  (float(x[0]) + _SNAP_DEG, float(x[-1]) - _SNAP_DEG))
     positions = []
-    for center in calculated[height >= _MIN_REL_INTENSITY * height.max() / 100]:
-        near = np.flatnonzero(np.abs(x - center) <= _SNAP_DEG)
-        if near.size:
-            positions.append(float(x[near[np.argmax(net[near])]]))
+    if height.size:
+        for center in calculated[height >= _MIN_REL_INTENSITY * height.max() / 100]:
+            near = np.flatnonzero(np.abs(x - center) <= _SNAP_DEG)
+            if near.size:
+                positions.append(float(x[near[np.argmax(net[near])]]))
     fits = fit_peak_profiles(x, y, background, positions, wavelength, excluded_ranges)
     points = sorted({(round(f["two_theta_fit"], 4), f["fwhm_deg"], f["fwhm_esd_deg"]) for f in fits
                      if f["fit_note"] is None and f["fwhm_esd_deg"] > 0})

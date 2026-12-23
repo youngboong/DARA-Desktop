@@ -120,6 +120,9 @@ class QuickBackground(BaseModel):
 
     degree: int | None = Field(default=None, ge=2, le=20)
     excluded_ranges: list[list[float]] | None = None
+    wmin: float | None = Field(default=None, ge=0, le=180)
+    wmax: float | None = Field(default=None, ge=0, le=180)
+    replace_excluded_ranges: bool = False
     # ``[[two_theta, y], ...]``: a user-defined curve (``null`` drops it); see dara.background_curve.
     anchors: list[list[float]] | None = None
     interpolation: Literal["pchip"] = background_curve.INTERPOLATION
@@ -136,6 +139,8 @@ class QuickBackground(BaseModel):
     def _one_model(self):
         if self.anchors is not None and self.degree is not None:
             raise ValueError("Use either background polynomial terms or anchor points, not both.")
+        if self.wmin is not None and self.wmax is not None and self.wmin >= self.wmax:
+            raise ValueError("wmin must be less than wmax.")
         return self
 
     @field_validator("excluded_ranges")
@@ -975,8 +980,9 @@ def merge_background(base_params: dict | None, background: QuickBackground | Non
     ``degree`` replaces ``background_degree`` (``None`` after an explicit ``null`` returns to
     BGMN's automatic choice) and drops a user-defined curve; ``anchors`` replace the curve
     (``background_anchors``, ``None`` drops it) and the polynomial degree. A request without
-    either keeps the base's background, curve included. ``excluded_ranges`` are *added* to the
-    ranges already excluded.
+    either keeps the base's background, curve included. ``wmin``/``wmax`` update or drop the
+    range limits when supplied. ``excluded_ranges`` are *added* unless
+    ``replace_excluded_ranges`` is True (in which case they replace, or clear when empty/None).
     """
     params = deepcopy(base_params or {})
     if background is None:
@@ -993,10 +999,41 @@ def merge_background(base_params: dict | None, background: QuickBackground | Non
         if background.anchors is not None:
             params.pop("background_degree", None)
             params["background_anchors"] = deepcopy(background.anchors)
-    if background.excluded_ranges:
+    if "wmin" in given:
+        if background.wmin is None:
+            params.pop("wmin", None)
+        else:
+            params["wmin"] = float(background.wmin)
+    if "wmax" in given:
+        if background.wmax is None:
+            params.pop("wmax", None)
+        else:
+            params["wmax"] = float(background.wmax)
+    if background.replace_excluded_ranges:
+        if background.excluded_ranges:
+            params["excluded_ranges"] = normalize_excluded_ranges(background.excluded_ranges)
+        else:
+            params.pop("excluded_ranges", None)
+    elif background.excluded_ranges:
         params["excluded_ranges"] = normalize_excluded_ranges(
             list(params.get("excluded_ranges") or []) + background.excluded_ranges
         )
+    if "anchors" not in given and params.get("background_anchors"):
+        lo = params.get("wmin")
+        hi = params.get("wmax")
+        excluded = params.get("excluded_ranges") or []
+        kept = [
+            pt for pt in params["background_anchors"]
+            if (lo is None or float(pt[0]) >= float(lo) - 1e-3)
+            and (hi is None or float(pt[0]) <= float(hi) + 1e-3)
+            and not any(low < float(pt[0]) < high for low, high in excluded)
+        ]
+        if len(kept) < background_curve.MIN_ANCHORS:
+            raise QuickRefineError(
+                f"Fewer than {background_curve.MIN_ANCHORS} background anchor points remain inside "
+                "the updated analysis range; redraw or clear the background curve."
+            )
+        params["background_anchors"] = kept
     return params
 
 
@@ -1166,6 +1203,8 @@ def is_fast(request: QuickRefineRequest) -> bool:
     """Whether to run the quick check (base phases fixed, short iteration cap)."""
     if request.refine_mode == "full":
         return False
+    if request.controls or request.background or request.le_bail:
+        return False
     if request.refine_mode == "fast":
         return bool(request.phases) and not request.remove
     return request.origin in FAST_ORIGINS and bool(request.phases) and not request.remove
@@ -1324,7 +1363,10 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
         else (getattr(document, "search_kwargs", None) or {}).get("refinement_params")
     )
     refinement_params = merge_background(base_params, request.background)
-    if request.background and request.background.excluded_ranges:
+    if request.background and (
+        {"wmin", "wmax", "excluded_ranges"} & request.background.model_fields_set
+        or request.background.replace_excluded_ranges
+    ):
         validate_analysis_range(
             np.asarray(document.xrd_data.angles, dtype=float),
             refinement_params.get("wmin"), refinement_params.get("wmax"),
@@ -1337,11 +1379,34 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
     uploaded = sorted(set(inherited_uploaded) | set(plan.library_stems))
     pattern_path = _ensure_pattern(document, task_dir)
     identity_paths = [Path(f"{stem}.cif") for stem in plan.stems]  # only the stems matter here
+    base_phase_params = deepcopy((base_version or {}).get("phase_params")) if base_version else None
+    base_overrides = deepcopy((base_version or {}).get("overrides")) if base_version else None
+    if request.controls is not None and base_version is not None:
+        orig_params = getattr(document, "final_refinement_params", None) or {}
+        orig_overrides = function_kwargs.get("final_refinement_overrides") or {}
+        control_keys = {
+            "lattice": ("lattice_range",),
+            "orientation": ("gewicht",),
+            "peak_width": ("k1", "k2", "b1"),
+        }
+        for field_name, keys in control_keys.items():
+            if field_name in request.controls.model_fields_set and getattr(request.controls, field_name) == "inherit":
+                for param_key in keys:
+                    if base_phase_params is not None:
+                        if param_key in orig_params:
+                            base_phase_params[param_key] = deepcopy(orig_params[param_key])
+                        else:
+                            base_phase_params.pop(param_key, None)
+                    if base_overrides is not None:
+                        if param_key in orig_overrides:
+                            base_overrides[param_key] = deepcopy(orig_overrides[param_key])
+                        else:
+                            base_overrides.pop(param_key, None)
     spec = build_final_refinement_spec(
         document, function_kwargs, identity_paths,
         controls=request.controls,
-        phase_params=(base_version or {}).get("phase_params") if base_version else None,
-        overrides=(base_version or {}).get("overrides") if base_version else None,
+        phase_params=base_phase_params,
+        overrides=base_overrides,
         extra_additional_stems=uploaded,
         refinement_params=refinement_params,
     )
@@ -1430,6 +1495,17 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
         if stem not in refs_before
     ]
     effective_final = {stem: effective[stem] for stem in plan.stems}
+    base_controls = (base_version or {}).get("controls")
+    if request.controls:
+        merged_controls = dict(base_controls) if isinstance(base_controls, dict) else {}
+        dumped_controls = request.controls.model_dump()
+        for field_name in request.controls.model_fields_set:
+            merged_controls[field_name] = dumped_controls[field_name]
+        for field_name, value in dumped_controls.items():
+            merged_controls.setdefault(field_name, value)
+        controls_out = merged_controls
+    else:
+        controls_out = base_controls
     record_out = {
         "job_id": job.job_id,
         "label": record_label(request, base_version),
@@ -1437,10 +1513,8 @@ def _run_job(job: QuickJob, record: dict, raw: dict | None, base_version: dict |
         "phases": plan.stems,
         "cifs": new_cifs,
         "uploaded_stems": uploaded,
-        # The run inherits the base's controls when the request has none; record them too.
-        "controls": (
-            request.controls.model_dump() if request.controls else (base_version or {}).get("controls")
-        ),
+        # The run inherits the base's controls when the request has none; merge unset fields too.
+        "controls": controls_out,
         "background": background_record(request, base_version, refinement_params, result),
         "phase_params": versions.encode_json(spec.phase_params),
         "overrides": versions.encode_json(_spec_overrides(spec)),
@@ -1507,6 +1581,15 @@ def background_record(request: QuickRefineRequest, base_version: dict | None,
     """
     anchors = refinement_params.get("background_anchors")
     excluded = refinement_params.get("excluded_ranges") or []
+    base_bg = (base_version or {}).get("background") if isinstance((base_version or {}).get("background"), dict) else {}
+    given = request.background.model_fields_set if request.background is not None else set()
+    range_fields = {}
+    for key in ("wmin", "wmax"):
+        if key in given:
+            if refinement_params.get(key) is not None:
+                range_fields[key] = refinement_params[key]
+        elif key in base_bg and refinement_params.get(key) is not None:
+            range_fields[key] = refinement_params[key]
     if anchors is not None:
         from dara.export.pattern_data import measured_frame
 
@@ -1515,10 +1598,10 @@ def background_record(request: QuickRefineRequest, base_version: dict | None,
             background_curve.fitted_scale(data.x, measured_frame(data)[2], anchors)
             if data is not None else (None, None)
         )
-        return {"degree": None, "excluded_ranges": excluded,
+        return {"degree": None, "excluded_ranges": excluded, **range_fields,
                 **background_curve.record(anchors, scale, constant)}
     if request.background:
-        return {"degree": refinement_params.get("background_degree"), "excluded_ranges": excluded}
+        return {"degree": refinement_params.get("background_degree"), "excluded_ranges": excluded, **range_fields}
     return (base_version or {}).get("background")
 
 

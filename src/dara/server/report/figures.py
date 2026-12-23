@@ -132,7 +132,7 @@ def _default_label(name: str) -> str:
     try:
         from dara.plot import COMMON_PHASE_NAMES, display_formula_of, hydroxide, spacegroup_mathtext, spacegroup_symbol
 
-        match = re.match(r"^(.+?)_(\d+)_\(", str(name))
+        match = re.match(r"^(.+?)_(\d+)(?:_\(|$)", str(name))
         if not match:
             return str(name).replace("$", r"\$")
         formula, group = match.groups()
@@ -159,7 +159,7 @@ def _default_plain_label(name: str) -> str:
     try:
         from dara.plot import COMMON_PHASE_NAMES, display_formula_of, hydroxide, spacegroup_symbol, spacegroup_tokens
 
-        match = re.match(r"^(.+?)_(\d+)_\(", str(name))
+        match = re.match(r"^(.+?)_(\d+)(?:_\(|$)", str(name))
         if not match:
             return str(name)
         formula, group = match.groups()
@@ -178,15 +178,33 @@ def _default_plain_label(name: str) -> str:
 
 def _custom_mathtext(text: str) -> str:
     """Escape ``$`` and convert ``_{...}``, ``^{...}``, ``_123`` tokens into Matplotlib mathtext."""
+    from matplotlib.mathtext import MathTextParser
+
     raw = str(text or "")[:160].replace("$", r"\$")
+    parser = MathTextParser("path")
+
+    def _escape_script(inner: str) -> str:
+        return (
+            inner.replace("\\", r"\\")
+            .replace("{", r"\{")
+            .replace("}", r"\}")
+            .replace("%", r"\%")
+            .replace("#", r"\#")
+        )
 
     def _sub(match: re.Match) -> str:
         tok = match.group(1)
         if tok.startswith("_"):
             inner = tok[2:-1] if tok.startswith("_{") else tok[1:]
-            return r"$\mathregular{_{%s}}$" % inner
-        inner = tok[2:-1]
-        return r"$\mathregular{^{%s}}$" % inner
+            candidate = r"$\mathregular{_{%s}}$" % _escape_script(inner)
+        else:
+            inner = tok[2:-1]
+            candidate = r"$\mathregular{^{%s}}$" % _escape_script(inner)
+        try:
+            parser.parse(candidate)
+        except ValueError:
+            return tok
+        return candidate
 
     return _CUSTOM_SCRIPT_RE.sub(_sub, raw)
 
@@ -1152,8 +1170,9 @@ def pattern_figure(
                               color=colors[index]) for index in range(n_phases)]
             if legend_pos:
                 legend = ax.legend(handles, shown_phase_labels, loc="upper right",
-                                   bbox_to_anchor=legend_pos, borderaxespad=0.0,
-                                   fontsize=label_size, ncols=legend_cols, **LEGEND_STYLE)
+                                   bbox_to_anchor=legend_pos,
+                                   fontsize=label_size, ncols=legend_cols,
+                                   **{**LEGEND_STYLE, "borderaxespad": 0.0})
             else:
                 legend = ax.legend(handles, shown_phase_labels, loc="upper right", fontsize=label_size,
                                    ncols=legend_cols, **LEGEND_STYLE)

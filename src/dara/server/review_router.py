@@ -398,16 +398,24 @@ async def download_report_bundle(
     _refuse_quick_check(task, selection)
     html = await _render_report(task_id, task, document, selection, review, hkl is True)
     try:
+        from dara.plot import display_formulas_scope
+        from dara.server.display_formula import task_display_formulas
+
         refinement, meta = _resolve(document, selection, task)
-        figure_png = await asyncio.to_thread(
-            fit_figure,
-            refinement, fmt="png", dpi=300, width_mm=170,
-            excluded_ranges=(meta.get("refinement_params") or {}).get("excluded_ranges"),
-            counts_like=_counts_like(document), hkl_labels=hkl is True,
-            peaks="hkl" if hkl is True else "none",
-            annotations=task.get("annotations"),
-            radiation=figure_radiation(document),
-        )
+        formulas = task_display_formulas(document, task.get("uuid"))
+
+        def _render_bundle_figure() -> bytes:
+            with display_formulas_scope(formulas):
+                return fit_figure(
+                    refinement, fmt="png", dpi=300, width_mm=170,
+                    excluded_ranges=(meta.get("refinement_params") or {}).get("excluded_ranges"),
+                    counts_like=_counts_like(document), hkl_labels=hkl is True,
+                    peaks="hkl" if hkl is True else "none",
+                    annotations=task.get("annotations"),
+                    radiation=figure_radiation(document),
+                )
+
+        figure_png = await asyncio.to_thread(_render_bundle_figure)
     except Exception:  # noqa: BLE001 - the Word file is written without the figure
         figure_png = None
     pdf = await run_in_threadpool(html_to_pdf, html)
@@ -547,15 +555,21 @@ async def _render_task_figure(
     annotations = task.get("annotations")
     meta_out: dict | None = {} if with_meta else None
 
+    from dara.plot import display_formulas_scope
+    from dara.server.display_formula import task_display_formulas
+
+    formulas = task_display_formulas(document, task.get("uuid"))
+
     def _render() -> bytes:
-        return fit_figure(
-            refinement, fmt=fmt, dpi=dpi, width_mm=width_mm, excluded_ranges=excluded,
-            counts_like=counts_like, hkl_labels=hkl is True, annotations=annotations,
-            radiation=radiation,
-            peaks=peaks, names=names, bars=bars,
-            two_theta_min=lo, two_theta_max=hi,
-            custom=custom, meta_out=meta_out,
-        )
+        with display_formulas_scope(formulas):
+            return fit_figure(
+                refinement, fmt=fmt, dpi=dpi, width_mm=width_mm, excluded_ranges=excluded,
+                counts_like=counts_like, hkl_labels=hkl is True, annotations=annotations,
+                radiation=radiation,
+                peaks=peaks, names=names, bars=bars,
+                two_theta_min=lo, two_theta_max=hi,
+                custom=custom, meta_out=meta_out,
+            )
 
     try:
         content = await asyncio.to_thread(_render)

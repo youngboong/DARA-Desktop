@@ -38,6 +38,7 @@ export default function usePlotView(full = null) {
     setYRange(null);
     setRevision(value => value + 1);
   }, []);
+  const clearY = React.useCallback(() => setYRange(null), []);
   const onRelayout = React.useCallback(event => {
     const change = viewChangeFromRelayout(event, { full: fullRef.current });
     if ('xRange' in change) setXRange(change.xRange);
@@ -48,7 +49,7 @@ export default function usePlotView(full = null) {
   const xaxis = shownX ? { range: [...shownX], autorange: false } : { autorange: true };
   const yaxis = yRange ? { range: [Math.min(...yRange), Math.max(...yRange)], autorange: false } : { autorange: true };
   return {
-    xRange, yRange, full: fullRange, xaxis, yaxis, revision, reset, onRelayout,
+    xRange, yRange, full: fullRange, xaxis, yaxis, revision, reset, clearY, onRelayout,
     setXRange: x => { setXRange(x); setYRange(null); },
   };
 }

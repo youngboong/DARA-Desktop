@@ -7,7 +7,7 @@ import StatusTag from './StatusTag';
 import ChemicalFormula from './ChemicalFormula';
 import { displayFormula, failureText } from './versions.mjs';
 import {
-  constraintComplete, countParameters, isEmptyDraft, parameterLabel, parameterText, refusalLine, structurePhases, structureRequest, structureResultRows,
+  constraintComplete, countParameters, isEmptyDraft, parameterLabel, parameterText, refusalLine, sameStructureDraft, structurePhases, structureRequest, structureResultRows,
 } from './structureModel.mjs';
 
 const { Text } = Typography;
@@ -77,12 +77,28 @@ function ConstraintRow({ item, sites, onChange, onRemove }) {
 // A Le Bail phase has free reflection intensities: there is no structure model to refine.
 const LE_BAIL_REFUSAL = { code: 'le_bail', message: 'Le Bail phase has no structure model; switch to Rietveld first.' };
 
+const draftFromModel = model => (model ? {
+  positions: [...(model.positions || [])],
+  thermal: model.thermal || 'fixed',
+  occupancy: (model.occupancy || []).map(item => ({
+    ...item,
+    ...(Array.isArray(item.sites) ? { sites: [...item.sites] } : {}),
+    ...(Array.isArray(item.elements) ? { elements: [...item.elements] } : {}),
+  })),
+} : EMPTY);
+
 export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase, open, onClose, busy, onSubmit, leBail = [], inline = false }) {
   const [info, setInfo] = React.useState({});
   const [loading, setLoading] = React.useState(false);
   const [phase, setPhase] = React.useState(null);
   const [draft, setDraft] = React.useState(EMPTY);
   const phasesKey = phases.join('|');
+
+  React.useEffect(() => {
+    setPhase(null);
+    setDraft(EMPTY);
+    setInfo({});
+  }, [taskId, sel]);
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -102,34 +118,47 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, taskId, sel, phasesKey, leBail.join('|')]);
 
-  // The first eligible phase is preselected; a phase that is gone from the list is dropped.
+  // The first eligible phase is preselected; an ineligible or removed phase is dropped.
   React.useEffect(() => {
     if (loading) return;
-    if (!phase || !phases.includes(phase)) {
-      setPhase(phases.find(name => info[name]?.eligible) || null);
-      setDraft(EMPTY);
+    const ineligible = phase && info[phase] && !info[phase].eligible;
+    if (!phase || !phases.includes(phase) || ineligible) {
+      const next = phases.find(name => info[name]?.eligible) || null;
+      setPhase(next);
+      setDraft(next ? draftFromModel(info[next]?.current_model) : EMPTY);
     }
   }, [loading, info, phase, phasesKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const current = phase ? info[phase] : null;
+  const currentModelKey = JSON.stringify(current?.current_model || null);
+  React.useEffect(() => {
+    if (loading || !phase || !info[phase]?.eligible) return;
+    setDraft(draftFromModel(info[phase]?.current_model));
+  }, [loading, phase, currentModelKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const sites = current?.sites || [];
   const maxParameters = current?.max_parameters;
   const count = countParameters(draft, sites);
   const tooMany = Number.isFinite(maxParameters) && count > maxParameters;
   const incomplete = draft.occupancy.some(item => !constraintComplete(item));
+  const initialDraft = draftFromModel(current?.current_model);
+  const hasCurrent = !isEmptyDraft(initialDraft);
+  const changed = !sameStructureDraft(draft, initialDraft);
+  const isReset = hasCurrent && isEmptyDraft(draft);
   const tooManyRefusal = tooMany ? { code: 'too_many_parameters', message: `Parameter limit exceeded: ${count} / ${maxParameters}.` } : null;
   const blocked = !current ? 'Select a phase.'
     : !current.eligible ? refusalLine(current.refusals?.[0])
-      : isEmptyDraft(draft) ? 'Select positions, thermal model, or occupancy constraint.'
-        : incomplete ? 'Complete or remove incomplete occupancy constraints.'
-          : tooMany ? refusalLine(tooManyRefusal)
-            : busy ? 'Refinement already running.' : null;
+      : incomplete ? 'Complete or remove incomplete occupancy constraints.'
+        : !hasCurrent && isEmptyDraft(draft) ? 'Select positions, thermal model, or occupancy constraint.'
+          : !changed && hasCurrent ? 'No changes to refine.'
+            : !isReset && tooMany ? refusalLine(tooManyRefusal)
+              : busy ? 'Refinement already running.' : null;
 
   const setPositions = (index, checked) => setDraft(previous => ({
     ...previous, positions: checked ? [...previous.positions, index] : previous.positions.filter(item => item !== index),
   }));
   const run = () => {
-    onSubmit(structureRequest(sel, phase, draft));
+    onSubmit(structureRequest(sel, phase, draft, { reset: isReset }));
     onClose();
   };
 
@@ -151,7 +180,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
   const body = <>
     <Typography.Title level={5} style={{ marginTop: 0 }}>Phase</Typography.Title>
     {loading ? <Spin size="small" /> : <Select aria-label="Phase to refine" style={{ width: '100%', marginBottom: 12 }} value={phase} placeholder="Choose a phase"
-      onChange={value => { setPhase(value); setDraft(EMPTY); }}
+      onChange={value => { setPhase(value); setDraft(draftFromModel(info[value]?.current_model)); }}
       options={phases.map(name => {
         const refusal = info[name]?.eligible ? null : info[name]?.refusals?.[0];
         return {
@@ -196,7 +225,7 @@ export default function StructureRefineDrawer({ taskId, sel, phases, renderPhase
           </Tooltip>
           <StatusTag kind="indicative" tooltip="Indicative parameters from laboratory powder XRD." style={{ marginInlineStart: 0 }} />
         </Space>
-        {blocked && !isEmptyDraft(draft) && !tooMany ? <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>{blocked}</Text> : null}
+        {blocked && !(isEmptyDraft(draft) && !hasCurrent) && !tooMany ? <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>{blocked}</Text> : null}
       </div>
     </> : null}
   </>;

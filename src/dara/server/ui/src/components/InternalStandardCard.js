@@ -58,7 +58,8 @@ function StandardEditor({ taskId, spec, candidates, fittedPhases = [], open, onC
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
       <div>
         <label htmlFor="dara-standard-formula" style={{ display: 'block', marginBottom: 4 }}>Formula of the standard</label>
-        <AutoComplete id="dara-standard-formula" style={{ width: '100%' }} placeholder="Si" value={formula} onChange={setFormula}
+        <AutoComplete id="dara-standard-formula" style={{ width: '100%' }} placeholder="Si" value={formula}
+          onChange={value => { if (value !== formula) setPhase(undefined); setFormula(value); }}
           status={formulaIssue ? 'error' : undefined}
           onKeyDown={event => { if (event.key === 'Escape' && event.target.value) event.preventDefault(); }}
           options={formulaOptions} />

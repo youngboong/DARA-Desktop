@@ -92,6 +92,7 @@ class SearchNodeData(BaseModel):
         "running",
         "expanded",
         "similar_structure",
+        "duplicate_phase_set",
         "low_weight_fraction",
         "stopped",
     ] = "pending"

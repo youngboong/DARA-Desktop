@@ -159,6 +159,7 @@ async def submit_series(
     candidate_prefilter: Annotated[Optional[bool], Form()] = None,
     screening_timeout_s: Annotated[Optional[float], Form()] = None,
     max_analysis_minutes: Annotated[Optional[float], Form()] = None,
+    internal_standard: Annotated[str, Form()] = "",
     phase_set_task_id: Annotated[Optional[int], Form()] = None,
     per_file_chemistry: Annotated[bool, Form()] = False,
     grouped: Annotated[bool, Form()] = True,
@@ -232,6 +233,7 @@ async def submit_series(
             "candidate_prefilter": candidate_prefilter,
             "screening_timeout_s": screening_timeout_s,
             "max_analysis_minutes": max_analysis_minutes,
+            "internal_standard": internal_standard,
             "external_id": external_id,
             "target_phase": target_phase,
             "target_purity_pct": target_purity_pct,
@@ -313,7 +315,7 @@ async def submit_series(
 
 # --- listing -------------------------------------------------------------------------
 
-_LIST_PROPERTIES = ["index", "status", "submitted_time", "job.metadata.series", "job.name"]
+_LIST_PROPERTIES = ["index", "status", "submitted_time", "job.metadata", "job.name"]
 _DETAIL_PROPERTIES = [
     "index", "uuid", "status", "submitted_time", "start_time", "end_time", "summary",
     "job.metadata", "job.name", "user", "review.selection", "error",
@@ -358,17 +360,24 @@ def _unit_of(variables) -> str | None:
 @router.get("/series")
 async def list_series():
     """Series overview, newest first."""
+    from dara.server.identification_router import is_identification
+
     groups: dict[str, dict] = {}
     for record in _query_series(_LIST_PROPERTIES):
         series = _series_of(record)
         group = groups.setdefault(
             series["id"],
             {"series_id": series["id"], "name": series.get("name") or "", "times": [], "n_tasks": 0,
-             "n_completed": 0, "n_failed": 0, "variables": []},
+             "n_completed": 0, "n_failed": 0, "n_fizzled": 0, "n_cancelled": 0, "variables": [],
+             "is_identification": False},
         )
         group["n_tasks"] += 1
-        group["n_completed"] += record.get("status") == "COMPLETED"
-        group["n_failed"] += record.get("status") in {"FIZZLED", "CANCELLED"}
+        status = record.get("status")
+        group["n_completed"] += status == "COMPLETED"
+        group["n_fizzled"] += status == "FIZZLED"
+        group["n_cancelled"] += status == "CANCELLED"
+        group["n_failed"] += status in {"FIZZLED", "CANCELLED"}
+        group["is_identification"] = group["is_identification"] or is_identification(record)
         group["variables"].append(series.get("variable"))
         if record.get("submitted_time") is not None:
             group["times"].append(record["submitted_time"])
@@ -384,7 +393,10 @@ async def list_series():
                 "n_tasks": group["n_tasks"],
                 "n_completed": group["n_completed"],
                 "n_failed": group["n_failed"],
+                "n_fizzled": group["n_fizzled"],
+                "n_cancelled": group["n_cancelled"],
                 "unit": _unit_of(group["variables"]),
+                "analysis_mode": "identification" if group["is_identification"] else None,
             },
         ))
     items.sort(key=lambda pair: (_sort_time(pair[0]), pair[1]["series_id"]), reverse=True)
@@ -515,10 +527,17 @@ async def cancel_series(series_id: str):
 @router.post("/series/{series_id}/retry")
 async def retry_series(series_id: str, request: SeriesRetryRequest | None = None):
     """Reset failed (and optionally cancelled) series members in-place back to READY."""
+    from dara.server.identification_router import is_identification
+
     request = request or SeriesRetryRequest()
-    light = _query_series(["index", "uuid", "status", "job.metadata.series"], series_id)
+    light = _query_series(["index", "uuid", "status", "job.metadata"], series_id)
     if not light:
         raise HTTPException(status_code=404, detail="Series not found")
+    if any(is_identification(record) for record in light):
+        raise HTTPException(
+            status_code=409,
+            detail="Identification series cannot be retried on the Rietveld queue; rerun from Submit.",
+        )
     light.sort(key=lambda record: (_series_of(record).get("order", 0), record["index"]))
 
     statuses = {"FIZZLED", "CANCELLED"} if request.include_cancelled else {"FIZZLED"}
@@ -655,7 +674,7 @@ async def _series_figure_data(series_id: str) -> dict:
             weights = {}
         file_name = (record.get("job") or {}).get("name") or f"Task {record['index']}"
         sample = list_row(record, _refreshed_summary(record)).get("sample")
-        tasks.append({"task_id": record["index"], "sample": sample, "stem": Path(str(file_name)).stem,
+        tasks.append({"task_id": record["index"], "task_uuid": record.get("uuid"), "sample": sample, "stem": Path(str(file_name)).stem,
                       "variable": _variable_text(_series_of(record).get("variable")),
                       "document": document, "refinement": refinement})
         phase_lists.append((record["index"], names, weights))
@@ -847,8 +866,18 @@ async def _render_series_figure(
             )
 
     meta_out: dict | None = {} if with_meta else None
+    from dara.plot import display_formulas_scope
+    from dara.server.display_formula import task_display_formulas
+
+    merged_display_formulas: dict[str, str] = {}
+    for item in chosen:
+        merged_display_formulas.update(task_display_formulas(item["document"], item.get("task_uuid")))
 
     def render() -> bytes:
+        with display_formulas_scope(merged_display_formulas):
+            return _render_inner()
+
+    def _render_inner() -> bytes:
         low, high = window if window is not None else (data_low, data_high)
         strips = []
         refl_meta: list[dict] = []

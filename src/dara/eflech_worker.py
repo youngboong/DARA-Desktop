@@ -109,7 +109,14 @@ class EflechWorker:
             all_wmin2 = [float(wmin) for wmin in all_wmin2]
             all_wmax2 = [float(wmax) for wmax in all_wmax2]
 
-            two_theta_range = xy_content[-1, 0] - xy_content[0, 0]
+            xy_for_teil = xy_content
+            if wmin is not None:
+                xy_for_teil = xy_for_teil[xy_for_teil[:, 0] >= wmin]
+            if wmax is not None:
+                xy_for_teil = xy_for_teil[xy_for_teil[:, 0] <= wmax]
+            if len(xy_for_teil) < 2:
+                xy_for_teil = xy_content
+            two_theta_range = xy_for_teil[-1, 0] - xy_for_teil[0, 0]
 
             # if teil cannot find a good split of the pattern, we will try to split it manually
             if self._teil_ranges_need_patch(
@@ -118,7 +125,7 @@ class EflechWorker:
                 warnings.warn(
                     "teil cannot find a good split of the pattern. Trying to split it with dara-teil."
                 )
-                self.patch_control_file_after_teil(control_file_path, ru, xy_content)
+                self.patch_control_file_after_teil(control_file_path, ru, xy_for_teil)
 
             self.run_eflech(
                 control_file_path,
@@ -377,11 +384,13 @@ class EflechWorker:
         """
         baseline_fitter = pb.Baseline(xy_content[:, 0])
 
-        bkg = baseline_fitter.penalized_poly(xy_content[:, 1], poly_order=ru)[0]
+        poly_order = min(ru, max(1, len(xy_content) - 2))
+        bkg = baseline_fitter.penalized_poly(xy_content[:, 1], poly_order=poly_order)[0]
 
         # use the negative residuals as an approximation of the background std
         residuals = xy_content[:, 1] - bkg
-        bkg_std = residuals[residuals < 0].std()
+        neg_residuals = residuals[residuals < 0]
+        bkg_std = neg_residuals.std() if neg_residuals.size > 0 else 0.0
 
         # allow a two sigma std (assuming the noise is normally distributed)
         bkg_area = np.arange(len(xy_content))[residuals < bkg_std * 2]

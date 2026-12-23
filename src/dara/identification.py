@@ -320,10 +320,13 @@ def identify(angles, intensities, cifs, sources, *, wavelength="Cu", wmin=None, 
                             spacegroup=_spacegroup_of(name), path=qr.reference_path(source),
                             sticks=_merge_reflections(two_theta[ok], intensity[ok], d[ok], qr.CONFIG.merge_deg))
         result = qr._score(ctx, cand)
-        if result is None or result["model"] is None:
+        if result is None:
             raise ValueError(f"{name} has too few strong reflections in the analysis range to be matched.")
         candidates.append(cand)
-        scale, shift, amplitude = result["scale"], result["shift"], result["amplitude"]
+        if result["model"] is None:
+            scale, shift, amplitude = 1.0, 0.0, 0.0
+        else:
+            scale, shift, amplitude = result["scale"], result["shift"], result["amplitude"]
         # shortcut: multiplicity counts the reciprocal points of a d with the strongest |F|² (rir.reflection_lines);
         # an accidental equal-|F|² coincidence counts with it. Use the space-group operations if exact m matters.
         lines = reflection_lines(structure, lam1, two_theta_max=min(179.0, hi + 5.0), merge_deg=REFLECTION_MERGE_DEG)

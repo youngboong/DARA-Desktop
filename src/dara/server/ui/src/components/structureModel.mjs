@@ -56,8 +56,42 @@ export function constraintText(item, sites = []) {
   return `${item.element} vacancy on ${label(item.site)}`;
 }
 
+const normalizeOccupancy = list => (list || [])
+  .filter(constraintComplete)
+  .map(item => {
+    const copy = { kind: item.kind };
+    for (const name of KIND_FIELDS[item.kind]) {
+      const value = item[name];
+      copy[name] = Array.isArray(value) ? [...value] : value;
+    }
+    return copy;
+  });
+
+function sameConstraint(a, b) {
+  if (a.kind !== b.kind) return false;
+  return KIND_FIELDS[a.kind].every(name => {
+    const x = a[name];
+    const y = b[name];
+    if (Array.isArray(x) && Array.isArray(y)) return x.length === y.length && x.every((v, i) => v === y[i]);
+    return x === y;
+  });
+}
+
+/** True when two structure drafts describe the same positions, thermal model and complete occupancy constraints. */
+export function sameStructureDraft(a, b) {
+  const posA = [...new Set(a?.positions || [])].sort((x, y) => x - y);
+  const posB = [...new Set(b?.positions || [])].sort((x, y) => x - y);
+  if (posA.length !== posB.length || posA.some((v, i) => v !== posB[i])) return false;
+  if ((a?.thermal || 'fixed') !== (b?.thermal || 'fixed')) return false;
+  const occA = normalizeOccupancy(a?.occupancy);
+  const occB = normalizeOccupancy(b?.occupancy);
+  if (occA.length !== occB.length) return false;
+  return occA.every((item, i) => sameConstraint(item, occB[i]));
+}
+
 /** Request body for POST /task/{id}/quick-refine (`origin: "structure"`); the server names the version. */
-export function structureRequest(base, phase, draft) {
+export function structureRequest(base, phase, draft, { reset = false } = {}) {
+  if (reset) return { base, origin: 'structure', structure: { phase, reset: true } };
   return {
     base,
     origin: 'structure',
@@ -138,7 +172,7 @@ export function parameterLabel(name) {
   const occupancy = /^occ(\d+)$/.exec(name);
   if (occupancy) return `occupancy ${Number(occupancy[1]) + 1}`;
   if (name === 'Ball') return 'B (all atoms)';
-  const element = /^B([A-Z]{1,2})$/.exec(name);
-  if (element) return `B (${element[1][0]}${element[1].slice(1).toLowerCase()})`;
+  const element = /^B([A-Za-z]{1,2})$/.exec(name);
+  if (element) return `B (${element[1][0].toUpperCase()}${element[1].slice(1).toLowerCase()})`;
   return name;
 }

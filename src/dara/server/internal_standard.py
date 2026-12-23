@@ -66,9 +66,11 @@ def quantify(phases: list[dict], spec: dict) -> dict:
     }
 
     target = _reduced(spec["formula"])
-    matches = [p for p in phases if target is not None and _reduced(p.get("formula")) == target]
+    formula_matches = [p for p in phases if target is not None and _reduced(p.get("formula")) == target]
+    matches = formula_matches
     if spec.get("phase"):
-        matches = [p for p in matches if p.get("name") == spec["phase"]]
+        exact = [p for p in formula_matches if p.get("name") == spec["phase"]]
+        matches = exact if exact else formula_matches
     if len(matches) > 1:
         result["status"] = "ambiguous_standard"
         result["message"] = (

@@ -42,7 +42,7 @@ const matchesQuery = (item, query) => {
     .some(field => String(field || '').toLowerCase().includes(q));
 };
 
-function LibraryManager({ library, open, onClose, onAdded }) {
+function LibraryManager({ library, open, onClose, onAdded, onDeleted = null }) {
   const noteField = React.useRef(null);
   useOpenFocus(open, noteField); // the dialog opens on its first field
   const [note, setNote] = React.useState('');
@@ -96,6 +96,7 @@ function LibraryManager({ library, open, onClose, onAdded }) {
       return;
     }
     // Deleted on the server; a follow-up UI problem must not look like a failed delete.
+    onDeleted?.(id);
     try {
       await library.reload();
     } catch (e) {
@@ -142,7 +143,25 @@ export function ReferenceLibraryField({ library, onAdded = null }) {
   const [managing, setManaging] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
   const form = Form.useFormInstance();
+  const pruneMissing = React.useCallback(nextItems => {
+    if (!form) return;
+    const current = form.getFieldValue('library_cif_ids');
+    if (!Array.isArray(current) || !current.length) return;
+    const valid = new Set((nextItems || []).map(item => item.id));
+    const kept = current.filter(id => valid.has(id));
+    if (kept.length !== current.length) form.setFieldsValue({ library_cif_ids: kept });
+  }, [form]);
+  React.useEffect(() => {
+    if (library.available) pruneMissing(library.items);
+  }, [library.available, library.items, pruneMissing]);
   if (!library.available) return null;
+
+  const removeSelected = id => {
+    if (!form) return;
+    const current = form.getFieldValue('library_cif_ids');
+    if (!Array.isArray(current) || !current.includes(id)) return;
+    form.setFieldsValue({ library_cif_ids: current.filter(item => item !== id) });
+  };
 
   const selectAdded = ids => {
     if (!ids?.length) return;
@@ -191,7 +210,7 @@ export function ReferenceLibraryField({ library, onAdded = null }) {
         <Button onClick={() => setManaging(true)}>Manage…</Button>
       </div>
     </Form.Item>
-    <LibraryManager library={library} open={managing} onClose={() => setManaging(false)} onAdded={selectAdded} />
+    <LibraryManager library={library} open={managing} onClose={() => setManaging(false)} onAdded={selectAdded} onDeleted={removeSelected} />
   </>;
 }
 

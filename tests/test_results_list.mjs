@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   adoptedLabel, adoptedRwp, apiQuery, backQuery, cancelRowOpen, chunks, clearable, clearedView, deletable, displayName, exportFilename,
-  fileRunCounts, filtersActive, formatDate, hasActiveRows, hiddenSelectedCount, mergeCsv, mergeUsers, middleSplit,
+  fileRunCounts, filtersActive, formatDate, hasActiveRows, hiddenSelectedCount, isIdentificationEntry, mergeCsv, mergeUsers, middleSplit,
   nonTransientFailure, openRowOnClick, opensRow, parseResultsView, partitionSelected, phaseAmounts, phasesTooltip,
   resultsSearch, retryable, rowStatusLine, runCountFor, verdictView, whoseOptions, whoseValue,
 } from '../src/dara/server/ui/src/components/resultsList.mjs';
@@ -420,4 +420,16 @@ test('ResultColumns preserves Identification verdict, keyboard tooltip access, a
   assert.ok(!colsSrc.includes('Not refined'), 'never relabelled to Not refined');
   assert.ok(!colsSrc.includes("width: '27%'"), 'Name column does not steal width from Final phases');
   assert.ok(colsSrc.includes("trigger={['hover', 'focus']}") && colsSrc.includes('tabIndex={0}'), 'keyboard tooltip access');
+});
+
+test('identification entries are detected from top-level or summary analysis_mode and are never retryable', () => {
+  assert.equal(isIdentificationEntry({ analysis_mode: 'identification' }), true);
+  assert.equal(isIdentificationEntry({ summary: { analysis_mode: 'identification' } }), true);
+  assert.equal(isIdentificationEntry({ analysis_mode: 'elemental', summary: { analysis_mode: 'elemental' } }), false);
+  assert.equal(isIdentificationEntry(null), false);
+  assert.equal(retryable({ state: 'FIZZLED', analysis_mode: 'identification', error_summary: { temporary: true } }), false);
+  assert.equal(retryable({ state: 'FIZZLED', summary: { analysis_mode: 'identification' }, error_summary: { temporary: true } }), false);
+  assert.equal(nonTransientFailure({ state: 'FIZZLED', analysis_mode: 'identification', error_summary: { temporary: true } }), true);
+  const resultsSrc = readFileSync(new URL('../src/dara/server/ui/src/pages/results.js', import.meta.url), 'utf8');
+  assert.ok(resultsSrc.includes('error?.status === 409'), '409 stops retry-plan refetch loop');
 });

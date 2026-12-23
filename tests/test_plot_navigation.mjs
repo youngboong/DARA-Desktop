@@ -162,6 +162,18 @@ const traces = comparisonTraces([{ task_id: 1, name: 'a', angles: [28.443], inte
   { task_id: 2, name: 'b', angles: [28.443], intensities: [5] }]);
 assert(Math.abs(traces[0].customdata[0][1] - 3.1355) < 1e-3);
 assert.deepEqual(traces[1].customdata, [5]); // no wavelength: unchanged behaviour
+// FitCompare hover shapes: no customdata in linear/log -> d in customdata; 1-tuple customdata in sqrt -> raw I at [0], d at [1].
+const compareLinear = addDSpacingHover([{ name: 'Observed', x: [28.443], y: [500] }], cu)[0];
+assert(Math.abs(compareLinear.customdata[0] - 3.1355) < 1e-3);
+assert(compareLinear.hovertemplate.includes('d %{customdata:.4f} Å'));
+const compareSqrt = addDSpacingHover([{
+  name: 'Observed', x: [28.443], y: [Math.sqrt(500)],
+  customdata: [[500]], hovertemplate: '%{fullData.name}: %{customdata[0]:.1f}<extra></extra>',
+}], cu)[0];
+assert.equal(compareSqrt.customdata[0][0], 500);
+assert(Math.abs(compareSqrt.customdata[0][1] - 3.1355) < 1e-3);
+assert(compareSqrt.hovertemplate.includes('d %{customdata[1]:.4f} Å'));
+assert(compareSqrt.hovertemplate.includes('%{customdata[0]:.1f}'));
 console.log('d-spacing hover passed.');
 
 // Top residual peaks: ordering by |diff|, min separation, exclusion zones, non-finite & empty inputs.

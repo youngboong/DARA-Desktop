@@ -94,7 +94,7 @@ export function StructureLibraryModal({ open, onClose, afterClose = undefined })
               <RemainingLines remaining={pack.remaining} />
               {pack.remaining?.count ? (
                 <Button type={pack.id === 'essentials' ? 'primary' : 'default'} disabled={running}
-                  onClick={() => post('download', { packs: [pack.id], ...(pack.id === 'essentials' ? { sources: ['cod'] } : {}) })}>
+                  onClick={() => post('download', { packs: [pack.id], ...(pack.id === 'essentials' || !overview?.mp_configured ? { sources: ['cod'] } : {}) })}>
                   Download
                 </Button>
               ) : null}
@@ -108,7 +108,8 @@ export function StructureLibraryModal({ open, onClose, afterClose = undefined })
               <Input placeholder="e.g. Li Co Ni Mn O" value={customText} onChange={event => setCustomText(event.target.value)}
                 onPressEnter={() => { if (custom.length && !customError) load(custom); }} aria-label="Custom elements" />
               <Button disabled={!custom.length || Boolean(customError)} onClick={() => load(custom)}>Estimate</Button>
-              <Button disabled={!custom.length || Boolean(customError) || running || customUpToDate} onClick={() => post('download', { elements: custom })}>Download</Button>
+              <Button disabled={!custom.length || Boolean(customError) || running || customUpToDate}
+                onClick={() => post('download', { elements: custom, ...(!overview?.mp_configured ? { sources: ['cod'] } : {}) })}>Download</Button>
             </Space.Compact>
             {customError ? <div role="alert" style={{ color: 'var(--dara-review)', fontSize: 'var(--dara-font-12)' }}>{customError}</div> : null}
             {overview.custom ? <RemainingLines remaining={overview.custom.remaining} /> : null}

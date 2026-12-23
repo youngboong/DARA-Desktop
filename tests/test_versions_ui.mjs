@@ -701,3 +701,68 @@ import { databaseIdOf, distinctPhaseLabel, formatSpaceGroup, formatSymbolsInText
   assert.equal(show('P-421m'), '*P*~42_1*m*');
   console.log('space-group typography ok');
 }
+
+// --- spaceGroupPlotHtml, replaceExcluded / wmin / wmax backgroundRequest, intervalProblem, existingPhase ---
+{
+  const { spaceGroupPlotHtml } = await import('../src/dara/server/ui/src/components/versions.mjs');
+  const { intervalProblem } = await import('../src/dara/server/ui/src/components/backgroundAnchors.mjs');
+
+  assert.equal(spaceGroupPlotHtml('R-3', 148), '<i>R</i><span style="text-decoration:overline">3</span>');
+  assert.equal(spaceGroupPlotHtml('Fm-3m', 225), '<i>Fm</i><span style="text-decoration:overline">3</span><i>m</i>');
+  assert.equal(spaceGroupPlotHtml('P-1', 2), '<i>P</i><span style="text-decoration:overline">1</span>');
+  assert.equal(spaceGroupPlotHtml('P12_1/c1', 14), '<i>P</i>2<sub>1</sub>/<i>c</i>');
+  assert.equal(spaceGroupPlotHtml('P6_3/mmc', 194), '<i>P</i>6<sub>3</sub>/<i>mmc</i>');
+  assert.equal(spaceGroupPlotHtml(null, 14), 'SG 14');
+  assert.equal(spaceGroupPlotHtml(null, null), '?');
+  for (const sym of ['R-3', 'Fm-3m', 'P-1', 'Ia-3', 'R-3c']) {
+    assert.ok(!spaceGroupPlotHtml(sym).includes('\u0304'), `${sym} must not contain combining macron`);
+  }
+
+  // replaceExcluded allows deleting, narrowing, and ignores order-only changes
+  assert.equal(backgroundRequest({
+    auto: true, degree: 8, ranges: [[30, 35], [20, 25]], baseRanges: [[20, 25], [30, 35]], replaceExcluded: true,
+  }), null);
+  assert.deepEqual(backgroundRequest({
+    auto: true, degree: 8, ranges: [], baseRanges: [[20, 25]], replaceExcluded: true,
+  }), {
+    background: { degree: null, excluded_ranges: [], replace_excluded_ranges: true },
+    label: 'Cleared excluded ranges',
+  });
+  assert.deepEqual(backgroundRequest({
+    auto: true, degree: 8, ranges: [[21, 24]], baseRanges: [[20, 25]], replaceExcluded: true, manual: true,
+  }), {
+    background: { excluded_ranges: [[21, 24]], replace_excluded_ranges: true },
+    label: 'Excluded 21–24°',
+  });
+
+  // wmin / wmax changes (including clearing back to null)
+  assert.equal(backgroundRequest({
+    auto: true, degree: 8, ranges: [], baseRanges: [], replaceExcluded: true,
+    wmin: 15, wmax: 80, baseWmin: 15, baseWmax: 80,
+  }), null);
+  assert.deepEqual(backgroundRequest({
+    auto: true, degree: 8, ranges: [], baseRanges: [], replaceExcluded: true,
+    wmin: 15, wmax: null, baseWmin: null, baseWmax: null,
+  }), {
+    background: { degree: null, excluded_ranges: [], wmin: 15 },
+    label: '2θ range: 15–end°',
+  });
+  assert.deepEqual(backgroundRequest({
+    auto: true, degree: 8, ranges: [], baseRanges: [], replaceExcluded: true,
+    wmin: null, wmax: null, baseWmin: 15, baseWmax: 80,
+  }), {
+    background: { degree: null, excluded_ranges: [], wmin: null, wmax: null },
+    label: '2θ range: full',
+  });
+
+  // intervalProblem enforces 0-180 deg bounds
+  assert.match(intervalProblem([-1, 10]), /0° and 180°/);
+  assert.match(intervalProblem([170, 185]), /0° and 180°/);
+  assert.equal(intervalProblem([10, 20], [5, 90]), null);
+
+  // existingPhase matches canonical database refs ignoring -n suffix
+  assert.deepEqual(existingPhase('Fe2O3_167_(cod_9000139)-0', ['Fe2O3_167_(cod_9000139)-None'], []), { label: 'In this fit', version: null });
+  assert.deepEqual(existingPhase('Fe2O3_167_(cod_9000139)-0', ['Fe2O3_167_(cod_9000139)'], []), { label: 'In this fit', version: null });
+  assert.deepEqual(existingPhase('Fe2O3_167_(cod_9000139)-0', [], [{ version: 4, origin: { added: ['Fe2O3_167_(cod_9000139)-2'] } }]), { label: 'In v4', version: 4 });
+  console.log('spaceGroupPlotHtml, range backgroundRequest, intervalProblem and existingPhase ok');
+}

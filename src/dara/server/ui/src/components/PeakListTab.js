@@ -181,7 +181,7 @@ export default function PeakListTab({ taskId, sel, active, phaseLabel = null, id
         <Tooltip title={SHIFT_HELP}><span>Shift model</span></Tooltip>
         <Select size="small" aria-label="Shift model" value={shiftModel} onChange={setShiftModel} style={{ width: 240 }} dropdownMatchSelectWidth={false}
           options={[...SHIFT_MODELS, ...cellPhases.map(entry => ({ value: `standard:${entry.phase}`,
-            label: `Internal standard: ${phaseLabel?.(entry.phase) || entry.label}` }))]} />
+            label: <>Internal standard: <ChemicalFormula formula={phaseLabel?.(entry.phase) || entry.label} /></> }))]} />
       </label>
     </div> : null}
     {shown !== 'size' ? null : <div className="dara-toolbar-group" aria-label="Size estimate settings">
@@ -312,7 +312,7 @@ function ObservedPeaks({ taskId, query, onResponse, active, onFocusTwoTheta = nu
       options={[{ value: 'all', label: 'All' }, { value: 'assigned', label: 'Assigned' }, { value: 'unassigned', label: 'Unassigned' }]} />
     <Select size="small" allowClear aria-label="Filter by phase" placeholder="All phases" style={{ minWidth: 200 }} value={activePhase}
       onChange={value => { setPhase(value); if (value && filter === 'unassigned') setFilter('all'); }}
-      options={phases.map(([value, label]) => ({ value, label }))} />
+      options={phases.map(([value, label]) => ({ value, label: <ChemicalFormula formula={label} /> }))} />
     <Text type="secondary" className="dara-num">{`${shown.length}${activePhase || filter !== 'all' ? ` of ${rows.length}` : ''} peak${rows.length === 1 ? '' : 's'}, ${unassigned} unassigned`}</Text>
     <Button size="small" icon={<DownloadOutlined aria-hidden="true" />} href={`${API}/task/${taskId}/observed-peaks.csv?${query}`}>Download CSV</Button>
   </div>;
@@ -367,7 +367,7 @@ function SizeStrain({ taskId, query, onResponse, active, reload, identification 
     <h2 className="dara-section-label" style={{ fontSize: 'var(--dara-font-14)' }}>Scherrer size per peak</h2>
     <div className="dara-toolbar">
       <Select size="small" allowClear aria-label="Filter by phase" placeholder="All phases" style={{ minWidth: 200 }} value={activePhase}
-        onChange={setPhase} options={phases.map(([value, label]) => ({ value, label }))} />
+        onChange={setPhase} options={phases.map(([value, label]) => ({ value, label: <ChemicalFormula formula={label} /> }))} />
       <Text type="secondary" className="dara-num">{`${shown.length}${activePhase ? ` of ${rows.length}` : ''} peak${rows.length === 1 ? '' : 's'}`}</Text>
       <Button size="small" icon={<DownloadOutlined aria-hidden="true" />} href={`${API}/task/${taskId}/observed-peaks.csv?${query}`}>Download CSV</Button>
     </div>
@@ -536,7 +536,7 @@ function CalculatedReflections({ taskId, sel, active, widths = true, onFocusTwoT
   ].filter(column => widths || column.dataIndex !== 'fwhm_deg'); // reference sticks have no width
   const filterToolbar = <div className="dara-toolbar" style={header ? { marginBottom: 0 } : undefined}>
     <Select size="small" allowClear aria-label="Filter by phase" placeholder="All phases" style={{ minWidth: 240 }} value={phase} onChange={setPhase}
-      options={phases.map(([value, label]) => ({ value, label }))} />
+      options={phases.map(([value, label]) => ({ value, label: <ChemicalFormula formula={label} /> }))} />
     <Text type="secondary" className="dara-num">{`${shown.length} reflection${shown.length === 1 ? '' : 's'}`}</Text>
     <Button size="small" icon={<DownloadOutlined aria-hidden="true" />} href={`${API}/task/${taskId}/peaks.csv?${query}`}>Download CSV</Button>
   </div>;

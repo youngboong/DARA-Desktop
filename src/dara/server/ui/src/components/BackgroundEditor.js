@@ -12,16 +12,25 @@ export { backgroundRequest };
  * One Background control (the search-match uses the same words): Automatic, Polynomial terms or
  * Manual points (drawn on the plot), plus the 2θ intervals excluded from the fit.
  */
-function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, twoThetaRange = null, intervalsOnly = false, initialRanges = [] }) {
+function EditorForm({
+  busy, getView, onSubmit, baseDegree, manual, manualAnchors = null, onEditCurve,
+  twoThetaRange = null, intervalsOnly = false, initialRanges = [], initialWmin = null, initialWmax = null,
+}) {
   // A fit with an explicit degree keeps it unless the user switches to Automatic (which resets it).
   const hasBase = baseDegree != null && Number.isFinite(Number(baseDegree));
   const [method, setMethod] = React.useState(manual ? 'manual' : hasBase ? 'terms' : 'auto');
   const auto = method !== 'terms';
   const [degree, setDegree] = React.useState(hasBase ? Number(baseDegree) : 8);
+  const [wmin, setWmin] = React.useState(initialWmin ?? null);
+  const [wmax, setWmax] = React.useState(initialWmax ?? null);
+  React.useEffect(() => {
+    setWmin(initialWmin ?? null);
+    setWmax(initialWmax ?? null);
+  }, [initialWmin, initialWmax]);
   const initialKey = JSON.stringify(initialRanges || []);
   const startingRanges = () => (Array.isArray(initialRanges) && initialRanges.length
     ? initialRanges.map(range => [range?.[0] ?? null, range?.[1] ?? null])
-    : (intervalsOnly ? [[null, null]] : []));
+    : []);
   const [ranges, setRanges] = React.useState(startingRanges);
   React.useEffect(() => {
     setRanges(startingRanges());
@@ -29,6 +38,16 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
   }, [initialKey, intervalsOnly]);
   const setRange = (index, position, value) => setRanges(previous => previous.map((range, i) => (i === index
     ? (position === 0 ? [value, range[1]] : [range[0], value]) : range)));
+  const useViewForRange = () => {
+    const view = getView?.();
+    if (!view) {
+      message.info('Zoom into a 2θ region first');
+      return;
+    }
+    const [lo, hi] = [Math.min(...view), Math.max(...view)];
+    setWmin(Number(lo.toFixed(2)));
+    setWmax(Number(hi.toFixed(2)));
+  };
   const useCurrentView = () => {
     // `getView` returns null unless the plot is zoomed into part of the pattern.
     const view = getView?.();
@@ -47,18 +66,44 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
   const validRanges = ranges
     .filter(([lo, hi]) => Number.isFinite(lo) && Number.isFinite(hi) && lo < hi)
     .map(([lo, hi]) => [Number(lo), Number(hi)]);
-  const base = { degree, ranges, baseDegree: hasBase ? Number(baseDegree) : null, baseRanges: initialRanges };
+  const rangeBoundsError = (wmin != null && (!Number.isFinite(Number(wmin)) || Number(wmin) < 0 || Number(wmin) > 180))
+    || (wmax != null && (!Number.isFinite(Number(wmax)) || Number(wmax) < 0 || Number(wmax) > 180))
+    ? '2θ must be between 0° and 180°'
+    : (wmin != null && wmax != null && !(Number(wmin) < Number(wmax)) ? '"Start" must be below "End"' : null);
+  const base = {
+    degree,
+    ranges,
+    baseDegree: hasBase ? Number(baseDegree) : null,
+    baseRanges: initialRanges,
+    replaceExcluded: true,
+    wmin,
+    wmax,
+    baseWmin: initialWmin,
+    baseWmax: initialWmax,
+  };
   // Automatic over a manual curve resets it (as "Back to automatic" of the curve panel does).
-  const kept = backgroundRequest({ ...base, auto: true, manual: true }); // the manual curve with new intervals
+  const kept = backgroundRequest({ ...base, auto: true, manual: true }); // the manual curve with new intervals / range
   const request = method === 'manual' ? (manual ? kept : null)
-    : manual && method === 'auto' ? { background: { degree: null, excluded_ranges: kept ? kept.background.excluded_ranges : validRanges },
-      label: ['Background: automatic', ...(kept?.label ? [kept.label] : [])].join('; ') }
+    : manual && method === 'auto'
+      ? {
+        background: { degree: null, ...(kept ? kept.background : { excluded_ranges: [] }) },
+        label: ['Background: automatic', ...(kept?.label ? [kept.label] : [])].join('; '),
+      }
       : backgroundRequest({ ...base, auto, manual: false });
   const problems = ranges.map(range => intervalProblem(range, twoThetaRange));
-  const invalid = problems.some((problem, index) => Boolean(problem) && (ranges[index]?.[0] != null || ranges[index]?.[1] != null));
+  const invalid = Boolean(rangeBoundsError) || problems.some((problem, index) => Boolean(problem) && (ranges[index]?.[0] != null || ranges[index]?.[1] != null));
+  const droppedAnchors = manual && Array.isArray(manualAnchors)
+    ? manualAnchors.filter(point => {
+      const x = Number(point?.[0]);
+      if (!Number.isFinite(x)) return false;
+      if (wmin != null && Number.isFinite(Number(wmin)) && x < Number(wmin) - 1e-3) return true;
+      if (wmax != null && Number.isFinite(Number(wmax)) && x > Number(wmax) + 1e-3) return true;
+      return validRanges.some(([lo, hi]) => lo < x && x < hi);
+    }).length
+    : 0;
   return <div style={{ width: 360 }}>
     <Space direction="vertical" size="small" style={{ width: '100%' }}>
-      {/* `intervalsOnly`: the fit keeps its background method (set elsewhere); only the intervals change. */}
+      {/* `intervalsOnly`: the fit keeps its background method (set elsewhere); only the range and intervals change. */}
       {intervalsOnly ? null : <div>
         <Radio.Group size="small" optionType="button" value={method} onChange={event => setMethod(event.target.value)} aria-label="Background method"
           options={[{ value: 'auto', label: 'Automatic' }, { value: 'terms', label: 'Polynomial terms' },
@@ -69,12 +114,33 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
         </div> : null}
       </div>}
       <div>
-        {intervalsOnly ? null : <strong>Excluded 2θ intervals</strong>}
+        <strong>2θ range (°)</strong>
+        <div style={{ marginTop: 6 }}>
+          <Space>
+            <InputNumber aria-label="2θ range start" placeholder="Start" min={0} max={180} step={1} value={wmin} onChange={setWmin} />
+            <span>to</span>
+            <InputNumber aria-label="2θ range end" placeholder="End" min={0} max={180} step={1} value={wmax} onChange={setWmax} />
+          </Space>
+          {rangeBoundsError ? (
+            <div style={{ marginTop: 2, fontSize: 'var(--dara-font-12)' }}><Text type="danger">{rangeBoundsError}</Text></div>
+          ) : null}
+        </div>
+        <div style={{ marginTop: 6 }}>
+          <Space wrap>
+            <Tooltip title="Use current zoomed 2θ range">
+              <Button size="small" onClick={useViewForRange} disabled={!getView}>Use current view</Button>
+            </Tooltip>
+            <Button size="small" onClick={() => { setWmin(null); setWmax(null); }} disabled={wmin == null && wmax == null}>Reset</Button>
+          </Space>
+        </div>
+      </div>
+      <div>
+        <strong>Excluded 2θ intervals (°)</strong>
         {ranges.map((range, index) => <div key={index} style={{ marginTop: 6 }}>
           <Space>
-            <InputNumber aria-label={`Excluded interval ${index + 1} from`} value={range[0]} step={0.5} onChange={value => setRange(index, 0, value)} />
+            <InputNumber aria-label={`Excluded interval ${index + 1} from`} min={0} max={180} value={range[0]} step={0.5} onChange={value => setRange(index, 0, value)} />
             <span>–</span>
-            <InputNumber aria-label={`Excluded interval ${index + 1} to`} value={range[1]} step={0.5} onChange={value => setRange(index, 1, value)} />
+            <InputNumber aria-label={`Excluded interval ${index + 1} to`} min={0} max={180} value={range[1]} step={0.5} onChange={value => setRange(index, 1, value)} />
             <Button size="small" icon={<DeleteOutlined aria-hidden="true" />} aria-label={`Remove interval ${index + 1}`}
               onClick={() => setRanges(previous => previous.filter((_, i) => i !== index))} />
           </Space>
@@ -92,6 +158,8 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
           </Space>
         </div>
       </div>
+      {droppedAnchors > 0 ? <Alert type="warning" showIcon
+        message={`${droppedAnchors} manual background anchor${droppedAnchors === 1 ? ' is' : 's are'} outside the new 2θ range or inside an excluded interval.`} /> : null}
       <Space wrap>
         {method === 'manual' && onEditCurve && !intervalsOnly ? <Button type="primary" disabled={busy} onClick={onEditCurve}>Edit points</Button> : null}
         {method !== 'manual' || request ? <Button type={method === 'manual' && !intervalsOnly ? 'default' : 'primary'} disabled={!request || invalid || busy} loading={busy}
@@ -104,20 +172,27 @@ function EditorForm({ busy, getView, onSubmit, baseDegree, manual, onEditCurve, 
 /**
  * "Background…" editor of the fit view. `onSubmit(background, label)` starts a quick re-refinement.
  * Without `open` it is a button with a popover; with `open`/`onOpenChange` it is a modal opened
- * from elsewhere (a menu). `intervalsOnly`: only the excluded 2θ intervals ("Exclude 2θ intervals").
+ * from elsewhere (a menu). `intervalsOnly`: only the 2θ range and excluded intervals ("2θ range").
  */
-export default function BackgroundEditor({ busy, disabled, getView, onSubmit, baseDegree = null, manual = false, open: controlledOpen, onOpenChange, onEditCurve = null, twoThetaRange = null, intervalsOnly = false, initialRanges = [] }) {
+export default function BackgroundEditor({
+  busy, disabled, getView, onSubmit, baseDegree = null, manual = false, manualAnchors = null,
+  open: controlledOpen, onOpenChange, onEditCurve = null, twoThetaRange = null, intervalsOnly = false,
+  initialRanges = [], initialWmin = null, initialWmax = null,
+}) {
   const [localOpen, setLocalOpen] = React.useState(false);
   if (controlledOpen !== undefined) {
-    return <Modal title={intervalsOnly ? 'Exclude 2θ intervals' : 'Background'} open={controlledOpen} footer={null} width={420} destroyOnClose
+    return <Modal title={intervalsOnly ? '2θ range' : 'Background'} open={controlledOpen} footer={null} width={420} destroyOnClose
       onCancel={() => onOpenChange?.(false)}>
-      <EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} twoThetaRange={twoThetaRange} intervalsOnly={intervalsOnly} initialRanges={initialRanges}
+      <EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} manualAnchors={manualAnchors}
+        twoThetaRange={twoThetaRange} intervalsOnly={intervalsOnly} initialRanges={initialRanges}
+        initialWmin={initialWmin} initialWmax={initialWmax}
         onEditCurve={onEditCurve ? () => { onOpenChange?.(false); onEditCurve(); } : null}
         onSubmit={(background, label) => { onOpenChange?.(false); onSubmit(background, label); }} />
     </Modal>;
   }
   return <Popover trigger="click" open={localOpen} onOpenChange={setLocalOpen} placement="bottomLeft" title="Background"
-    content={<EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} twoThetaRange={twoThetaRange} initialRanges={initialRanges}
+    content={<EditorForm busy={busy} getView={getView} baseDegree={baseDegree} manual={manual} manualAnchors={manualAnchors}
+      twoThetaRange={twoThetaRange} initialRanges={initialRanges} initialWmin={initialWmin} initialWmax={initialWmax}
       onEditCurve={onEditCurve ? () => { setLocalOpen(false); onEditCurve(); } : null}
       onSubmit={(background, label) => { setLocalOpen(false); onSubmit(background, label); }} />}>
     <Button disabled={disabled}>Background…</Button>

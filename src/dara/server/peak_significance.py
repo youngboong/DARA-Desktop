@@ -1056,6 +1056,8 @@ def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range, *, f
                 continue
             source = f"cod:{item['code']}"
             cached = qr.cached_sticks(source, wavelength_a, rng)
+            if cached == "failed":
+                continue
             if cached is not None:
                 tt, intensity = cached[0], cached[1]
                 cache_hits += 1
@@ -1067,18 +1069,22 @@ def _simulate_cod_pool(elements, precursors, wavelength_a, two_theta_range, *, f
                     structure = Cif.from_file(path).to_structure()
                     if structure.volume > HINT_MAX_VOLUME_A3:
                         continue
-                    tt, intensity, d_vals = simulate_structure_reflections(
-                        structure, wavelength_a, rng
+                    sim_rng = qr.canonical_range(rng)
+                    tt_full, intensity_full, d_vals = simulate_structure_reflections(
+                        structure, wavelength_a, sim_rng
                     )
                     if hasattr(structure, "lattice"):
                         try:
                             qr._write_sticks(
                                 qr.stick_path(source, wavelength_a),
-                                rng[0], rng[1], False,
-                                tt, intensity, d_vals,
+                                sim_rng[0], sim_rng[1], False,
+                                tt_full, intensity_full, d_vals,
                             )
                         except OSError:
                             pass
+                    tt_arr = np.asarray(tt_full, dtype=float)
+                    keep = (tt_arr >= rng[0]) & (tt_arr <= rng[1])
+                    tt, intensity = tt_arr[keep], np.asarray(intensity_full, dtype=float)[keep]
                 yield_cpu()
             patterns.append({
                 "name": f"{item['formula']}_{item['sg']}_(cod_{item['code']})-0",

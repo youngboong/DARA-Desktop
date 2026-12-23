@@ -451,7 +451,7 @@ def _plain_name(phase: str, symbol: str | None = None) -> str:
     for joint in (", ", " · "):  # " · ": labels written before the comma form
         if symbol and label.endswith(f"{joint}{symbol}"):
             return label[: -len(f"{joint}{symbol}")]
-    match = re.match(r"^(.+?)_(\d+)_\(", phase)
+    match = re.match(r"^(.+?)_(\d+)(?:_\(|$)", phase)
     if match:
         from dara.plot import display_formula_of
 
@@ -466,7 +466,7 @@ def _name_html(phase: str) -> str:
     from dara.plot import display_formula_of, phase_display_name
 
     shown = phase_display_name(phase)
-    match = re.match(r"^(.+?)_(\d+)_\(", phase)
+    match = re.match(r"^(.+?)_(\d+)(?:_\(|$)", phase)
     if match:
         plain = display_formula_of(phase) or match.group(1)
         formula = re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(plain))
@@ -794,6 +794,11 @@ def _interpretation_html(entry: dict, anode) -> str:
         if hkl:
             return f"{escape(line)} line of {escape(label)} {hkl_html(hkl)}{escape(position)}"
         return escape(f"{line} line of {label}{position}")
+    hint = entry.get("hint")
+    if isinstance(hint, dict) and hint.get("formula"):
+        symbol = hint.get("spacegroup_symbol")
+        suffix = f" ({_symbol_html(symbol)})" if symbol else ""
+        return f"Consistent with trace {escape(str(hint['formula']))}{suffix}"
     return escape(_interpretation(entry, anode))
 
 

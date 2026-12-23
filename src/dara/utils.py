@@ -34,10 +34,8 @@ with open(Path(__file__).parent / "data" / "possible_species.txt") as f:
 
 def process_phase_name(phase_name: str) -> str:
     """Process the phase name to remove special characters."""
-    processed_name = re.sub(r"[\s()_/\\+–\-*.]", "", phase_name)
-    if processed_name.isdigit():
-        processed_name = f"P{processed_name}"
-    # if empty, return UnknownPhase + some random alphabet
+    processed_name = re.sub(r"[^A-Za-z0-9]", "", phase_name)
+    # if empty, return P + some random letters so BGMN names stay unique and valid
     if not processed_name:
         processed_name = "P" + "".join(
             random.choices(
@@ -45,6 +43,8 @@ def process_phase_name(phase_name: str) -> str:
                 k=5,
             )
         )
+    elif processed_name[0].isdigit():
+        processed_name = f"P{processed_name}"
 
     return processed_name
 

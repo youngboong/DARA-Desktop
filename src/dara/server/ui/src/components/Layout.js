@@ -387,12 +387,13 @@ const ContentContainer = styled(LayoutAntd)`
   margin: 0 auto;
 `;
 
+let lastZoomPercent = 100;
+
 /** Chrome-style transient zoom indicator for the WebView2 desktop window (no-op in regular browsers). */
 function ZoomBadge() {
-  const [percent, setPercent] = useState(100);
+  const [percent, setPercent] = useState(lastZoomPercent);
   const [visible, setVisible] = useState(false);
   const hideTimer = useRef(null);
-  const lastPercent = useRef(100);
   const hovered = useRef(false);
 
   useEffect(() => {
@@ -415,13 +416,19 @@ function ZoomBadge() {
       const factor = Number(msg.factor);
       if (!Number.isFinite(factor) || factor <= 0) return;
       const next = Math.round(factor * 100);
-      if (next === lastPercent.current) return;
-      lastPercent.current = next;
+      if (msg.sync) {
+        lastZoomPercent = next;
+        setPercent(next);
+        return;
+      }
+      if (next === lastZoomPercent) return;
+      lastZoomPercent = next;
       setPercent(next);
       setVisible(true);
       scheduleHide();
     };
     webview.addEventListener('message', onMessage);
+    webview.postMessage?.({ type: 'zoom-query' });
     return () => {
       webview.removeEventListener('message', onMessage);
       if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -455,7 +462,10 @@ function ZoomBadge() {
           type="button"
           className="dara-zoom-reset"
           title="Reset zoom (Ctrl+0)"
-          onClick={() => window.chrome?.webview?.postMessage({ type: 'zoom-reset' })}
+          onClick={() => {
+            hovered.current = false;
+            window.chrome?.webview?.postMessage({ type: 'zoom-reset' });
+          }}
         >
           Reset
         </button>

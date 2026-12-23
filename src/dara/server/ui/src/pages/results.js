@@ -290,7 +290,11 @@ function ResultsPage({ location }) {
         const valid = plan?.supported !== false && plan?.label && retryChangeLines(plan.changes).length ? plan : null;
         setFixes(previous => ({ ...previous, [entry.fw_id]: { loading: false, plan: valid } }));
       })
-      .catch(() => {
+      .catch(error => {
+        if (error?.status === 409) {
+          setFixes(previous => ({ ...previous, [entry.fw_id]: { loading: false, plan: null } }));
+          return;
+        }
         askedFix.current.delete(entry.fw_id); // no fix offered; asked again at the next hover/opening
         setFixes(previous => {
           const next = { ...previous };

@@ -341,7 +341,10 @@ def _task_table_rows(task_id, task, summary, adopted_version) -> list[dict]:
                 number, member.get("source_index"), member.get("differing_phases")
             ).removeprefix("Candidate ")
             adopted = True
-        rows += _rows_for_result(task_id, name, label, source_index, adopted, candidate, context)
+        rows += _rows_for_result(
+            task_id, name, label, source_index, adopted, candidate, context,
+            _standard_block(task, candidate),
+        )
     return rows
 
 

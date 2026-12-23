@@ -386,6 +386,7 @@ async def structure_sites(
         "n_reflections": report["context"].get("n_reflections"),
         "elements": list(dict.fromkeys(s["element"] for site in sites for s in site["species"])),
         "sites": sites,
+        "current_model": versions.structure_models(base_version).get(phase),
     }
 
 

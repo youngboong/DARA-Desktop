@@ -129,6 +129,9 @@ export default function FigureExportDialog({
     if (seed) {
       setCustomMin(Number(Number(seed[0]).toFixed(2)));
       setCustomMax(Number(Number(seed[1]).toFixed(2)));
+    } else {
+      setCustomMin(null);
+      setCustomMax(null);
     }
     setEdits(cloneFigureEdits(EMPTY_FIGURE_EDITS));
     setDebouncedEdits(cloneFigureEdits(EMPTY_FIGURE_EDITS));

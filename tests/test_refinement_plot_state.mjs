@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   BRAGG_ROW_PX, COMPACT_BRAGG_ROW_PX, MARKER_ROW_PX, OBSERVED_LINE_POINTS, SHORT_PLOT_HEIGHT_PX, SHORT_RESIDUAL_MAX_PX,
-  buildRefinementView, countedUnexplained, keepUnexplained, readoutValue, splitPeakAngles,
+  buildRefinementView, countedUnexplained, keepUnexplained, readoutValue, rowLabelPx, splitPeakAngles,
 } from '../src/dara/server/ui/src/components/refinementPlotState.mjs';
 
 const plot = { layout: { yaxis: {}, xaxis: {} }, data: [
@@ -632,4 +632,19 @@ import { withTreatedObserved } from '../src/dara/server/ui/src/components/refine
   }, { dAxis: true, plotWidth: 1000, plotHeight: 500 });
   assert.equal(withDFallback.layout.xaxis3.tickfont?.color, '#4a504c');
   console.log('RP2, RP3, RM7/VRM-X1, F12, F27, RA12 tests ok');
+
+  // rowLabelPx strips HTML tags (italic, sub, overline span) and combining U+0304 macrons accurately
+  const htmlLabel = 'Zn<sub>2</sub>GeO<sub>4</sub>, <i>R</i><span style="text-decoration:overline">3</span>';
+  const combiningLabel = 'Zn<sub>2</sub>GeO<sub>4</sub>, R3\u0304';
+  assert.equal(rowLabelPx(htmlLabel), 7 * 9 + 5 * 2);
+  assert.equal(rowLabelPx(combiningLabel), rowLabelPx(htmlLabel));
+  const overlineView = buildRefinementView({
+    layout: { xaxis: { range: [10, 80] }, yaxis: {}, margin: { l: 40, r: 24, t: 40, b: 60 } },
+    data: [
+      { name: 'Observed', x: [20, 40], y: [100, 1000] },
+      { name: `${htmlLabel} (50.0 wt%)`, meta: 'reflection', legendgroup: 'ZGO', x: [30], y: [0], marker: { color: '#3d7a4e' } },
+    ],
+  }, { plotWidth: 1000, plotHeight: 500 });
+  assert.equal(overlineView.layout.margin.l, Math.ceil(20 + 7 * 9 + 5 * 2));
+  console.log('rowLabelPx HTML & combining overbar tests ok');
 }

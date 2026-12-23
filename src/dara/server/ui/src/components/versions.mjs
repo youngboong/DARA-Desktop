@@ -369,6 +369,22 @@ const OVERBAR = '\u0304'; // combining macron on the digit before it, as seriesT
 /** `plainSpaceGroup` with rotoinversions overbarred (`Fm3̄m`, `R3̄c`), the one space-group format shown in the UI. */
 export const formatSpaceGroup = (symbol, number) => plainSpaceGroup(symbol, number).replace(/-(\d)/g, `$1${OVERBAR}`);
 
+/** Plotly SVG-safe HTML for a space-group symbol (`<i>`, `<sub>`, `<span style="text-decoration:overline">`), avoiding combining `\u0304`. */
+export function spaceGroupPlotHtml(symbol, number) {
+  if (symbol) {
+    const parts = spaceGroupParts(symbol);
+    if (parts.length) {
+      return parts.map(part => {
+        if (part.kind === 'italic') return `<i>${part.text}</i>`;
+        if (part.kind === 'screw') return `<sub>${part.text}</sub>`;
+        if (part.kind === 'bar') return `<span style="text-decoration:overline">${part.text}</span>`;
+        return part.text;
+      }).join('');
+    }
+  }
+  return finite(number) ? `SG ${Number(number)}` : '?';
+}
+
 // Symbols without underscores whose digit pairs are not (or not all) screw axes: P312, not P3₁2.
 const SCREW_FREE_FORMS = {
   P422: 'P422', P4212: 'P42_12', I422: 'I422', P312: 'P312', P321: 'P321', P3121: 'P3_121', P3221: 'P3_221',
@@ -753,27 +769,70 @@ export function deltaText(row) {
  * nothing. `baseDegree` is the explicit polynomial degree of the fit being edited (`null` when
  * BGMN chooses it): choosing Auto on such a fit sends `degree: null` to reset it. `manual` is true
  * when the fit uses a user-defined curve: Auto then sends no `degree` (it would drop the curve).
+ * When `replaceExcluded` is true, the full normalized interval list is compared against `baseRanges`
+ * and `replace_excluded_ranges: true` is sent when it differs (supporting deletion and narrowing).
+ * When `wmin` or `wmax` is provided, changes against `baseWmin`/`baseWmax` are included (`null` resets).
  */
-export function backgroundRequest({ auto, degree, ranges, baseDegree = null, manual = false, baseRanges = [] }) {
+export function backgroundRequest({
+  auto, degree, ranges, baseDegree = null, manual = false, baseRanges = [],
+  wmin = undefined, wmax = undefined, baseWmin = null, baseWmax = null,
+  replaceExcluded = false,
+}) {
   const normalize = list => (list || [])
     .filter(pair => Array.isArray(pair) && pair.length >= 2 && Number.isFinite(Number(pair[0])) && Number.isFinite(Number(pair[1])) && Number(pair[0]) < Number(pair[1]))
     .map(([lo, hi]) => [Number(lo), Number(hi)]);
   const samePair = (a, b) => Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+  const sortRanges = list => [...list].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const normBound = value => (finite(value) ? Number(value) : null);
+  const sameBound = (a, b) => (a === null && b === null) || (a !== null && b !== null && Math.abs(a - b) < 1e-6);
+
   const baseExcluded = normalize(baseRanges);
-  const excluded = normalize(ranges).filter(pair => !baseExcluded.some(existing => samePair(existing, pair)));
+  const nextExcluded = normalize(ranges);
+  let excluded;
+  let excludedChanged;
+  if (replaceExcluded) {
+    const sortedBase = sortRanges(baseExcluded);
+    const sortedNext = sortRanges(nextExcluded);
+    excludedChanged = sortedBase.length !== sortedNext.length || sortedNext.some((pair, i) => !samePair(pair, sortedBase[i]));
+    excluded = excludedChanged ? sortedNext : [];
+  } else {
+    excluded = nextExcluded.filter(pair => !baseExcluded.some(existing => samePair(existing, pair)));
+    excludedChanged = excluded.length > 0;
+  }
+
+  const bLo = normBound(baseWmin);
+  const bHi = normBound(baseWmax);
+  const nLo = wmin === undefined ? bLo : normBound(wmin);
+  const nHi = wmax === undefined ? bHi : normBound(wmax);
+  const wminChanged = wmin !== undefined && !sameBound(nLo, bLo);
+  const wmaxChanged = wmax !== undefined && !sameBound(nHi, bHi);
+  const rangeChanged = wminChanged || wmaxChanged;
+
   const hasBase = finite(baseDegree);
   const terms = auto ? null : degree;
   const resetsToAuto = terms === null && hasBase;
   const sameDegree = terms !== null && hasBase && Number(terms) === Number(baseDegree);
-  if (!excluded.length && ((terms === null && !hasBase) || sameDegree)) return null;
+  const degreeChanged = !((terms === null && !hasBase) || sameDegree);
+  if (!excludedChanged && !rangeChanged && !degreeChanged) return null;
+
   const parts = [];
   if (terms !== null && !sameDegree) parts.push(`Background: ${terms} terms`);
   if (resetsToAuto) parts.push('Background: automatic');
-  if (excluded.length) parts.push(`Excluded ${excluded.map(([lo, hi]) => `${lo}–${hi}`).join(', ')}°`);
+  if (rangeChanged) {
+    parts.push(nLo === null && nHi === null ? '2θ range: full' : `2θ range: ${nLo ?? 'start'}–${nHi ?? 'end'}°`);
+  }
+  if (excludedChanged) {
+    parts.push(excluded.length ? `Excluded ${excluded.map(([lo, hi]) => `${lo}–${hi}`).join(', ')}°` : 'Cleared excluded ranges');
+  }
+
+  const background = {};
   // A manual curve stays unless a degree is chosen ("Reset to automatic" lives in the curve panel).
-  if (manual && terms === null) return { background: { excluded_ranges: excluded }, label: parts.join('; ') };
-  // An unchanged explicit degree is re-sent as is; `null` (Auto) always resets to BGMN's choice.
-  return { background: { degree: terms, excluded_ranges: excluded }, label: parts.join('; ') };
+  if (!(manual && terms === null)) background.degree = terms;
+  background.excluded_ranges = excluded;
+  if (replaceExcluded && excludedChanged) background.replace_excluded_ranges = true;
+  if (wminChanged) background.wmin = nLo;
+  if (wmaxChanged) background.wmax = nHi;
+  return { background, label: parts.join('; ') };
 }
 
 export const BASELINE_LABEL = 'Baseline (current code)';
@@ -841,16 +900,18 @@ export function versionReadyText(n, job = {}, rwp = null) {
   return `Version v${n} ready${finite(rwp) ? ` (Rwp ${Number(rwp).toFixed(2)} %)` : ''}`;
 }
 
+const samePhaseRef = (a, b) => a === b || (/_\((?:cod|mp|icsd)_/.test(String(a || '')) && withoutVariant(a) === withoutVariant(b));
+
 /**
  * Whether reference `ref` is already in the displayed fit (`{label: 'In this fit'}`) or was added
  * by an existing version (`{label: 'In vN', version: N}`, newest first); `null` when it is new.
  */
 export function existingPhase(ref, displayedPhases = [], versions = []) {
   if (!ref) return null;
-  if ((displayedPhases || []).includes(ref)) return { label: 'In this fit', version: null };
+  if ((displayedPhases || []).some(name => samePhaseRef(name, ref))) return { label: 'In this fit', version: null };
   const found = [...(versions || [])].filter(item => item.version > 1)
     .sort((a, b) => b.version - a.version)
-    .find(item => (item.origin?.added || []).includes(ref));
+    .find(item => (item.origin?.added || []).some(name => samePhaseRef(name, ref)));
   return found ? { label: `In v${found.version}`, version: found.version } : null;
 }
 

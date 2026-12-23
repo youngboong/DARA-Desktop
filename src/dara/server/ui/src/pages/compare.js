@@ -380,19 +380,27 @@ function MeasuredComparePage({ location }) {
     const plotUnit = plotText(unit);
     // Without a series variable the rows are the patterns in list order.
     const rowLabels = map.numeric ? map.y.map(value => `${value}${unit ? ` ${plotUnit}` : ''}`) : patterns.map(pattern => plotText(shortName(pattern, 32)));
+    const tickvals = Array.from({ length: rows }, (_, index) => index);
+    const hoverRows = mapNames || (!linear ? map.z.map((row, index) => new Array(row.length).fill(rowLabels[index])) : null);
     const mapZFormat = !normalize && !sqrt ? ',.0f' : ',.4~g';
     plot = { data: [{
-      type: 'heatmap', x: map.x, y: linear ? map.y : rowLabels, z: map.z, colorscale: MAP_COLORS, zsmooth: false,
+      type: 'heatmap', x: map.x, y: linear ? map.y : tickvals, z: map.z, colorscale: MAP_COLORS, zsmooth: false,
       colorbar: {
         title: { text: intensityTitle, side: 'right' }, thickness: 12, outlinewidth: 0, tickfont: PLOT_AXIS.tickfont,
         ...(!normalize ? { tickformat: INTENSITY_TICKFORMAT } : {}),
       },
-      ...(mapNames ? { hovertext: mapNames } : {}),
-      hovertemplate: `2θ %{x:.3f}°<br>${mapNames ? '%{hovertext}' : linear ? `%{y} ${plotUnit}` : '%{y}'}<br>${intensityTitle} %{z:${mapZFormat}}<extra></extra>`,
+      ...(hoverRows ? { hovertext: hoverRows } : {}),
+      hovertemplate: `2θ %{x:.3f}°<br>${hoverRows ? '%{hovertext}' : `%{y}${plotUnit ? ` ${plotUnit}` : ''}`}<br>${intensityTitle} %{z:${mapZFormat}}<extra></extra>`,
     }], layout: {
       height: Math.max(380, 140 + rows * 28),
       margin: { t: 20, l: 85, r: 25, b: 60 },
-      yaxis: { ...AXIS, title: map.numeric ? (unit ? plotText(quantityLabel(unit)) : 'Series variable') : '', type: linear ? 'linear' : 'category', automargin: true },
+      yaxis: {
+        ...AXIS,
+        title: map.numeric ? (unit ? plotText(quantityLabel(unit)) : 'Series variable') : '',
+        type: 'linear',
+        ...(!linear ? { tickmode: 'array', tickvals, ticktext: rowLabels } : {}),
+        automargin: true,
+      },
     } };
   } else if (view === 'difference' && difference) {
     plot = { data: [
@@ -512,10 +520,17 @@ function MeasuredComparePage({ location }) {
       return next;
     });
   };
+  const canSwapRows = (indexA, indexB) => {
+    const rowA = tableRows[indexA];
+    const rowB = tableRows[indexB];
+    if (!rowA || !rowB || rowA.task_id === rowB.task_id) return false;
+    if (stacked && rowA.inLine !== rowB.inLine) return false;
+    return true;
+  };
   const swapRows = (indexA, indexB) => {
-    const idA = tableRows[indexA]?.task_id;
-    const idB = tableRows[indexB]?.task_id;
-    if (idA == null || idB == null || idA === idB) return;
+    if (!canSwapRows(indexA, indexB)) return;
+    const idA = tableRows[indexA].task_id;
+    const idB = tableRows[indexB].task_id;
     const next = swapPatternsById(patterns, idA, idB);
     const nextIds = next.map(pattern => pattern.task_id);
     loadedTaskKeyRef.current = nextIds.join(',');
@@ -534,9 +549,19 @@ function MeasuredComparePage({ location }) {
       updated.delete(taskId);
       return updated;
     });
-    setPair(previous => previous.map((id, index) => (
-      id === taskId ? (next[index]?.task_id ?? next[0]?.task_id ?? null) : id
-    )));
+    setPair(previous => {
+      const [a, b] = previous;
+      if (a !== taskId && b !== taskId) return previous;
+      const pickOther = keep => next.find(pattern => pattern.task_id !== keep)?.task_id ?? null;
+      if (a === taskId && b === taskId) return [next[0]?.task_id ?? null, next[1]?.task_id ?? null];
+      if (a === taskId) return [pickOther(b), b];
+      return [a, pickOther(a)];
+    });
+    const nextBounds = measuredAngularBounds(next);
+    const clipped = clipRange(range, nextBounds);
+    setRange(clipped || undefined);
+    setMinimum(clipped ? clipped[0] : nextBounds ? nextBounds[0] : null);
+    setMaximum(clipped ? clipped[1] : nextBounds ? nextBounds[1] : null);
   };
   const helpText = plotNavigationHelp({
     wheelNeedsCtrl: true,
@@ -593,7 +618,7 @@ function MeasuredComparePage({ location }) {
         </div> : null}
         {view === 'stack' ? <div className="dara-toolbar-group">
           <label className="dara-toolbar-item" htmlFor="pattern-offset"><span>{offsetLabel}</span>
-            <InputNumber size="small" id="pattern-offset" min={0} value={offset} onChange={value => setOffset(value ?? 0)} style={{ width: 76 }} /></label>
+            <InputNumber size="small" id="pattern-offset" min={0} value={offset} onChange={value => { setOffset(value ?? 0); setViewRevision(previous => previous + 1); }} style={{ width: 76 }} /></label>
         </div> : null}
         {view === 'difference' ? <div className="dara-toolbar-group" aria-label="Difference">
           {['A', 'B'].map((name, index) => <label key={name} className="dara-toolbar-item"><span>{name}</span>
@@ -734,13 +759,13 @@ function MeasuredComparePage({ location }) {
               <Tooltip title="Move up">
                 <Button type="text" size="small" icon={<ArrowUpOutlined aria-hidden="true" />}
                   aria-label={`Move task ${row.task_id} up`}
-                  disabled={rowIndex === 0}
+                  disabled={rowIndex === 0 || !canSwapRows(rowIndex, rowIndex - 1)}
                   onClick={() => swapRows(rowIndex, rowIndex - 1)} />
               </Tooltip>
               <Tooltip title="Move down">
                 <Button type="text" size="small" icon={<ArrowDownOutlined aria-hidden="true" />}
                   aria-label={`Move task ${row.task_id} down`}
-                  disabled={rowIndex === tableRows.length - 1}
+                  disabled={rowIndex === tableRows.length - 1 || !canSwapRows(rowIndex, rowIndex + 1)}
                   onClick={() => swapRows(rowIndex, rowIndex + 1)} />
               </Tooltip>
               <Tooltip title="Remove from comparison">

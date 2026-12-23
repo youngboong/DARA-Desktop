@@ -209,6 +209,7 @@ export function fitSeries(plot) {
  */
 export function intervalProblem([lo, hi] = [], range = null) {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return 'enter both ends';
+  if (lo < 0 || hi > 180) return '2θ must be between 0° and 180°';
   if (!(lo < hi)) return '"from" must be below "to"';
   const [min, max] = Array.isArray(range) ? range.map(Number) : [];
   if (Number.isFinite(min) && Number.isFinite(max) && (hi <= min || lo >= max)) {

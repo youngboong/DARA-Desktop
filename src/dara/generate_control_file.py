@@ -155,7 +155,8 @@ def generate_control_file(
 
     xy_content = trim_pattern(xy_content)
     range_params = validate_analysis_range(xy_content[:, 0], wmin, wmax, excluded_ranges)
-    np.savetxt(xy_pattern_path, xy_content, fmt="%.6f")
+    if xy_pattern_path.resolve() != pattern_path.resolve():
+        np.savetxt(xy_pattern_path, xy_content, fmt="%.6f")
     background_lines = f"RU={background_degree}" if background_degree is not None else ""
     if background_anchors is not None:
         angles = xy_content[:, 0]

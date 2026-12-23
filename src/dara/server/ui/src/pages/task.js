@@ -53,10 +53,10 @@ import { colorPhaseTraces, compositionSegments, fillIndex, fillKeys, tidyFormula
 import { PLOT_BACKGROUND, PLOT_EXCLUDED } from '../components/plotTheme.mjs';
 import {
   BASELINE_LABEL, QUICK_CHECK_HINT, REFINE_ALL_FIRST, addedLabel, alternativeLink, alternativeOfVerdict, availableComparisonBase, baselineRequest, comparisonBase,
-  controlsLabel, deltaBaseText, deltaStrip, deltaText, leBailPhases, displayedCandidateOf, fitFromSearch, phaseSymbolLookup, searchWithFit,
+  controlsLabel, databaseIdOf, deltaBaseText, deltaStrip, deltaText, leBailPhases, displayedCandidateOf, fitFromSearch, phaseSymbolLookup, searchWithFit,
   formulaOfPhase, isQuickCheck, canonicalSelection, knownDisplayFormula, needsBaseline, parseSelection, plotQuery, refineAllRequest, relabelPhaseTraces,
   rememberDisplayFormulas, removeManyRequest,
-  referenceVariants, replacementOf, runText, selectOptionGroups, selectionLabel, spacegroupOfPhase, versionGone, versionPhaseOptions, versionReadyText,
+  referenceVariants, replacementOf, runText, selectOptionGroups, selectionLabel, spaceGroupPlotHtml, spacegroupOfPhase, versionGone, versionPhaseOptions, versionReadyText,
   weightSpread, weightText, NEAR_RWP_RATIO, phaseRecordLine, displayFormula, distinctPhaseLabel, formatSelection, formatSpaceGroup, phaseTableTsv, plainSpaceGroup, failureText } from '../components/versions.mjs';
 
 const { Text } = Typography;
@@ -556,23 +556,25 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
       : view?.data;
     if (traces && editing && grid) {
       const { anchors, selected } = anchorEdit;
+      const toPlotY = value => (scale === 'sqrt' ? Math.sqrt(Math.max(value, 0)) : value);
       traces = [...traces,
-        { x: grid, y: pchip(anchors, grid), type: 'scatter', mode: 'lines', name: 'Edited background', meta: 'bg-curve',
+        { x: grid, y: pchip(anchors, grid).map(toPlotY), type: 'scatter', mode: 'lines', name: 'Edited background', meta: 'bg-curve',
           // Not in plot.data, so the legend click handlers could not toggle it.
           line: { color: PLOT_BACKGROUND, width: 2 }, hoverinfo: 'skip', showlegend: false },
-        { x: anchors.map(point => point[0]), y: anchors.map(point => point[1]), type: 'scatter', mode: 'markers', name: 'Anchors',
+        { x: anchors.map(point => point[0]), y: anchors.map(point => toPlotY(point[1])),
+          customdata: anchors.map(point => point[1]), type: 'scatter', mode: 'markers', name: 'Anchors',
           meta: 'bg-anchors', cliponaxis: false, showlegend: false,
           marker: { size: 7, color: anchors.map((_, index) => (index === selected ? PLOT_BACKGROUND : 'rgba(255,255,255,0)')), line: { color: PLOT_BACKGROUND, width: 1.5 } },
-          hovertemplate: '2θ %{x:.3f}°<br>%{y:.1f}<extra>Anchor</extra>' }];
+          hovertemplate: '2θ %{x:.3f}°<br>%{customdata:.1f}<extra>Anchor</extra>' }];
     }
     return traces;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, previewSticks, plot, scale, grid, anchorKey]);
   const anchorEditing = React.useMemo(() => (editing && grid ? {
-    ...anchorEdit, curveOf: (anchors, xs) => pchip(anchors, xs || grid),
+    ...anchorEdit, scale, curveOf: (anchors, xs) => pchip(anchors, xs || grid),
   } : null),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [editing, grid, anchorKey, anchorEdit?.onChange]);
+  [editing, grid, anchorKey, anchorEdit?.onChange, scale]);
   const excludedKey = JSON.stringify(excludedRanges);
   const residualPeaks = React.useMemo(() => {
     if (identification || !plot?.data?.length) return [];
@@ -647,7 +649,7 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
   // Plotly keeps the handlers of its last redraw; these stable ones always call the current render's.
   const handlers = React.useRef({});
   const plotHandlers = React.useMemo(() => Object.fromEntries(['onLegendClick', 'onLegendDoubleClick', 'onDoubleClick', 'onClick', 'onHover', 'onUnhover',
-    'onAfterPlot', 'onCursor', 'onNavigate', 'onRelayout'].map(name => [name, event => handlers.current[name](event)])), []);
+    'onAfterPlot', 'onCursor', 'onNavigate', 'onRelayout'].map(name => [name, (...args) => handlers.current[name](...args)])), []);
   if (error) return <Alert type="error" showIcon message={error} />;
   // The container is measured while loading too, so the first draw already has the final width.
   if (!plot) return <div ref={containerRef} style={{ ...plotBoxStyle(height, true), display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spin /></div>;
@@ -715,10 +717,11 @@ const RefinementPlot = React.forwardRef(function RefinementPlot({
     const point = event?.points?.[0];
     const part = readoutCell('p');
     if (!point || !part) return;
-    // Names may carry <sub>/<i> (phase labels); everything else in them is shown as text.
+    // Names may carry <sub>/<i> or overline spans (phase labels); everything else in them is shown as text.
     const trace = point.data ? { ...point.data, x: point.fullData?.x ?? point.data.x, y: point.fullData?.y ?? point.data.y } : point.fullData;
     const name = String(trace?.name || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/&lt;(\/?)(sub|i)&gt;/g, '<$1$2>');
+      .replace(/&lt;(\/?)(sub|i)&gt;/g, '<$1$2>')
+      .replace(/&lt;span style="text-decoration:\s*overline"&gt;([^&<>]*)&lt;\/span&gt;/g, '<span style="text-decoration:overline">$1</span>');
     const cell = readoutCell('n');
     if (cell) cell.innerHTML = name;
     hoveredTraceRef.current = name ? trace : null;
@@ -1434,7 +1437,7 @@ function RefinementParamsSidebar({
     else update({ lattice: 'refine', lattice_percent: 2 });
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!dirty || locked || activeCount < 1) return;
     const clampedPct = Number.isFinite(Number(draft.lattice_percent)) && Number(draft.lattice_percent) > 0
       ? Math.min(10, Math.max(0.01, Number(draft.lattice_percent))) : 2;
@@ -1451,7 +1454,7 @@ function RefinementParamsSidebar({
     const changeKinds = [controlsChanged, bgChanged, removed.length > 0, Boolean(leBailPayload), stagedAdded.length > 0].filter(Boolean).length;
     if (changeKinds === 1 && stagedAdded.length > 0) {
       const addedNames = stagedAdded.map(item => item.formula || formulaOfPhase(item.ref));
-      onSubmit({
+      const accepted = await onSubmit({
         phases: stagedAdded.map(({ ref, source }) => ({ ref, source: source || 'task' })),
         origin: 'add_peak_search',
         refine_mode: addRefineMode,
@@ -1459,7 +1462,7 @@ function RefinementParamsSidebar({
           ? addedLabel(addedNames[0], { symbol: stagedAdded[0].spacegroup_symbol ?? symbolOf(stagedAdded[0].ref), number: stagedAdded[0].spacegroup_number, ref: stagedAdded[0].ref }, { displayedPhases: phases })
           : `Added ${addedNames.join(' + ')}`),
       });
-      onClearStaged?.();
+      if (accepted) onClearStaged?.();
       return;
     }
     if (changeKinds === 1 && removed.length > 0) {
@@ -1467,11 +1470,11 @@ function RefinementParamsSidebar({
       return;
     }
     if (changeKinds === 1 && leBailPayload) {
-      onSubmit({ origin: 'le_bail', le_bail: leBailPayload });
+      onSubmit({ origin: 'le_bail', le_bail: leBailPayload, refine_mode: 'full' });
       return;
     }
     if (changeKinds === 1 && bgChanged) {
-      onSubmit({ phases: [], background: bgPayload, origin: 'background', label: bgLabel });
+      onSubmit({ phases: [], background: bgPayload, origin: 'background', refine_mode: 'full', label: bgLabel });
       return;
     }
     const parts = [];
@@ -1489,12 +1492,13 @@ function RefinementParamsSidebar({
       origin: 'manual',
       label: clipSidebarLabel(parts.join('; ')),
     };
-    if (stagedAdded.length > 0) request.refine_mode = addRefineMode;
+    const forceFull = Boolean(controlsChanged || bgChanged || leBailPayload);
+    if (stagedAdded.length > 0 || forceFull) request.refine_mode = forceFull ? 'full' : addRefineMode;
     if (controlsChanged) request.controls = controlsPayload;
     if (bgChanged) request.background = bgPayload;
     if (leBailPayload) request.le_bail = leBailPayload;
-    onClearStaged?.();
-    onSubmit(request);
+    const accepted = await onSubmit(request);
+    if (accepted && stagedAdded.length > 0) onClearStaged?.();
   };
 
   return <aside className="dara-ws-params" aria-label="Parameters" id={id} hidden={hidden}>
@@ -1577,7 +1581,10 @@ function RefinementParamsSidebar({
             </Tooltip>
             <span className="dara-ws-phase-controls">
               {isRemoved ? <Button size="small" type="link" style={{ padding: 0, height: 'auto', fontSize: 'var(--dara-font-12)' }}
-                disabled={locked} onClick={() => update({ removed: removed.filter(item => item !== phase) })}>Undo</Button> : <>
+                disabled={locked} onClick={() => update({
+                  removed: removed.filter(item => item !== phase),
+                  leBail: initial.leBail === phase && draft.leBail === null ? phase : draft.leBail,
+                })}>Undo</Button> : <>
                 <Tooltip title={otherLeBail ? 'One Le Bail phase per fit' : 'Fit intensities freely (no wt%)'}>
                   <Checkbox checked={isLeBail} disabled={locked || otherLeBail}
                     onChange={event => update({ leBail: event.target.checked ? phase : null })}>Le Bail</Checkbox>
@@ -1946,16 +1953,28 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   const deltaRows = versionData?.final_result && baseSummary ? deltaStrip(baseSummary, versionData.final_result, symbolOf) : [];
   const displayedPhases = displayedResult ? (displayedResult.highlighted_phases || displayedResult.phases || []) : [];
   const displayedLeBail = leBailPhases(displayedResult);
+  const refParams = (versionNumber ? versionData?.refinement_params : data.additional_search_options?.refinement_params) || null;
   // Explicit background polynomial degree of the displayed fit (null: BGMN chooses it).
-  const baseDegree = versionNumber ? (versionData?.background?.degree ?? null)
-    : (data.final_refinement_params?.background_degree ?? null);
+  const baseDegree = versionNumber
+    ? (refParams?.background_degree ?? versionData?.background?.degree ?? null)
+    : (refParams?.background_degree ?? data.final_refinement_params?.background_degree
+      ?? (data.final_result?.background?.mode === 'fixed' ? data.final_result.background.terms : null));
+  const manualBackground = versionData?.background?.mode === 'manual'
+    ? versionData.background
+    : (Array.isArray(refParams?.background_anchors) ? { mode: 'manual', anchors: refParams.background_anchors } : null);
+  const baseWmin = refParams?.wmin ?? null;
+  const baseWmax = refParams?.wmax ?? null;
+  const measuredBounds = [
+    data.final_result?.fit_quality?.two_theta_min ?? displayedResult?.fit_quality?.two_theta_min,
+    data.final_result?.fit_quality?.two_theta_max ?? displayedResult?.fit_quality?.two_theta_max,
+  ];
 
   // Set only while the baseline check below is in flight, so a failed baseline is retried later.
   const baselineChecking = React.useRef(false);
   const runQuick = async (body, meta = {}) => {
     if (quick.busy || baselineChecking.current) {
       message.info('Refinement already running for this task.');
-      return;
+      return null;
     }
     const request = { base: currentSel, ...body };
     if (store.baselineStale && parseSelection(request.base) === 'best') {
@@ -1979,7 +1998,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         baselineChecking.current = false;
       }
     }
-    quick.start(request, { base: currentSel, afterDone: 'view', ...meta });
+    return quick.start(request, { base: request.base, afterDone: 'view', ...meta });
   };
   // Fast Add-phase versions keep the base phases fixed; this makes the full fit (which replaces the
   // quick check) and compares it with the quick check's own base.
@@ -2043,21 +2062,21 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         spacegroup_number: candidate.spacegroup_number, spacegroup_symbol: candidate.spacegroup_symbol,
       }]));
   };
-  const refineStaged = () => {
+  const refineStaged = async () => {
     if (!stagedAdded.length) return;
     const items = stagedAdded;
     setDrawerOpen(false);
     setPreview(null);
-    setStagedAdded([]);
     const label = items.length === 1
       ? addedLabel(items[0].formula || formulaOfPhase(items[0].ref),
         { symbol: items[0].spacegroup_symbol ?? symbolOf(items[0].ref), number: items[0].spacegroup_number, ref: items[0].ref },
         { displayedPhases, versions: store.versions })
       : `Added ${items.map(item => item.formula || formulaOfPhase(item.ref)).join(' + ')}`;
-    runQuick({
+    const accepted = await runQuick({
       phases: items.map(({ ref, source }) => ({ ref, source })), origin: 'add_peak_search', refine_mode: addRefineMode,
       label: clipSidebarLabel(label),
     });
+    if (accepted) setStagedAdded([]);
   };
   const drawerShown = drawerOpen && plot_id !== undefined;
   const structureShown = structureOpen && plot_id !== undefined;
@@ -2091,7 +2110,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
     } : {}),
   });
   const selectOptions = selectOptionGroups(data.all_results, store.versions);
-  const [backgroundOpen, setBackgroundOpen] = React.useState(false); // Refine > Exclude 2θ intervals…
+  const [backgroundOpen, setBackgroundOpen] = React.useState(false); // Refine > 2θ range…
   // The Parameters panel starts closed; once the analyst opens it, it stays open on this computer.
   const [paramsOpen, setParamsOpen] = React.useState(readParamsOpen);
   const showParamsPanel = open => { setParamsOpen(open); writeParamsOpen(open); };
@@ -2126,9 +2145,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // (`start`: the anchors it opened with; closing asks once they changed).
   const [curveEdit, setCurveEdit] = React.useState(null);
   React.useEffect(() => setCurveEdit(null), [plot_id]);
-  const manualBackground = versionData?.background?.mode === 'manual' ? versionData.background : null;
   const startCurveEdit = () => {
-    const params = (versionNumber ? versionData?.refinement_params : data.additional_search_options?.refinement_params) || {};
+    const params = refParams || {};
     const excluded = [...excludedRanges, ...(versionData?.background?.excluded_ranges || [])];
     loadPlot(task_id, plot_id).then(plot => {
       const series = fitSeries(plot);
@@ -2202,11 +2220,17 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
   // record where a formula and space group repeat ("ZrO2, P2₁/c, COD 1010912 (1.24 wt%)").
   const phaseLegend = traces => {
     const phases = [...new Set((traces || []).filter(trace => trace?.meta === 'phase-profile' && trace.legendgroup).map(trace => trace.legendgroup))];
+    const identity = name => `${formulaOfPhase(name)}_${spacegroupOfPhase(name)}`;
     return (traces || []).map(trace => {
       if (!['phase-profile', 'reflection'].includes(trace?.meta) || !trace.legendgroup || typeof trace.name !== 'string') return trace;
       const [, weight = ''] = /( \([^()]*wt%\))?$/.exec(trace.name);
-      const label = distinctPhaseLabel(trace.legendgroup, phases.length ? phases : [trace.legendgroup], databaseSymbolOf)
-        .replace(/^[^·,]+/, formula => formula.replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>'));
+      const list = phases.length ? phases : [trace.legendgroup];
+      const repeated = list.filter(other => identity(other) === identity(trace.legendgroup)).length > 1;
+      const formula = displayFormula(trace.legendgroup).replace(/(\d+(?:\.\d+)?)/g, '<sub>$1</sub>');
+      const sgNum = spacegroupOfPhase(trace.legendgroup);
+      const sym = databaseSymbolOf(trace.legendgroup);
+      const sg = sgNum === null && !sym ? null : spaceGroupPlotHtml(sym, sgNum);
+      const label = [formula, sg, repeated ? databaseIdOf(trace.legendgroup) : null].filter(Boolean).join(', ');
       return { ...trace, name: `${label}${weight}` };
     });
   };
@@ -2432,9 +2456,9 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         <ResultTitleContainer>
           <h2 style={{ margin: '8px 0 0', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>{`Fits (${candidateRows.length})`}</h2>
           <Button disabled={firstOtherCandidate === null}
-            // A is the adopted fit (or v1); B is the fit shown in the plot, else the next candidate.
+            // A is the adopted fit (or v1); B is the fit shown in the plot, else v1 (when A is not v1) or the next candidate.
             onClick={() => { const base = adoptedSel ?? 'best'; const shown = shownSel ?? 'best';
-              setCompare({ a: base, b: shown !== base ? shown : firstOtherCandidate }); }}>Compare fits</Button>
+              setCompare({ a: base, b: shown !== base ? shown : (base !== 'best' ? 'best' : firstOtherCandidate) }); }}>Compare fits</Button>
         </ResultTitleContainer>
         <Table className="dara-standalone-table" size="small" pagination={false} scroll={{ x: 'max-content' }} tableLayout="auto" style={{ marginTop: 4, marginBottom: 12 }}
           rowKey="source_index"
@@ -2528,7 +2552,9 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
           </Text> : null}
           <Button id="open-fit-workspace" type={routineAdopt ? 'default' : 'primary'} icon={<LineChartOutlined aria-hidden="true" />} onClick={() => setPlotId(shownSel)}>Open fit workspace</Button>
         </div>
-        <RefinementPlot ref={inlinePlotRef} task_id={task_id} plot_id={shownSel} excludedRanges={excludedRanges} height="clamp(320px, calc(100vh - 330px), 560px)" compact phaseColor={phaseColor} phaseLegend={phaseLegend}
+        <RefinementPlot ref={inlinePlotRef} task_id={task_id} plot_id={shownSel}
+          excludedRanges={dedupeRanges([...excludedRanges, ...(shownVersionNumber ? (versionDetails[shownVersionNumber]?.background?.excluded_ranges || []) : [])])}
+          height="clamp(320px, calc(100vh - 330px), 560px)" compact phaseColor={phaseColor} phaseLegend={phaseLegend}
           fitName={shownCode} unexplained={countedUnexplained(summary?.peak_diagnostics)} />
       </section> : null}
       <FitCautions cautions={summary.cautions} besideBanner={hasBanner} bannerReasons={reasonsText(summary?.confidence?.overall)} hasDwChip={Boolean(quality && dwWarn)} showHidden
@@ -2642,7 +2668,7 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
             <Dropdown trigger={['click']} disabled={quick.busy}
               menu={{ items: [
                 { key: 'phases', label: 'Choose reference phases…', title: 'Swap or add phases from the reference list of this task' },
-                { key: 'background', label: 'Exclude 2θ intervals…', title: 'Leave 2θ intervals out of the fit' },
+                { key: 'background', label: '2θ range…', title: 'Set 2θ range and excluded intervals' },
                 { type: 'divider' },
                 { key: 'structure', label: 'Structure (indicative)…', title: 'Refine atomic positions, B, or occupancies (indicative)' },
                 // Deleting sits last, apart; the adopted version stays until the adoption is removed.
@@ -2831,11 +2857,14 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
         <PhaseSelectionButton taskId={task_id} phases={displayedPhases} renderPhase={renderReference} searchText={mineralOf} busy={quick.busy}
           extraPhases={versionPhaseOptions(displayedPhases, store.versions)} symbolOf={symbolOf} hideButton openSignal={phaseSignal}
           onSubmit={request => runQuick(request)} />
-        {/* Only the excluded intervals: the background method is set in the Parameters panel. */}
+        {/* 2θ range and excluded intervals; the background method is set in the Parameters panel. */}
         <BackgroundEditor intervalsOnly open={backgroundOpen} onOpenChange={setBackgroundOpen} busy={quick.busy} disabled={quick.busy} baseDegree={baseDegree}
           initialRanges={dedupeRanges([...excludedRanges, ...(versionData?.background?.excluded_ranges || [])])}
+          initialWmin={baseWmin}
+          initialWmax={baseWmax}
           manual={Boolean(manualBackground)}
-          twoThetaRange={[displayedResult?.fit_quality?.two_theta_min, displayedResult?.fit_quality?.two_theta_max]}
+          manualAnchors={manualBackground?.anchors || null}
+          twoThetaRange={measuredBounds}
           getView={() => plotRef.current?.getViewRange?.() || null}
           onSubmit={(background, label) => runQuick({ phases: [], background, origin: 'background', label })} />
       </> : null}
@@ -3255,6 +3284,7 @@ function IdentificationDetail({ data, task_id, onDelete, sampleList }) {
   });
   return <>
     <FigureExportDialog open={figureOpen} onClose={() => setFigureOpen(false)} mode="identification" zoomRange={figureZoom}
+      fullRange={[rangeParams.wmin ?? data.two_theta_min ?? null, rangeParams.wmax ?? data.two_theta_max ?? null]}
       style={figureStyle} onStyle={setFigureStyle}
       interactive={{
         endpoint: `${URL}/task/${task_id}/figure-interactive`,

@@ -8,6 +8,36 @@ from dara.server.selected_refinement_router import _load
 router = APIRouter(prefix="/api")
 
 
+def _overlap_indices(x: np.ndarray, other: np.ndarray, atol: float = 1e-4) -> tuple[np.ndarray, np.ndarray]:
+    """One-to-one indices of points in ``x`` and ``other`` matching within ``atol``."""
+    a_idx = np.flatnonzero(np.isfinite(x))
+    b_idx = np.flatnonzero(np.isfinite(other))
+    a_idx = a_idx[np.argsort(x[a_idx])]
+    b_idx = b_idx[np.argsort(other[b_idx])]
+    ia: list[int] = []
+    ib: list[int] = []
+    i = j = 0
+    while i < a_idx.size and j < b_idx.size:
+        diff = float(x[a_idx[i]] - other[b_idx[j]])
+        if abs(diff) <= atol:
+            # Prefer the closest neighbour if the next point in either array is even nearer.
+            if i + 1 < a_idx.size and abs(float(x[a_idx[i + 1]] - other[b_idx[j]])) < abs(diff):
+                i += 1
+                continue
+            if j + 1 < b_idx.size and abs(float(x[a_idx[i]] - other[b_idx[j + 1]])) < abs(diff):
+                j += 1
+                continue
+            ia.append(int(a_idx[i]))
+            ib.append(int(b_idx[j]))
+            i += 1
+            j += 1
+        elif diff < 0:
+            i += 1
+        else:
+            j += 1
+    return np.asarray(ia, dtype=int), np.asarray(ib, dtype=int)
+
+
 def compare_fits(a, b, *range_params) -> dict:
     """Pointwise comparison of two fits on one grid (shared with ``/fit-compare``).
 
@@ -17,12 +47,17 @@ def compare_fits(a, b, *range_params) -> dict:
     phases only in ``a``, only in ``b`` and common to both.
     """
     x, other = np.asarray(a.plot_data.x, dtype=float), np.asarray(b.plot_data.x, dtype=float)
-    if x.shape != other.shape or not np.allclose(x, other, rtol=0, atol=1e-7):
-        raise HTTPException(409, "These fits use different angular grids; direct pointwise comparison is unavailable.")
     observed = np.asarray(a.plot_data.y_obs, dtype=float)
-    if not np.allclose(observed, b.plot_data.y_obs, rtol=1e-7, atol=1e-7):
-        raise HTTPException(409, "These fits use different observed intensities.")
+    other_observed = np.asarray(b.plot_data.y_obs, dtype=float)
     ya, yb = np.asarray(a.plot_data.y_calc, dtype=float), np.asarray(b.plot_data.y_calc, dtype=float)
+    if x.shape != other.shape or not np.allclose(x, other, rtol=0, atol=1e-7):
+        ia, ib = _overlap_indices(x, other, atol=1e-4)
+        if ia.size < 2:
+            raise HTTPException(409, "These fits use different angular grids; direct pointwise comparison is unavailable.")
+        x, observed, ya = x[ia], observed[ia], ya[ia]
+        other_observed, yb = other_observed[ib], yb[ib]
+    if not np.allclose(observed, other_observed, rtol=1e-7, atol=1e-7):
+        raise HTTPException(409, "These fits use different observed intensities.")
     valid = np.isfinite(x)
     for params in range_params:
         params = params or {}

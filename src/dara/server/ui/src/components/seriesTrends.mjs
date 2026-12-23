@@ -16,7 +16,7 @@ const phasesOf = item => (Array.isArray(item?.summary?.phases) ? item.summary.ph
 
 export const phaseKey = phase => phase?.label || phase?.name || '';
 
-const SPACE_GROUP = /^[PIFCRAB][0-9abcdemn\-_/:₀-₉]+$/;
+const SPACE_GROUP = /^[PIFCRAB][0-9abcdemn\-_/:₀-₉\u0304]+$/;
 
 /**
  * A phase label ("Fe2O3, R-3c"; " · " in labels stored before) as Plotly text, written as the tables write it
@@ -28,7 +28,7 @@ export function plotlyPhaseLabel(label) {
   return head.split(/ · |, /).map(segment => {
     if (SPACE_GROUP.test(segment) && (/[0-9\-_/]/.test(segment) || segment.length >= 4)) {
       return spaceGroupParts(segment).map(part => (part.kind === 'italic' ? `<i>${plotText(part.text)}</i>`
-        : part.kind === 'screw' ? `<sub>${plotText(part.text)}</sub>` : part.kind === 'bar' ? `${plotText(part.text)}̄`
+        : part.kind === 'screw' ? `<sub>${plotText(part.text)}</sub>` : part.kind === 'bar' ? `<span style="text-decoration:overline">${plotText(part.text)}</span>`
           : plotText(part.text))).join('');
     }
     // A database record ("COD 1010912") and a name ("Bixbyite-type") stay as written.

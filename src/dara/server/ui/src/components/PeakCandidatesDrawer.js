@@ -1,9 +1,9 @@
 import React from 'react';
-import { Alert, Button, Drawer, List, Modal, Radio, Space, Spin, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Button, Drawer, List, Modal, Radio, Space, Spin, Tag, Tooltip, Typography, message } from 'antd';
 import { CloseOutlined, TableOutlined } from '@ant-design/icons';
 import { NOT_AVAILABLE, postJson } from './QuickRefineProgress';
 import ReferenceSearch, { ExistingMark } from './ReferenceSearch';
-import ChemicalFormula, { FormulaText } from './ChemicalFormula';
+import ChemicalFormula, { FormulaText, SpaceGroupSymbol } from './ChemicalFormula';
 import PeriodicTablePicker from './PeriodicTablePicker.js';
 import { existingPhase, failureText, formatSelection, formatSpaceGroup, formulaOfPhase, knownDisplayFormula, refSourceForHint } from './versions.mjs';
 import {
@@ -15,6 +15,7 @@ const POOLS = ['candidate', 'input', 'library', 'cod'];
 const RETRY_MS = 3000;
 const MAX_RETRIES = 60; // 3 min: right after a server start the COD pool took ~2 min to load
 const AUTO_SHOWN = 5;
+const MAX_EXTRA_ELEMENTS = 8;
 
 /** Drawer width; kept as fallback width when rendered outside an inline workspace dock. */
 export const DRAWER_WIDTH = 'min(560px, max(360px, 38vw))';
@@ -134,7 +135,7 @@ function CandidateList({
           title={<Space wrap size="small">
             <Tooltip title={candidate.ref}><strong><ChemicalFormula formula={candidateFormula(candidate)} /></strong></Tooltip>
             {candidate.spacegroup_symbol || candidate.spacegroup_number ? <Tooltip title={candidate.spacegroup_number ? `Space group No. ${candidate.spacegroup_number}` : null}>
-              <Text type="secondary">{formatSpaceGroup(candidate.spacegroup_symbol, candidate.spacegroup_number)}</Text></Tooltip> : null}
+              <Text type="secondary">{candidate.spacegroup_symbol ? <SpaceGroupSymbol symbol={candidate.spacegroup_symbol} /> : formatSpaceGroup(null, candidate.spacegroup_number)}</Text></Tooltip> : null}
             <Tag>{SOURCE_LABEL[sourceKind(candidate.source)] || candidate.source}</Tag>
             {strength ? <Tooltip title="Strong: ≥2 peaks matched, 0 strong lines absent. Possible: matched with few absent lines (single peak max Possible). Weak: partial overlap.">
               <Tag color={strength.color}>{strength.label}</Tag>
@@ -258,13 +259,21 @@ export default function PeakCandidatesDrawer({
       <Button type="primary" onClick={() => setElementsOpen(false)}>Done</Button>
     </Space>}>
     {baseElements.length
-      ? <p style={{ marginTop: 0, marginBottom: 8, color: 'var(--dara-text-secondary)', fontSize: 12 }}>{`Task elements (${baseElements.join(', ')}) are always included. Select extra elements to search for impurities.`}</p>
-      : <p style={{ marginTop: 0, marginBottom: 8, color: 'var(--dara-text-secondary)', fontSize: 12 }}>Select elements to include in peak search.</p>}
+      ? <p style={{ marginTop: 0, marginBottom: 8, color: 'var(--dara-text-secondary)', fontSize: 12 }}>{`Task elements (${baseElements.join(', ')}) are always included. Select up to ${MAX_EXTRA_ELEMENTS} extra elements to search for impurities.`}</p>
+      : <p style={{ marginTop: 0, marginBottom: 8, color: 'var(--dara-text-secondary)', fontSize: 12 }}>{`Select up to ${MAX_EXTRA_ELEMENTS} elements to include in peak search.`}</p>}
     <PeriodicTablePicker
       open={elementsOpen}
       showRequired={false}
       allowed={extraElements}
-      onChange={({ allowed }) => setExtraElements(allowed.filter(el => !baseElements.includes(el)))}
+      onChange={({ allowed }) => {
+        const next = allowed.filter(el => !baseElements.includes(el));
+        if (next.length > MAX_EXTRA_ELEMENTS) {
+          message.warning(`Select at most ${MAX_EXTRA_ELEMENTS} extra elements.`);
+          setExtraElements(next.slice(0, MAX_EXTRA_ELEMENTS));
+        } else {
+          setExtraElements(next);
+        }
+      }}
     />
   </Modal>;
 

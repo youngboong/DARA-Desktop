@@ -130,16 +130,19 @@ export default function FitCompare({ taskId, a, b, open, onClose, onAdoptB, adop
   const adoptBlockedA = quickA ? REFINE_ALL_FIRST : null;
   const adoptBlocked = quickB ? REFINE_ALL_FIRST : null;
   const resetView = () => { setWindowFit(null); view.reset(); };
-  const changeScale = value => { setScale(value); setWindowFit(null); };
+  const changeScale = value => { setScale(value); setWindowFit(null); view.clearY(); };
   // A difference region: its 2θ window, both intensity axes fitted to the data inside it.
   const showRegion = region => {
     const [x0, x1] = regionBounds(region);
     const lo = Math.max(data.x[0], x0 - 0.5);
     const hi = Math.min(data.x[data.x.length - 1], x1 + 0.5);
     view.setXRange([lo, hi]);
-    const obsY = transformForScale(data.observed, scale);
-    const aY = transformForScale(data.a_calculated, scale);
-    const bY = transformForScale(data.b_calculated, scale);
+    const toAxis = values => (scale === 'log'
+      ? (Array.isArray(values) ? values.map(v => (v != null && v > 0 ? Math.log10(v) : null)) : values)
+      : transformForScale(values, scale));
+    const obsY = toAxis(data.observed);
+    const aY = toAxis(data.a_calculated);
+    const bY = toAxis(data.b_calculated);
     setWindowFit({ y: windowRange(data.x, [obsY, aY, bY], lo, hi),
       y2: windowRange(data.x, [data.a_residual, data.b_residual], lo, hi) });
   };
@@ -205,9 +208,12 @@ export default function FitCompare({ taskId, a, b, open, onClose, onAdoptB, adop
       <div className="dara-compare-plot">
         <Plot style={{ width: '100%', height: '100%' }} useResizeHandler
           data={addDSpacingHover([
-            { x: data.x, y: transformForScale(data.observed, scale), customdata: data.observed, name: 'Observed', type: 'scatter', mode: 'markers', marker: { size: 3, color: '#333' }, ...(scale === 'sqrt' ? { hovertemplate: '%{fullData.name}: %{customdata:.1f}<extra></extra>' } : {}) },
-            { x: data.x, y: transformForScale(data.a_calculated, scale), customdata: data.a_calculated, name: 'A calculated', type: 'scatter', mode: 'lines', line: { color: COLOR_A }, ...(scale === 'sqrt' ? { hovertemplate: '%{fullData.name}: %{customdata:.1f}<extra></extra>' } : {}) },
-            { x: data.x, y: transformForScale(data.b_calculated, scale), customdata: data.b_calculated, name: 'B calculated', type: 'scatter', mode: 'lines', line: { color: COLOR_B, dash: 'dash' }, ...(scale === 'sqrt' ? { hovertemplate: '%{fullData.name}: %{customdata:.1f}<extra></extra>' } : {}) },
+            { x: data.x, y: transformForScale(data.observed, scale), name: 'Observed', type: 'scatter', mode: 'markers', marker: { size: 3, color: '#333' },
+              ...(scale === 'sqrt' && Array.isArray(data.observed) ? { customdata: data.observed.map(v => [v]), hovertemplate: '%{fullData.name}: %{customdata[0]:.1f}<extra></extra>' } : {}) },
+            { x: data.x, y: transformForScale(data.a_calculated, scale), name: 'A calculated', type: 'scatter', mode: 'lines', line: { color: COLOR_A },
+              ...(scale === 'sqrt' && Array.isArray(data.a_calculated) ? { customdata: data.a_calculated.map(v => [v]), hovertemplate: '%{fullData.name}: %{customdata[0]:.1f}<extra></extra>' } : {}) },
+            { x: data.x, y: transformForScale(data.b_calculated, scale), name: 'B calculated', type: 'scatter', mode: 'lines', line: { color: COLOR_B, dash: 'dash' },
+              ...(scale === 'sqrt' && Array.isArray(data.b_calculated) ? { customdata: data.b_calculated.map(v => [v]), hovertemplate: '%{fullData.name}: %{customdata[0]:.1f}<extra></extra>' } : {}) },
             { x: data.x, y: data.a_residual, name: 'A obs − calc', type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y2', line: { color: COLOR_A } },
             { x: data.x, y: data.b_residual, name: 'B obs − calc', type: 'scatter', mode: 'lines', xaxis: 'x2', yaxis: 'y2', line: { color: COLOR_B, dash: 'dash' } },
           ], data.wavelength_angstrom)}

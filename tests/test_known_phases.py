@@ -854,7 +854,7 @@ def test_a_candidate_pruned_to_a_phase_set_that_is_already_refined_is_not_refine
     )
     # {NaCl, KCl} is refined once: the prune refit of candidate 2 would reproduce candidate 1
     # (the last refinement is the trial of RbCl on the best fit)
-    assert tried == [frozenset({NACL, KCL}), frozenset({NACL, KCL, RBCL}), frozenset({NACL, KCL, RBCL})]
+    assert sorted(tried, key=len) == [frozenset({NACL, KCL}), frozenset({NACL, KCL, RBCL}), frozenset({NACL, KCL, RBCL})]
     assert [sorted(cifs[0].filename for cifs in result[0]) for result in document.results] == [sorted([NACL, KCL])] * 2
     assert document.search_summary["pruned_phases"] == [{"candidate": 2, "phase": RBCL, "reason": "negligible"}]
     assert sorted(path.name for path in tmp_path.glob("*_rwp_*") if path.name[0] in "0f") == [

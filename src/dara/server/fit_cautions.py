@@ -264,7 +264,7 @@ def fit_cautions(
     classes = (diagnostics or {}).get("counts_by_class")
     if isinstance(classes, dict):
         cautions.extend(_classified_missing_cautions(diagnostics, classes))
-        return cautions
+        return lattice_cautions(cautions, phase_details)
     missing = _number(((diagnostics or {}).get("counts") or {}).get("missing"))
     if missing is not None and missing >= 1:
         cautions.append(
