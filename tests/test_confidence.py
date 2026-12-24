@@ -823,8 +823,10 @@ def test_same_compound_same_space_group_is_a_duplicate():
         assert phase["level"] == "ambiguous" and phase["weight_flag"] == "uncertain"
         assert phase["evidence"]["sibling"]["kind"] == "duplicate"
         # the entries read the same, so the other one is named by its database record
+        lbl = cf._label(other)
+        named = f"{lbl[:-1]}, {record})" if lbl.endswith(")") else f"{lbl} ({record})"
         assert phase["reasons"][0] == (
-            f"Same compound as {cf._label(other)}, {record}; weight split between entries unreliable."
+            f"Same compound as {named}; weight split between entries unreliable."
         )
     assert block["overall"]["level"] in ("check", "expert")
     assert any("Same compound as" in r for r in block["overall"]["reasons"])
@@ -834,10 +836,10 @@ def test_same_compound_same_space_group_is_a_duplicate():
     cod, mp = "MnCr2O4_227_(cod_9012051)-0", "MnCr2O4_227_(mp-28226)-0"
     spinel = _flagged({cod: (60.0, 0.5), mp: (40.0, 0.5)})
     assert spinel["phases"][cod]["reasons"][0] == (
-        "Same compound as MnCr2O4, Fd-3m, MP mp-28226; weight split between entries unreliable."
+        "Same compound as MnCr2O4 (Fd-3m, MP mp-28226); weight split between entries unreliable."
     )
-    assert {"Ambiguous evidence for MnCr2O4, Fd-3m, COD 9012051.",
-            "Ambiguous evidence for MnCr2O4, Fd-3m, MP mp-28226."} <= set(spinel["overall"]["reasons"])
+    assert {"Ambiguous evidence for MnCr2O4 (Fd-3m, COD 9012051).",
+            "Ambiguous evidence for MnCr2O4 (Fd-3m, MP mp-28226)."} <= set(spinel["overall"]["reasons"])
 
 
 def test_same_family_other_number_is_a_near_duplicate_and_other_family_a_polymorph():

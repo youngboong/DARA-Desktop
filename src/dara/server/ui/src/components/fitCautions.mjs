@@ -1,4 +1,4 @@
-import { distinctPhaseLabel, formatSymbolsInText, formulaOfPhase, spacegroupOfPhase } from './versions.mjs';
+import { displayFormula, distinctPhaseLabel, formatSpaceGroup, formatSymbolsInText, formulaOfPhase, spacegroupOfPhase } from './versions.mjs';
 
 const LEVEL_ORDER = { warning: 0, info: 1 };
 
@@ -27,23 +27,37 @@ export function cautionDisplay(item, fit = {}) {
   const phase = item?.phase;
   const label = phase ? distinctPhaseLabel(phase, phases, symbolOf) : null;
   const sibling = phase ? confidence?.[phase]?.evidence?.sibling : null;
+  let handled = false;
   if (item?.code === 'duplicate_phase' && sibling?.phase && (phases || []).includes(sibling.phase)) {
     text = `${label}: same compound as ${distinctPhaseLabel(sibling.phase, phases, symbolOf)}; the split of the amount between the two entries is not reliable.`;
+    handled = true;
   } else if (item?.code === 'weight_uncertain' && phase) {
     const fixedLattice = (details?.[phase]?.refinement_status?.codes || []).includes('lattice_fixed');
     const level = confidence?.[phase]?.level;
     const causes = [level === 'ambiguous' ? 'the identification is ambiguous' : level === 'weak' ? 'the evidence for the phase is weak' : null,
       fixedLattice ? 'the lattice was held at the database values' : null].filter(Boolean);
-    if (causes.length) text = `${label}: the weight fraction is uncertain because ${causes.join(' and ')}.`;
-  } else if (label) {
-    // The server names the phase by formula and space group; add the record where that repeats.
-    // (" · " joined the server's label before the comma form)
-    const parts = label.split(/ · |, /).slice(0, 2);
-    const plain = [parts.join(', '), parts.join(' · ')].find(head => text.startsWith(`${head}:`));
-    if (plain && label !== parts.join(', ')) text = `${label}${text.slice(plain.length)}`;
-    // "Ambiguous evidence for MnCr2O4, Fd3̄m." tied to one entry by `reasonItems`
-    else if (!plain && label !== parts.join(', ')) text = text.replace(`evidence for ${parts.join(', ')}.`, `evidence for ${label}.`)
-      .replace(`evidence for ${parts.join(', ')} (`, `evidence for ${label} (`);
+    if (causes.length) {
+      text = `${label}: the weight fraction is uncertain because ${causes.join(' and ')}.`;
+      handled = true;
+    }
+  }
+  if (!handled && label) {
+    // The server names the phase by formula and space group; normalize legacy separators and add the record where repeated.
+    const formula = displayFormula(phase);
+    const sg = spacegroupOfPhase(phase) === null && !symbolOf(phase) ? null : formatSpaceGroup(symbolOf(phase), spacegroupOfPhase(phase));
+    const baseHeads = sg ? [`${formula} (${sg})`, `${formula}, ${sg}`, `${formula} · ${sg}`] : [formula];
+    const startMatch = baseHeads.find(head => text.startsWith(`${head}:`));
+    if (startMatch) {
+      text = `${label}${text.slice(startMatch.length)}`;
+    } else {
+      for (const head of baseHeads) {
+        if (text.includes(`evidence for ${head}.`) || text.includes(`evidence for ${head} (`)) {
+          text = text.replace(`evidence for ${head}.`, `evidence for ${label}.`)
+            .replace(`evidence for ${head} (`, `evidence for ${label} (`);
+          break;
+        }
+      }
+    }
   }
   return splitUndefinedParameters(text);
 }

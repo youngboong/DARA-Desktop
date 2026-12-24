@@ -448,6 +448,8 @@ def _value_esd(value, esd, *, plain_decimals: int = 5, esd_digits: int = 2) -> s
 def _plain_name(phase: str, symbol: str | None = None) -> str:
     """Readable plain-text phase name; a merely appended space-group symbol is dropped."""
     label = _plain_label(phase)
+    if symbol and label.endswith(f" ({symbol})"):
+        return label[: -len(f" ({symbol})")]
     for joint in (", ", " · "):  # " · ": labels written before the comma form
         if symbol and label.endswith(f"{joint}{symbol}"):
             return label[: -len(f"{joint}{symbol}")]
@@ -456,7 +458,7 @@ def _plain_name(phase: str, symbol: str | None = None) -> str:
         from dara.plot import display_formula_of
 
         formula = display_formula_of(phase) or match.group(1)
-        if label.startswith((formula + ", ", formula + " · ")):
+        if label.startswith((formula + " (", formula + ", ", formula + " · ")):
             return formula
     return label
 
@@ -470,7 +472,7 @@ def _name_html(phase: str) -> str:
     if match:
         plain = display_formula_of(phase) or match.group(1)
         formula = re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(plain))
-        if shown.startswith((formula + ", ", formula + " · ")):
+        if shown.startswith((formula + " (", formula + ", ", formula + " · ")):
             return formula
     return shown
 

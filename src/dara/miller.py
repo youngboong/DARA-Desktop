@@ -117,7 +117,8 @@ def usual_hkl_lookup(refinement):
 
     def lookup(phase, hkl):
         if phase not in lattices:
-            lattices[phase] = refined_lattice(refinement, phase)
+            lat = refined_lattice(refinement, phase)
+            lattices[phase] = FixedMetric(lat) if lat is not None else None
         return usual_hkl(tuple(int(value) for value in hkl), space_group_number(phase), lattices[phase])
 
     return lookup

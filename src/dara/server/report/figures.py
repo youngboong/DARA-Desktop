@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import re
 import threading
+from contextlib import contextmanager
 from typing import Literal
 
 import numpy as np
@@ -123,6 +124,48 @@ EXCLUDED_LABEL = "Excluded from refinement"
 def _font_size(width_mm: float) -> float:
     """Axis/tick font size (pt): 8 pt at single column (85 mm), scaling to 10 pt at double column (170 mm)."""
     return round(FONT_SIZE + 2.0 * min(max((float(width_mm) - 85.0) / 85.0, 0.0), 1.0), 1)
+
+
+def _custom_size(custom: dict | None, key: str, default: float, lo: float, hi: float) -> float:
+    if not isinstance(custom, dict):
+        return default
+    raw = custom.get(key)
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if not np.isfinite(value):
+        return default
+    return min(max(value, lo), hi)
+
+
+@contextmanager
+def _hidden_artists(artists):
+    items = [artist for artist in artists if artist is not None]
+    saved = [artist.get_visible() for artist in items]
+    for artist in items:
+        artist.set_visible(False)
+    try:
+        yield
+    finally:
+        for artist, vis in zip(items, saved):
+            artist.set_visible(vis)
+
+
+def _style_yaxis_phase_ticks(ax, n_numeric: int, colors: list[str], tick_size: float, legend_size: float) -> list[object]:
+    phase_labels = []
+    for idx, tick in enumerate(ax.yaxis.get_major_ticks()):
+        if idx < n_numeric:
+            tick.label1.set_fontsize(tick_size)
+        else:
+            tick.tick1line.set_visible(False)
+            tick.tick2line.set_visible(False)
+            tick.label1.set_color(colors[(idx - n_numeric) % len(colors)])
+            tick.label1.set_fontsize(legend_size)
+            phase_labels.append(tick.label1)
+    return phase_labels
 
 
 def _default_label(name: str) -> str:
@@ -347,18 +390,33 @@ def _apply_interactive_edits(
     default_ylabel: str,
     reflections_meta: list[dict] | None,
     meta_out: dict | None,
+    xlabel_size: float | None = None,
+    ylabel_size: float | None = None,
+    tick_size: float | None = None,
+    legend_size: float | None = None,
+    hkl_size: float | None = None,
+    base_font: float | None = None,
+    yaxis_phase_hook=None,
 ) -> None:
     """Apply post-layout ``custom`` edits (HKL hide/move/add, axis labels, text boxes) and collect ``meta_out``."""
     c = custom if isinstance(custom, dict) else {}
+    eff_base = float(base_font if base_font is not None else label_size + 1.0)
+    eff_xlabel = float(xlabel_size if xlabel_size is not None else eff_base)
+    eff_ylabel = float(ylabel_size if ylabel_size is not None else eff_base)
+    eff_tick = float(tick_size if tick_size is not None else eff_base)
+    eff_legend = float(legend_size if legend_size is not None else label_size)
+    eff_hkl = float(hkl_size if hkl_size is not None else label_size)
     has_hangul = lambda s: any("\uac00" <= ch <= "\ud7a3" or "\u3131" <= ch <= "\u318e" for ch in s)
     xlabel_ov = c.get("xlabel")
     if isinstance(xlabel_ov, str) and xlabel_ov.strip():
         clean_x = xlabel_ov.strip()
-        ax.set_xlabel(_custom_mathtext(clean_x), **({"fontfamily": ["Malgun Gothic", "Arial", "DejaVu Sans"]} if has_hangul(clean_x) else {}))
+        ax.set_xlabel(_custom_mathtext(clean_x), fontsize=eff_xlabel,
+                      **({"fontfamily": ["Malgun Gothic", "Arial", "DejaVu Sans"]} if has_hangul(clean_x) else {}))
     ylabel_ov = c.get("ylabel")
     if isinstance(ylabel_ov, str) and ylabel_ov.strip():
         clean_y = ylabel_ov.strip()
-        ax.set_ylabel(_custom_mathtext(clean_y), **({"fontfamily": ["Malgun Gothic", "Arial", "DejaVu Sans"]} if has_hangul(clean_y) else {}))
+        ax.set_ylabel(_custom_mathtext(clean_y), fontsize=eff_ylabel,
+                      **({"fontfamily": ["Malgun Gothic", "Arial", "DejaVu Sans"]} if has_hangul(clean_y) else {}))
 
     hidden_ids = {str(item) for item in (c.get("hkl_hidden") or []) if item is not None}
     moves = c.get("hkl_moves") if isinstance(c.get("hkl_moves"), dict) else {}
@@ -392,7 +450,7 @@ def _apply_interactive_edits(
                     rotation=90,
                     ha="center",
                     va="center",
-                    fontsize=label_size,
+                    fontsize=eff_hkl,
                     color=info["color"],
                     arrowprops=arrow,
                     annotation_clip=False,
@@ -443,7 +501,7 @@ def _apply_interactive_edits(
                 rotation=90,
                 ha="center",
                 va="center",
-                fontsize=label_size,
+                fontsize=eff_hkl,
                 color=color,
                 arrowprops=arrow,
                 annotation_clip=False,
@@ -464,7 +522,7 @@ def _apply_interactive_edits(
                 rotation_mode="anchor",
                 ha="left",
                 va="center",
-                fontsize=label_size,
+                fontsize=eff_hkl,
                 color=color,
                 zorder=6,
             )
@@ -504,9 +562,9 @@ def _apply_interactive_edits(
         color_raw = str(box_item.get("color") or "#000000")
         color = color_raw if _HEX_COLOR_RE.match(color_raw) else "#000000"
         try:
-            fs = min(max(float(box_item.get("fontsize") or label_size), 6.0), 14.0)
+            fs = min(max(float(box_item.get("fontsize") or eff_legend), 6.0), 14.0)
         except (TypeError, ValueError):
-            fs = label_size
+            fs = eff_legend
         boxed = bool(box_item.get("boxed", True))
         txt_art = ax.text(
             ax_x, ax_y, _custom_mathtext(raw_txt), transform=ax.transAxes,
@@ -520,12 +578,41 @@ def _apply_interactive_edits(
             "color": color, "fontsize": fs, "boxed": boxed,
         }
 
+    if yaxis_phase_hook is not None:
+        strip_entries = yaxis_phase_hook()
+
     if meta_out is not None:
         figure.canvas.draw()
+        if yaxis_phase_hook is not None:
+            strip_entries = yaxis_phase_hook()
         renderer = figure.canvas.get_renderer()
         fig_w, fig_h = float(figure.bbox.width), float(figure.bbox.height)
         inv_axes = ax.transAxes.inverted()
+        meta_out["aspect"] = round(fig_w / max(fig_h, 1.0), 6)
+        meta_out["height_ratio"] = round(fig_h / max(fig_w, 1.0), 3)
+        meta_out["font_defaults"] = {
+            "xlabel": round(eff_base, 1),
+            "ylabel": round(eff_base, 1),
+            "tick": round(eff_base, 1),
+            "legend": round(max(eff_base - 1.0, 5.0), 1),
+            "hkl": round(max(eff_base - 1.0, 5.0), 1),
+        }
+        meta_out["font_sizes"] = {
+            "xlabel": round(eff_xlabel, 1),
+            "ylabel": round(eff_ylabel, 1),
+            "tick": round(eff_tick, 1),
+            "legend": round(eff_legend, 1),
+            "hkl": round(eff_hkl, 1),
+        }
         meta_out["axes_box"] = _bbox_norm(ax.get_window_extent(renderer), fig_w, fig_h)
+        meta_out["xlabel_box"] = (
+            _bbox_norm(ax.xaxis.label.get_window_extent(renderer), fig_w, fig_h)
+            if str(ax.get_xlabel() or "").strip() else None
+        )
+        meta_out["ylabel_box"] = (
+            _bbox_norm(ax.yaxis.label.get_window_extent(renderer), fig_w, fig_h)
+            if str(ax.get_ylabel() or "").strip() else None
+        )
         meta_out["xlim"] = [round(float(v), 4) for v in ax.get_xlim()]
         meta_out["ylim"] = [round(float(v), 4) for v in ax.get_ylim()]
         meta_out["default_xlabel"] = default_xlabel
@@ -577,7 +664,8 @@ def _apply_interactive_edits(
             {"phase_index": idx, "key": key, "box": _bbox_norm(art.get_window_extent(renderer), fig_w, fig_h)}
             for idx, key, art in strip_entries
         ]
-        meta_out["reflections"] = list(reflections_meta or [])
+        if reflections_meta is not None:
+            meta_out["reflections"] = list(reflections_meta)
 
 
 def _reflection_positions(refinement, names: list[str]) -> dict[str, np.ndarray]:
@@ -1040,11 +1128,18 @@ def pattern_figure(
         scale = float(y.max() - y.min()) if normalize else common
         shown.append((x, (y - y.min()) / (scale or 1.0) + index * STACK_STEP, float(y.min()), scale or 1.0, pattern))
 
-    font_size = _font_size(width_mm)
-    label_size = font_size - 1.0
+    base_font = _font_size(width_mm)
+    tick_size = _custom_size(custom, "tick_size", base_font, 5.0, 18.0)
+    xlabel_size = _custom_size(custom, "xlabel_size", base_font, 5.0, 20.0)
+    ylabel_size = _custom_size(custom, "ylabel_size", base_font, 5.0, 20.0)
+    legend_size = _custom_size(custom, "legend_size", max(base_font - 1.0, 5.0), 5.0, 18.0)
+    hkl_size = _custom_size(custom, "hkl_size", max(base_font - 1.0, 5.0), 5.0, 16.0)
+    font_size = base_font
+    label_size = legend_size
     font_scale = font_size / FONT_SIZE
     n_phases = len(phases)
     n_strips = n_phases if bars else 0
+    phase_name_mode = names if (names in {"legend", "strips", "yaxis"} and bars) else "legend"
     frame_mm = max(width_mm - 14.0 * font_scale, 10.0)
     legend_hidden = bool((custom or {}).get("legend_hidden"))
     legend_pos = _valid_legend_pos(custom)
@@ -1061,10 +1156,17 @@ def pattern_figure(
             "label_plain": plain_lbl,
             "color": PHASE_COLORS[index % len(PHASE_COLORS)],
         })
-    legend_cols = (_legend_columns(shown_phase_labels, font_size, label_size, frame_mm)
-                   if n_phases and not legend_hidden and (names != "strips" or not bars) else 0)  # strip names need the strips
+    legend_cols = (_legend_columns(shown_phase_labels, font_size, legend_size, frame_mm)
+                   if n_phases and not legend_hidden and phase_name_mode == "legend" else 0)
     legend_rows = -(-n_phases // legend_cols) if legend_cols else 0
-    strip_label_mm = STRIP_LABEL_MM * font_scale if (n_phases and names == "strips" and bars) else 0.0
+    strip_label_mm = (
+        STRIP_LABEL_MM * (legend_size / max(FONT_SIZE - 1.0, 1.0))
+        if (n_phases and phase_name_mode == "strips") else 0.0
+    )
+    min_strip_mm = (
+        max(STRIP_MIN_MM, legend_size / 72.0 * 25.4 * 1.45)
+        if phase_name_mode == "yaxis" else STRIP_MIN_MM
+    )
     head_mm = HEAD_MM + LEGEND_ROW_MM * font_scale * legend_rows  # the legend sits above the top pattern
     stack_mm = (
         width_mm * 0.44 if len(shown) == 1
@@ -1077,9 +1179,14 @@ def pattern_figure(
     strips_room_mm = max(page_mm - stack_mm,
                          min(page_mm / 2, page_mm - head_mm - LEGEND_ROW_MM * font_scale * stack_units))
     strip_mm = max(min(STRIP_MM + strip_label_mm, (strips_room_mm - GAP_MM) / max(n_strips, 1)),
-                   strip_label_mm + STRIP_MIN_MM)
+                   strip_label_mm + min_strip_mm)
     strips_mm = GAP_MM + n_strips * strip_mm if n_strips else 0.0
-    stack_mm = min(stack_mm, max(page_mm - strips_mm, head_mm + PATTERNS_MIN_MM))
+    if isinstance(custom, dict) and custom.get("height_ratio") is not None:
+        height_ratio = _custom_size(custom, "height_ratio", HEIGHT_RATIO, 0.35, 1.30)
+        target_height = min(MAX_HEIGHT_MM, max(45.0, width_mm * height_ratio))
+        stack_mm = max(target_height - MARGIN_MM * font_scale - strips_mm, head_mm + PATTERNS_MIN_MM)
+    else:
+        stack_mm = min(stack_mm, max(page_mm - strips_mm, head_mm + PATTERNS_MIN_MM))
     unit_mm = (stack_mm - head_mm) / stack_units  # mm per unit of intensity
     axes_mm = stack_mm + strips_mm
     height_mm = axes_mm + MARGIN_MM * font_scale
@@ -1109,8 +1216,9 @@ def pattern_figure(
 
         texts = []  # labels the legend must clear
         points = []  # curves and symbols the legend must clear: (x, y) arrays
+        heavy_artists = []
         for x, y, _, _, pattern in shown:
-            ax.plot(x, y, color=OBSERVED_COLOR, lw=0.6, zorder=3)
+            heavy_artists.extend(ax.plot(x, y, color=OBSERVED_COLOR, lw=0.6, zorder=3))
             points.append((x, y))
             placed: list[tuple[float, float]] = []
             if symbols:
@@ -1130,38 +1238,40 @@ def pattern_figure(
                         placed.append((px, level))
                         xs.append(px)
                         ys.append(level)
-                    ax.plot(xs, ys, linestyle="none", marker=markers[phase_index], markersize=3.2,
-                            markeredgewidth=0, color=colors[phase_index], zorder=4)
+                    heavy_artists.extend(ax.plot(xs, ys, linestyle="none", marker=markers[phase_index], markersize=3.2,
+                                                 markeredgewidth=0, color=colors[phase_index], zorder=4))
                     points.append((np.asarray(xs, float), np.asarray(ys, float) + units(0.6)))
             if pattern.get("label"):
-                # above the curve and the marks under the whole label (label_size Arial: about 0.55 em per character)
-                start = high - (len(str(pattern["label"])) * 0.55 * label_size / 72 * 25.4 + 2.0) * deg_per_mm
+                # above the curve and the marks under the whole label (legend_size Arial: about 0.55 em per character)
+                start = high - (len(str(pattern["label"])) * 0.55 * legend_size / 72 * 25.4 + 2.0) * deg_per_mm
                 tail = x >= start
                 level = float(y[tail].max()) if tail.any() else float(y[-1])
                 level = max([level] + [height + units(1.0) for px, height in placed if px >= start])
                 texts.append(ax.annotate(
                     str(pattern["label"]).replace("$", r"\$"), (high, level), xytext=(-3, 2),
-                    textcoords="offset points", ha="right", va="bottom", fontsize=label_size, zorder=5))
+                    textcoords="offset points", ha="right", va="bottom", fontsize=legend_size, zorder=5))
 
         strip_entries: list[tuple[int, str, object]] = []
+        strip_centers: list[float] = []
         for index, phase in enumerate(phases[:n_strips]):
             strip_top = -units(GAP_MM + index * strip_mm)
             base = strip_top - units(strip_mm - 0.4)
             bar = units(strip_mm - strip_label_mm - 1.2)
+            strip_centers.append(base + 0.5 * bar)
             tt, relative = np.asarray(phase["two_theta"], float), np.asarray(phase["intensity"], float)
             inside = (tt >= low) & (tt <= high) & np.isfinite(relative)
-            ax.hlines(base, low, high, color=colors[index], lw=0.4, zorder=2)
-            ax.vlines(tt[inside], base, base + bar * np.clip(relative[inside], 0, 100) / 100,
-                      color=colors[index], lw=0.7, zorder=3)
-            if names == "strips" and bars:
+            heavy_artists.append(ax.hlines(base, low, high, color=colors[index], lw=0.4, zorder=2))
+            heavy_artists.append(ax.vlines(tt[inside], base, base + bar * np.clip(relative[inside], 0, 100) / 100,
+                                           color=colors[index], lw=0.7, zorder=3))
+            if phase_name_mode == "strips":
                 label_y = strip_top - units(0.7)
                 strip_art = ax.annotate(shown_phase_labels[index], (high, label_y), xytext=(-3 - (6 if symbols else 0), 0),
-                                        textcoords="offset points", ha="right", va="top", fontsize=label_size, zorder=5)
+                                        textcoords="offset points", ha="right", va="top", fontsize=legend_size, zorder=5)
                 strip_entries.append((index, phase_entries[index]["key"], strip_art))
                 if symbols:
-                    ax.plot([high - 5.5 / 72 * 25.4 * deg_per_mm], [label_y - units(1.35)], linestyle="none",
-                            marker=markers[index], markersize=3.2, markeredgewidth=0, color=colors[index],
-                            clip_on=False, zorder=5)
+                    heavy_artists.extend(ax.plot([high - 5.5 / 72 * 25.4 * deg_per_mm], [label_y - units(1.35)], linestyle="none",
+                                                 marker=markers[index], markersize=3.2, markeredgewidth=0, color=colors[index],
+                                                 clip_on=False, zorder=5))
         legend = None
         if legend_rows:
             handles = [Line2D([], [], linestyle="none", marker=markers[index], markersize=3.2 * font_scale, markeredgewidth=0,
@@ -1171,10 +1281,10 @@ def pattern_figure(
             if legend_pos:
                 legend = ax.legend(handles, shown_phase_labels, loc="upper right",
                                    bbox_to_anchor=legend_pos,
-                                   fontsize=label_size, ncols=legend_cols,
+                                   fontsize=legend_size, ncols=legend_cols,
                                    **{**LEGEND_STYLE, "borderaxespad": 0.0})
             else:
-                legend = ax.legend(handles, shown_phase_labels, loc="upper right", fontsize=label_size,
+                legend = ax.legend(handles, shown_phase_labels, loc="upper right", fontsize=legend_size,
                                    ncols=legend_cols, **LEGEND_STYLE)
 
         for start, end in _clean_ranges(excluded_ranges, low, high):
@@ -1193,7 +1303,7 @@ def pattern_figure(
                     continue
                 texts.append(ax.annotate(
                     text.replace("$", r"\$"), position, xytext=(0, 3), textcoords="offset points", ha="center",
-                    va="bottom", fontsize=label_size, color="black", annotation_clip=True,
+                    va="bottom", fontsize=legend_size, color="black", annotation_clip=True,
                     bbox={"boxstyle": "square,pad=0.2", "fc": "white", "ec": "#c9cdc6", "lw": 0.4, "alpha": 0.85},
                     zorder=6,
                 ))
@@ -1204,28 +1314,46 @@ def pattern_figure(
 
         ax.set_xlim(low, high)
         ax.set_ylim(bottom, top)
-        ax.set_yticks([])  # arbitrary units: no intensity numbers
+        yaxis_hook = None
+        if phase_name_mode == "yaxis" and n_strips:
+            ax.set_yticks(strip_centers, shown_phase_labels)
+
+            def _yaxis_hook_pattern():
+                arts = _style_yaxis_phase_ticks(ax, 0, colors, tick_size, legend_size)
+                return [(i, phase_entries[i]["key"], art) for i, art in enumerate(arts)]
+
+            yaxis_hook = _yaxis_hook_pattern
+            strip_entries = yaxis_hook()
+        else:
+            ax.set_yticks([])  # arbitrary units: no intensity numbers
+        ax.tick_params(axis="both", which="major", labelsize=tick_size)
         ax.xaxis.set_minor_locator(AutoMinorLocator())
         default_ylabel = "Intensity (a.u.)"
         default_xlabel = "2θ (°)"
-        ax.set_ylabel(default_ylabel)
-        ax.set_xlabel(default_xlabel)
-        if hkl:
-            top, written = _pattern_hkl(figure, ax, shown[-1], hkl, colors, (low, high), deg_per_mm, bottom, top,
-                                        HKL_PATTERN_MAX if width_mm >= 120 else HKL_PATTERN_MAX // 2,
-                                        label_size=label_size, obstacles=list(texts), curves=points)
-            texts.extend(written)
-        if legend is not None and not legend_pos:
-            _clear_legend(figure, ax, legend, texts, points, bottom, top)
-        if custom is not None or meta_out is not None:
-            top_x, top_y = shown[-1][0], shown[-1][1]
-            _apply_interactive_edits(
-                figure, ax, custom=custom, curve_x=top_x, curve_y=top_y, low=low, high=high,
-                colors=colors, label_size=label_size, legend=legend, legend_hidden=legend_hidden,
-                phase_entries=phase_entries, strip_entries=strip_entries,
-                default_xlabel=default_xlabel, default_ylabel=default_ylabel,
-                reflections_meta=reflections_meta, meta_out=meta_out,
-            )
+        ax.set_ylabel(default_ylabel, fontsize=ylabel_size)
+        ax.set_xlabel(default_xlabel, fontsize=xlabel_size)
+        with _hidden_artists(heavy_artists):
+            if hkl:
+                top, written = _pattern_hkl(figure, ax, shown[-1], hkl, colors, (low, high), deg_per_mm, bottom, top,
+                                            HKL_PATTERN_MAX if width_mm >= 120 else HKL_PATTERN_MAX // 2,
+                                            label_size=hkl_size, obstacles=list(texts), curves=points)
+                texts.extend(written)
+            if legend is not None and not legend_pos:
+                _clear_legend(figure, ax, legend, texts, points, bottom, top)
+            if custom is not None or meta_out is not None:
+                top_x, top_y = shown[-1][0], shown[-1][1]
+                _apply_interactive_edits(
+                    figure, ax, custom=custom, curve_x=top_x, curve_y=top_y, low=low, high=high,
+                    colors=colors, label_size=legend_size, legend=legend, legend_hidden=legend_hidden,
+                    phase_entries=phase_entries, strip_entries=strip_entries,
+                    default_xlabel=default_xlabel, default_ylabel=default_ylabel,
+                    reflections_meta=reflections_meta, meta_out=meta_out,
+                    xlabel_size=xlabel_size, ylabel_size=ylabel_size,
+                    tick_size=tick_size, legend_size=legend_size, hkl_size=hkl_size,
+                    base_font=base_font, yaxis_phase_hook=yaxis_hook,
+                )
+            elif yaxis_hook is not None:
+                yaxis_hook()
         return _save(figure, fmt, dpi)
 
 
@@ -1277,18 +1405,21 @@ def _pattern_hkl(figure, ax, curve, candidates, colors, window, deg_per_mm, bott
     renderer = figure.canvas.get_renderer()
 
     def settle(top, items):
+        drew_clean = False
         for _ in range(3):  # the axes height settles with the layout: measure, raise the top, measure again
             figure.canvas.draw()
             inverse = ax.transData.inverted()
             needed = max([top] + [inverse.transform((0, label.get_window_extent(renderer).y1))[1] for label, _ in items])
             if needed <= top * 1.0001:
+                drew_clean = True
                 break
             top = needed + (needed - bottom) * 0.01
             ax.set_ylim(bottom, top)
-        return top
+        return top, drew_clean
 
-    def prune(items):
-        figure.canvas.draw()
+    def prune(items, needs_draw=True):
+        if needs_draw:
+            figure.canvas.draw()
         frame = ax.get_window_extent(renderer)
         taken = [text.get_window_extent(renderer) for text in obstacles]
         points = [ax.transData.transform(np.column_stack([cx, cy])) for cx, cy in curves if len(cx)]
@@ -1325,11 +1456,11 @@ def _pattern_hkl(figure, ax, curve, candidates, colors, window, deg_per_mm, bott
         return kept
 
     start = top
-    top = settle(top, artists)
-    artists = prune(artists)
+    top, drew_clean = settle(top, artists)
+    artists = prune(artists, needs_draw=not drew_clean)
     ax.set_ylim(bottom, start)  # room for the labels kept only
-    top = settle(start, artists)
-    artists = prune(artists)
+    top, drew_clean = settle(start, artists)
+    artists = prune(artists, needs_draw=not drew_clean)
     return top, [label for label, _ in artists]
 
 
@@ -1407,6 +1538,7 @@ def fit_figure(
     observed_peaks=None,
     custom: dict | None = None,
     meta_out: dict | None = None,
+    include_reflections: bool = True,
 ) -> bytes:
     """Render the refinement fit as PNG, SVG or PDF bytes (deterministic for equal input).
 
@@ -1418,7 +1550,7 @@ def fit_figure(
     ``references`` are kept for caller compatibility. ``annotations``: the analyst's plot labels
     (``{two_theta, intensity, text}``), written as plain text. An identification (no calculated
     curve) is drawn as a phase-identification figure (:func:`identification_figure`); ``peaks``,
-    ``names``, ``bars`` are its style (unused for a fit).
+    ``names``, ``bars`` are its style (``names`` supports ``legend``, ``strips``, ``yaxis`` on both).
     """
     if getattr(refinement.plot_data, "y_calc", None) is None:
         return identification_figure(
@@ -1427,6 +1559,7 @@ def fit_figure(
             references=references, peaks=peaks, names=names, bars=bars,
             two_theta_min=two_theta_min, two_theta_max=two_theta_max,
             observed_peaks=observed_peaks, custom=custom, meta_out=meta_out,
+            include_reflections=include_reflections,
         )
     if fmt not in {"png", "svg", "pdf"}:
         raise ValueError(f"Unsupported figure format: {fmt}")
@@ -1456,11 +1589,12 @@ def fit_figure(
         background = background[in_window]
         profiles = {name: values[in_window] for name, values in profiles.items()}
 
-    names = list(refinement.lst_data.phases_results)
-    colors = [PHASE_COLORS[i % len(PHASE_COLORS)] for i in range(max(len(names), 1))]
+    phase_names = list(refinement.lst_data.phases_results)
+    phase_name_mode = names if names in {"legend", "strips", "yaxis"} else "legend"
+    colors = [PHASE_COLORS[i % len(PHASE_COLORS)] for i in range(max(len(phase_names), 1))]
     labels = {}
     phase_entries = []
-    for index, name in enumerate(names):
+    for index, name in enumerate(phase_names):
         base_label = str((phase_labels or {}).get(name) or '').replace('$', r'\$') or _default_label(name)
         rendered_lbl, plain_lbl = _custom_phase_text(custom, name, index, base_label)
         labels[name] = rendered_lbl
@@ -1471,7 +1605,7 @@ def fit_figure(
             "label_plain": plain_lbl,
             "color": colors[index],
         })
-    reflections = _reflection_positions(refinement, names)
+    reflections = _reflection_positions(refinement, phase_names)
     if two_theta_min is not None or two_theta_max is not None:
         reflections = {
             name: pos[(pos >= low) & (pos <= high)] for name, pos in reflections.items()
@@ -1490,11 +1624,18 @@ def fit_figure(
     from matplotlib.patches import Patch
     from matplotlib.ticker import AutoMinorLocator, FuncFormatter, MaxNLocator
 
+    base_font = _font_size(width_mm)
+    tick_size = _custom_size(custom, "tick_size", base_font, 5.0, 18.0)
+    xlabel_size = _custom_size(custom, "xlabel_size", base_font, 5.0, 20.0)
+    ylabel_size = _custom_size(custom, "ylabel_size", base_font, 5.0, 20.0)
+    legend_size = _custom_size(custom, "legend_size", max(base_font - 1.0, 5.0), 5.0, 18.0)
+    hkl_size = _custom_size(custom, "hkl_size", max(base_font - 1.0, 5.0), 5.0, 16.0)
+    height_ratio = _custom_size(custom, "height_ratio", HEIGHT_RATIO, 0.35, 1.30)
     width_in = width_mm / 25.4
-    font_size = _font_size(width_mm)
-    label_size = font_size - 1.0
+    font_size = base_font
+    label_size = legend_size
     with _RENDER_LOCK, matplotlib.rc_context(_rc(font_size, cjk=_has_cjk((custom, annotations, labels)))):
-        figure = Figure(figsize=(width_in, width_in * HEIGHT_RATIO), layout="constrained")
+        figure = Figure(figsize=(width_in, width_in * height_ratio), layout="constrained")
         FigureCanvasAgg(figure)
         ax = figure.add_subplot()
 
@@ -1504,27 +1645,51 @@ def fit_figure(
         data_low = float(np.nanmin(np.concatenate([observed, background])))
         span = max(data_top - min(data_low, 0.0), 1e-9)
         step = 0.055 * span
-        rows = [data_low - (index + 1) * step for index in range(len(names))]
-        floor = (rows[-1] if rows else data_low) - step
+        # Intensity ticks on the pattern only, not on the tick rows or the offset difference.
+        base = max(min(data_low, 0.0), 0.0) if data_low >= 0 else data_low
+        yticks = [tick for tick in MaxNLocator(nbins=5).tick_values(base, data_top)
+                  if base - 1e-9 <= tick <= data_top]
+        approx_ax_mm = max(width_mm * height_ratio * 0.78, 25.0)
+        if phase_name_mode == "strips" and phase_names:
+            row_step = max(0.095 * span, span * (legend_size / 72.0 * 25.4 + 2.4) / approx_ax_mm)
+            rows = [data_low - (index + 1) * row_step for index in range(len(phase_names))]
+            floor = (rows[-1] if rows else data_low) - max(step, 0.55 * row_step)
+        elif phase_name_mode == "yaxis" and phase_names:
+            row_step = max(0.055 * span, span * (legend_size / 72.0 * 25.4 * 1.45) / approx_ax_mm)
+            first_row_anchor = min(data_low, min(yticks) if yticks else data_low)
+            rows = [first_row_anchor - (index + 1) * row_step for index in range(len(phase_names))]
+            floor = (rows[-1] if rows else data_low) - max(0.055 * span, 0.7 * row_step)
+        else:
+            rows = [data_low - (index + 1) * step for index in range(len(phase_names))]
+            floor = (rows[-1] if rows else data_low) - step
 
-        ax.plot(x, observed, linestyle="none", marker="o", markersize=1.5, markeredgewidth=0.3,
-                markerfacecolor="none", markeredgecolor=OBSERVED_COLOR, zorder=3)
-        ax.plot(x, calculated, color=CALCULATED_COLOR, lw=0.7, zorder=4)
-        ax.plot(x, background, color=BACKGROUND_COLOR, lw=0.6, zorder=2)
+        heavy_artists = []
+        heavy_artists.extend(ax.plot(x, observed, linestyle="none", marker="o", markersize=1.5, markeredgewidth=0.3,
+                                     markerfacecolor="none", markeredgecolor=OBSERVED_COLOR, zorder=3))
+        heavy_artists.extend(ax.plot(x, calculated, color=CALCULATED_COLOR, lw=0.7, zorder=4))
+        heavy_artists.extend(ax.plot(x, background, color=BACKGROUND_COLOR, lw=0.6, zorder=2))
         difference = observed - calculated
         offset = floor - float(np.nanmax(difference))
-        ax.axhline(offset, color="#c8c8c8", lw=0.4, zorder=1)
-        ax.plot(x, difference + offset, color=DIFFERENCE_COLOR, lw=0.6, zorder=3)
+        heavy_artists.append(ax.axhline(offset, color="#c8c8c8", lw=0.4, zorder=1))
+        heavy_artists.extend(ax.plot(x, difference + offset, color=DIFFERENCE_COLOR, lw=0.6, zorder=3))
         bottom = offset + float(np.nanmin(difference)) - 0.4 * step
 
-        for index, name in enumerate(names):
+        strip_entries: list[tuple[int, str, object]] = []
+        for index, name in enumerate(phase_names):
             positions = reflections.get(name)
             if positions is not None and positions.size:
-                ax.plot(
+                heavy_artists.extend(ax.plot(
                     positions, np.full(positions.shape, rows[index]),
                     linestyle="none", marker="|", markersize=5, markeredgewidth=0.6,
                     color=colors[index], gid=f"ticks-{index}", zorder=3,
+                ))
+            if phase_name_mode == "strips":
+                strip_art = ax.annotate(
+                    labels[name], (high, rows[index]), xytext=(-3, 3.5),
+                    textcoords="offset points", ha="right", va="bottom",
+                    fontsize=legend_size, color=colors[index], zorder=5,
                 )
+                strip_entries.append((index, name, strip_art))
 
         for start, end in spans:
             ax.axvspan(start, end, color="#d9d9d9", alpha=0.6, lw=0, zorder=0)
@@ -1532,20 +1697,33 @@ def fit_figure(
         ax.set_xlim(low, high)
         top_limit = data_top + 0.06 * span
         ax.set_ylim(bottom, top_limit)
-        # Intensity ticks on the pattern only, not on the tick rows or the offset difference.
-        base = max(min(data_low, 0.0), 0.0) if data_low >= 0 else data_low
-        yticks = [tick for tick in MaxNLocator(nbins=5).tick_values(base, data_top)
-                  if base - 1e-9 <= tick <= data_top]
-        ax.set_yticks(yticks)
-        if yticks and max(abs(t) for t in yticks) >= 1000:
-            ax.yaxis.set_major_formatter(FuncFormatter(
-                lambda v, _: f"{int(round(v)):,}" if abs(v - round(v)) < 1e-6 else f"{v:g}"
-            ))
+        yaxis_hook = None
+        if phase_name_mode == "yaxis" and phase_names:
+            use_commas = bool(yticks and max(abs(t) for t in yticks) >= 1000)
+            num_labels = [
+                (f"{int(round(v)):,}" if abs(v - round(v)) < 1e-6 else f"{v:g}") if use_commas else f"{v:g}"
+                for v in yticks
+            ]
+            ax.set_yticks(list(yticks) + list(rows), num_labels + [labels[n] for n in phase_names])
+
+            def _yaxis_hook_fit():
+                arts = _style_yaxis_phase_ticks(ax, len(yticks), colors, tick_size, legend_size)
+                return [(i, phase_names[i], art) for i, art in enumerate(arts)]
+
+            yaxis_hook = _yaxis_hook_fit
+            strip_entries = yaxis_hook()
+        else:
+            ax.set_yticks(yticks)
+            if yticks and max(abs(t) for t in yticks) >= 1000:
+                ax.yaxis.set_major_formatter(FuncFormatter(
+                    lambda v, _: f"{int(round(v)):,}" if abs(v - round(v)) < 1e-6 else f"{v:g}"
+                ))
+        ax.tick_params(axis="both", which="major", labelsize=tick_size)
         ax.xaxis.set_minor_locator(AutoMinorLocator())
         default_ylabel = "Intensity (counts)" if counts_like is not False else "Intensity (a.u.)"
         default_xlabel = "2θ (°)"
-        ax.set_ylabel(default_ylabel)
-        ax.set_xlabel(default_xlabel)
+        ax.set_ylabel(default_ylabel, fontsize=ylabel_size)
+        ax.set_xlabel(default_xlabel, fontsize=xlabel_size)
 
         legend_hidden = bool((custom or {}).get("legend_hidden"))
         legend_pos = _valid_legend_pos(custom)
@@ -1555,14 +1733,15 @@ def fit_figure(
                    Line2D([], [], color=BACKGROUND_COLOR, lw=0.6),
                    Line2D([], [], color=DIFFERENCE_COLOR, lw=0.6)]
         legend_labels = ["Observed", "Calculated", "Background", "Difference"]
-        for index, name in enumerate(names):
-            handles.append(Line2D([], [], linestyle="none", marker="|", markersize=6, markeredgewidth=0.8,
-                                  color=colors[index]))
-            legend_labels.append(labels[name])
+        if phase_name_mode == "legend":
+            for index, name in enumerate(phase_names):
+                handles.append(Line2D([], [], linestyle="none", marker="|", markersize=6, markeredgewidth=0.8,
+                                      color=colors[index]))
+                legend_labels.append(labels[name])
         if spans:
             handles.append(Patch(facecolor="#d9d9d9", alpha=0.6, lw=0))
             legend_labels.append(EXCLUDED_LABEL)
-        legend_style = {"frameon": False, "fontsize": label_size, "handlelength": 1.4, "labelspacing": 0.3}
+        legend_style = {"frameon": False, "fontsize": legend_size, "handlelength": 1.4, "labelspacing": 0.3}
         if legend_hidden:
             legend = None
         elif legend_pos:
@@ -1586,41 +1765,52 @@ def fit_figure(
             annotation_artists.append(ax.annotate(
                 text.replace("$", r"\$"), position,
                 xytext=(0, 3), textcoords="offset points", ha="center", va="bottom",
-                fontsize=label_size, color="black", annotation_clip=True,
+                fontsize=legend_size, color="black", annotation_clip=True,
                 # as on the web plot: a light label box keeps the text readable over the curves
                 bbox={"boxstyle": "square,pad=0.2", "fc": "white", "ec": "#c9cdc6", "lw": 0.4, "alpha": 0.85}, zorder=6,
             ))
 
         def place_labels() -> None:
             if hkl_labels:
-                _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calculated,
-                                 (low, high), width_in, bottom, ax.get_ylim()[1], label_size=label_size,
-                                 colors=colors, obstacles=annotation_artists, profiles=profiles, background=background,
+                _draw_hkl_labels(figure, ax, legend, refinement, phase_names, x, observed, calculated,
+                                 (low, high), width_in, bottom, ax.get_ylim()[1], label_size=hkl_size,
+                                 colors=colors, obstacles=annotation_artists + [art for _, _, art in strip_entries if phase_name_mode == "strips"],
+                                 profiles=profiles, background=background,
                                  **({"user_legend": True} if legend_pos else {}))
 
-        # the legend never covers data: the axis top rises until it sits above the curves, notes and labels under it
-        if legend is not None and not legend_pos:
-            _clear_legend(figure, ax, legend, annotation_artists, [(x, observed), (x, calculated)], bottom, top_limit)
-        place_labels()
-        squeezed = legend is not None and not legend_pos and (top_limit - bottom < LEGEND_INSIDE_MIN * (ax.get_ylim()[1] - bottom))
-        # a zoom on a tall peak under the legend: the legend goes above the axes when it fits there in a few rows
-        above = _legend_above(figure, ax, handles, legend_labels, legend_style) if squeezed else None
-        if above is not None:
-            for text in [text for text in ax.texts if text not in annotation_artists]:
-                text.remove()
-            legend = above
-            ax.set_ylim(bottom, top_limit)
+        with _hidden_artists(heavy_artists):
+            # the legend never covers data: the axis top rises until it sits above the curves, notes and labels under it
+            if legend is not None and not legend_pos:
+                _clear_legend(figure, ax, legend, annotation_artists, [(x, observed), (x, calculated)], bottom, top_limit)
             place_labels()
+            squeezed = legend is not None and not legend_pos and (top_limit - bottom < LEGEND_INSIDE_MIN * (ax.get_ylim()[1] - bottom))
+            # a zoom on a tall peak under the legend: the legend goes above the axes when it fits there in a few rows
+            above = _legend_above(figure, ax, handles, legend_labels, legend_style) if squeezed else None
+            if above is not None:
+                strip_keep = {art for _, _, art in strip_entries}
+                for text in [text for text in ax.texts if text not in annotation_artists and text not in strip_keep]:
+                    text.remove()
+                legend = above
+                ax.set_ylim(bottom, top_limit)
+                place_labels()
 
-        if custom is not None or meta_out is not None:
-            refl_meta = phase_reflections_meta(refinement, names, colors, low, high) if meta_out is not None else None
-            _apply_interactive_edits(
-                figure, ax, custom=custom, curve_x=x, curve_y=np.fmax(observed, calculated), low=low, high=high,
-                colors=colors, label_size=label_size, legend=legend, legend_hidden=legend_hidden,
-                phase_entries=phase_entries, strip_entries=[],
-                default_xlabel=default_xlabel, default_ylabel=default_ylabel,
-                reflections_meta=refl_meta, meta_out=meta_out,
-            )
+            if custom is not None or meta_out is not None:
+                refl_meta = (
+                    phase_reflections_meta(refinement, phase_names, colors, low, high)
+                    if meta_out is not None and include_reflections else None
+                )
+                _apply_interactive_edits(
+                    figure, ax, custom=custom, curve_x=x, curve_y=np.fmax(observed, calculated), low=low, high=high,
+                    colors=colors, label_size=legend_size, legend=legend, legend_hidden=legend_hidden,
+                    phase_entries=phase_entries, strip_entries=strip_entries,
+                    default_xlabel=default_xlabel, default_ylabel=default_ylabel,
+                    reflections_meta=refl_meta, meta_out=meta_out,
+                    xlabel_size=xlabel_size, ylabel_size=ylabel_size,
+                    tick_size=tick_size, legend_size=legend_size, hkl_size=hkl_size,
+                    base_font=base_font, yaxis_phase_hook=yaxis_hook,
+                )
+            elif yaxis_hook is not None:
+                yaxis_hook()
 
         return _save(figure, fmt, dpi)
 
@@ -1727,23 +1917,29 @@ def _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calcula
     gap = 2.0 * figure.dpi / 72  # labels end 2 pt under the frame: at the export resolution they never touch it
 
     def settle(limit, items):
+        drew_clean = False
         for _ in range(3):
             figure.canvas.draw()
             inverse = ax.transData.inverted()
             needed = max([limit] + [inverse.transform((0, label.get_window_extent(renderer).y1 + gap))[1]
                                     for label, _ in items])
             if needed <= limit * 1.0001:
+                drew_clean = True
                 break
             limit = needed + (needed - bottom) * 0.01
             ax.set_ylim(bottom, limit)
-        return limit
+        return limit, drew_clean
 
-    def clear_legend(items) -> None:
+    def clear_legend(items) -> bool:
         if legend is not None and not user_legend and any(label is pinned for label, _ in items):
-            _clear_legend(figure, ax, legend, [pinned], [(x, top)], bottom, ax.get_ylim()[1])
+            before = ax.get_ylim()[1]
+            _clear_legend(figure, ax, legend, [pinned], [(x, top)], bottom, before)
+            return abs(ax.get_ylim()[1] - before) > 1e-12
+        return False
 
-    def prune(items):
-        figure.canvas.draw()
+    def prune(items, needs_draw=True):
+        if needs_draw:
+            figure.canvas.draw()
         frame = ax.get_window_extent(renderer)
         taken = ([legend.get_window_extent(renderer)] if legend is not None else []) + [
             obs.get_window_extent(renderer) for obs in obstacles
@@ -1788,14 +1984,14 @@ def _draw_hkl_labels(figure, ax, legend, refinement, names, x, observed, calcula
         return kept
 
     start = top_limit
-    settle(start, artists)
-    clear_legend(artists)
-    artists = prune(artists)
+    _, drew_clean = settle(start, artists)
+    moved_top = clear_legend(artists)
+    artists = prune(artists, needs_draw=(not drew_clean or moved_top))
     ax.set_ylim(bottom, start)
     if artists:
-        settle(start, artists)
-        clear_legend(artists)
-        prune(artists)
+        _, drew_clean = settle(start, artists)
+        moved_top = clear_legend(artists)
+        prune(artists, needs_draw=(not drew_clean or moved_top))
 
 
 def _observed_peak_positions(x, y_obs, y_bkg=None) -> np.ndarray:
@@ -1902,13 +2098,14 @@ def identification_figure(
     observed_peaks=None,
     custom: dict | None = None,
     meta_out: dict | None = None,
+    include_reflections: bool = True,
 ) -> bytes:
     """Phase-identification figure of one result: the measured pattern (raw), one strip per phase with
     its reflections where the search-match placed them (the positions the page draws and the labels
     use; heights relative to the phase's strongest in the whole range) and its peaks labelled.
     ``references`` is kept for caller compatibility (database positions would sit beside the labels).
     ``peaks``: ``hkl`` (Miller indices of the strongest lines of every phase, in its colour),
-    ``symbols`` (one filled symbol per phase) or ``none``; ``names``: ``legend`` or ``strips``;
+    ``symbols`` (one filled symbol per phase) or ``none``; ``names``: ``legend``, ``strips`` or ``yaxis``;
     ``bars``: the strips drawn (see :func:`pattern_figure`)."""
     data = refinement.plot_data
     x = np.asarray(data.x, dtype=float)
@@ -1937,7 +2134,10 @@ def identification_figure(
         hkl = None
     marks = ({index: peak_marks(refinement, name, low, high) for index, name in enumerate(phase_names)}
              if peaks == "symbols" else {})
-    refl_meta = phase_reflections_meta(refinement, phase_names, colors, low, high) if meta_out is not None else None
+    refl_meta = (
+        phase_reflections_meta(refinement, phase_names, colors, low, high)
+        if meta_out is not None and include_reflections else None
+    )
     return pattern_figure(
         [{"x": x, "y": data.y_obs, "label": None, "marks": marks}], phases, fmt=fmt, dpi=dpi,
         width_mm=width_mm, radiation=radiation, hkl=hkl, excluded_ranges=excluded_ranges,

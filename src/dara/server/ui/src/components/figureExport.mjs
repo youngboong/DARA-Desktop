@@ -9,7 +9,7 @@ export const FIGURE_STYLE_DEFAULT = {
   peaks: 'hkl', names: 'legend', bars: true, widthMm: 170, format: 'png', dpi: 600, range: 'full', reportHkl: false,
 };
 const FIGURE_STYLE_CHOICES = {
-  peaks: ['hkl', 'symbols', 'none'], names: ['legend', 'strips'], bars: [true, false], widthMm: [170, 85], format: ['png', 'svg', 'pdf'],
+  peaks: ['hkl', 'symbols', 'none'], names: ['legend', 'strips', 'yaxis'], bars: [true, false], format: ['png', 'svg', 'pdf'],
   dpi: [300, 600], range: ['full', 'zoom', 'custom'], reportHkl: [true, false],
 };
 export const FIGURE_STYLE_KEY = 'dara-figure-style';
@@ -20,6 +20,10 @@ export function figureStyle(value) {
   Object.keys(FIGURE_STYLE_CHOICES).forEach(key => {
     if (FIGURE_STYLE_CHOICES[key].includes(value?.[key])) style[key] = value[key];
   });
+  const widthNum = Number(value?.widthMm);
+  if (typeof value?.widthMm !== 'boolean' && value?.widthMm != null && value?.widthMm !== '' && Number.isFinite(widthNum) && widthNum >= 40 && widthNum <= 250) {
+    style.widthMm = Math.round(widthNum * 10) / 10;
+  }
   return style;
 }
 

@@ -104,6 +104,11 @@ test('final phases of a refined fit carry their amounts, the largest first', () 
   // With an e.s.d., the decimal places follow weightText (task page & report precision).
   assert.deepEqual(phaseAmounts({ phases: [{ label: 'Bi2O3, P21/c', weight_percent: 56.76, weight_esd_percent: 0.04 }] }, isSymbol),
     [{ text: 'Bi2O3', amount: '56.76' }]);
+  // Parenthesized space-group labels strip cleanly when unique and remain when two polymorphs share a formula.
+  assert.deepEqual(phaseAmounts({ phases: [{ label: 'Bi2O3 (P21/c)', weight_percent: 56.76 }, { label: 'VBiO4 (C2/c)', weight_percent: 43.24 }] }, isSymbol),
+    [{ text: 'Bi2O3', amount: '56.8' }, { text: 'VBiO4', amount: '43.2' }]);
+  assert.deepEqual(phaseAmounts({ phases: [{ label: 'Bi2O3 (P21/c)', weight_percent: 60 }, { label: 'Bi2O3 (C2/c)', weight_percent: 40 }] }, isSymbol),
+    [{ text: 'Bi2O3 (P21/c)', amount: '60.0' }, { text: 'Bi2O3 (C2/c)', amount: '40.0' }]);
   const identified = { phases: [{ label: 'b', weight_percent: null }, { label: 'a', weight_percent: null }] };
   assert.equal(phaseAmounts(identified, isSymbol), null);
   assert.equal(phasesTooltip(identified), 'b\na', 'stored order');

@@ -57,12 +57,32 @@ body { background: var(--dara-ground); color: var(--dara-text); }
 .ant-radio-button-wrapper:has(:focus-visible) { outline: 2px solid var(--dara-accent); outline-offset: 1px; z-index: 2; }
 .ant-checkbox-input:focus-visible + .ant-checkbox-inner, .ant-radio-input:focus-visible + .ant-radio-inner { outline: 2px solid var(--dara-accent); outline-offset: 1px; }
 .ant-radio-button-wrapper:focus-within { box-shadow: none !important; }
-/* Prefix/clear inputs: the focus ring frames the visible wrapper, not the inner input, and antd's blue glow goes. */
-.ant-input-affix-wrapper:has(input:focus-visible) { outline: 2px solid var(--dara-accent); outline-offset: -1px; box-shadow: none !important; }
-.ant-input-affix-wrapper input:focus-visible { outline: none !important; }
-.ant-input-affix-wrapper-focused:not(:has(input:focus-visible)) { outline: none !important; box-shadow: 0 0 0 2px rgba(63, 108, 143, 0.16); }
-.ant-input:focus-visible { outline-offset: -1px; box-shadow: none !important; }
-.ant-input-number-focused:has(:focus-visible), .ant-select-focused .ant-select-selector:has(:focus-visible) { box-shadow: none !important; }
+/* Prefix/clear inputs and composite controls: one clean outer border/ring, no stray inner boxes or carets. */
+.ant-select-selection-search-input:focus,
+.ant-select-selection-search-input:focus-visible,
+.ant-input-number-input:focus,
+.ant-input-number-input:focus-visible,
+.ant-input-affix-wrapper input:focus,
+.ant-input-affix-wrapper input:focus-visible,
+.ant-picker-input > input:focus,
+.ant-picker-input > input:focus-visible,
+.ant-checkbox-input:focus-visible,
+.ant-radio-input:focus-visible,
+.ant-mentions > textarea:focus-visible { outline: none !important; box-shadow: none !important; }
+.ant-select:not(.ant-select-show-search) .ant-select-selection-search-input { caret-color: transparent; cursor: pointer; }
+.ant-input:focus,
+.ant-input:focus-visible,
+.ant-input-focused,
+.ant-input-affix-wrapper-focused,
+.ant-input-affix-wrapper:has(input:focus-visible),
+.ant-input-number-focused,
+.ant-input-number-focused:has(:focus-visible),
+.ant-select-focused .ant-select-selector,
+.ant-select-focused .ant-select-selector:has(:focus-visible) {
+  outline: none !important;
+  border-color: var(--dara-accent) !important;
+  box-shadow: 0 0 0 2px rgba(63, 108, 143, 0.18) !important;
+}
 /* A focused table row draws a clean 4-sided outline over cells so forced-colors and Chromium never clip or trigger side-tab stripes. */
 .ant-table-tbody > tr.ant-table-row:focus-visible { outline: 2px solid var(--dara-accent) !important; outline-offset: -2px; position: relative; z-index: 2; }
 * { scrollbar-color: var(--dara-border-strong) transparent; }
@@ -89,6 +109,18 @@ body { background: var(--dara-ground); color: var(--dara-text); }
 .ant-descriptions-bordered .ant-descriptions-item-label, .ant-descriptions-bordered .ant-descriptions-item-content { border-color: var(--dara-border); }
 
 /* Floating surfaces: subtle popover shadow and hairline border. */
+.ant-tooltip-inner {
+  background-color: #1f2421;
+  color: #f7f8f5;
+  max-width: 380px;
+  border-radius: var(--dara-radius-md);
+  padding: 7px 10px;
+  box-shadow: var(--dara-shadow-popover);
+}
+.ant-tooltip-arrow-content {
+  --antd-arrow-background-color: #1f2421;
+  background-color: #1f2421;
+}
 .ant-dropdown-menu:not(.ant-dropdown-menu-submenu-popup), .ant-select-dropdown, .ant-popover-inner, .ant-modal-content {
   border: 1px solid var(--dara-border);
   box-shadow: var(--dara-shadow-popover);

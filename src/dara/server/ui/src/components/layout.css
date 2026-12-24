@@ -377,6 +377,24 @@ a.dara-phase-db-link:focus-visible {
 .dara-details-list .ant-descriptions-row > td {
   padding: 6px 0 !important;
   border-bottom: 1px solid var(--dara-border);
+  vertical-align: top;
+}
+
+.dara-candidate-cifs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.dara-candidate-cifs-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dara-screening-tags .ant-tag {
+  margin-right: 0;
 }
 
 .dara-details-list .ant-descriptions-row:last-child > th,
@@ -1982,6 +2000,62 @@ a.dara-phase-db-link:focus-visible {
   color: var(--dara-text-secondary);
 }
 
+.dara-figure-axis-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 82px;
+  gap: 6px;
+  align-items: center;
+}
+
+.dara-figure-axis-tag {
+  font-size: var(--dara-font-12);
+  font-weight: 600;
+  color: var(--dara-text-secondary);
+  text-align: center;
+}
+
+.dara-figure-size-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dara-figure-size-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--dara-font-12);
+  color: var(--dara-text-hint);
+}
+
+.dara-figure-dim-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dara-figure-sel-count {
+  font-size: var(--dara-font-12);
+  font-weight: 600;
+  color: var(--dara-accent);
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.dara-figure-popover-hint {
+  font-size: var(--dara-font-12);
+  color: var(--dara-text-hint);
+  margin-bottom: 4px;
+}
+
+.dara-figure-choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .dara-figure-preview-wait {
   position: absolute;
   inset: 0;
@@ -2159,10 +2233,76 @@ a.dara-phase-db-link:focus-visible {
 }
 
 .dara-row-phases {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.dara-phase-pill {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  border: 1px solid var(--dara-border);
+  border-radius: var(--dara-radius);
+  background: var(--dara-surface-sunken);
+  line-height: 1.3;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dara-phase-pill-name {
+  padding: 1px 6px;
+  font-weight: 500;
+  color: var(--dara-text);
+}
+
+.dara-phase-pill-wt {
+  padding: 1px 6px;
+  border-left: 1px solid var(--dara-border);
+  background: var(--dara-surface);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: var(--dara-font-12);
+  color: var(--dara-accent-hover);
+}
+
+.dara-phase-pill-sg {
+  padding: 1px 6px;
+  border-left: 1px solid var(--dara-border);
+  background: var(--dara-surface);
+  font-size: var(--dara-font-12);
+  color: var(--dara-text-secondary);
+}
+
+.dara-phases-tip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dara-phases-tip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: var(--dara-font-12);
+  line-height: 1.4;
+}
+
+.dara-phases-tip-name {
+  font-weight: 600;
+  color: #f7f8f5;
+}
+
+.dara-phases-tip-wt {
+  font-variant-numeric: tabular-nums;
+  color: #d4e3f2;
+  font-weight: 600;
+}
+
+.dara-phases-tip-prov {
+  color: rgba(247, 248, 245, 0.72);
 }
 
 .dara-nowrap { white-space: nowrap; }

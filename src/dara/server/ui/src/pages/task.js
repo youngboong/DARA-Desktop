@@ -2230,7 +2230,8 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
       const sgNum = spacegroupOfPhase(trace.legendgroup);
       const sym = databaseSymbolOf(trace.legendgroup);
       const sg = sgNum === null && !sym ? null : spaceGroupPlotHtml(sym, sgNum);
-      const label = [formula, sg, repeated ? databaseIdOf(trace.legendgroup) : null].filter(Boolean).join(', ');
+      const detail = [sg, repeated ? databaseIdOf(trace.legendgroup) : null].filter(Boolean).join(', ');
+      const label = detail ? `${formula} (${detail})` : formula;
       return { ...trace, name: `${label}${weight}` };
     });
   };
@@ -2612,8 +2613,11 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
                   : 'Started from the refined phases of the previous pattern'}
               </Descriptions.Item> : null}
               {handoff === 'seeded' ? null : <Descriptions.Item label="Reference databases">{(data.candidate_sources || []).map(source => source.toUpperCase()).join(' + ') || "Uploaded CIFs"}</Descriptions.Item>}
-              {handoff === 'seeded' ? null : <Descriptions.Item label="Candidate CIFs">{data.candidate_summary?.after ?? "Unknown"}
-                <ScreeningTags candidateSummary={data.candidate_summary} />
+              {handoff === 'seeded' ? null : <Descriptions.Item label="Candidate CIFs">
+                <div className="dara-candidate-cifs">
+                  <span className="dara-candidate-cifs-count">{data.candidate_summary?.after ?? 'Unknown'}</span>
+                  <ScreeningTags candidateSummary={data.candidate_summary} />
+                </div>
               </Descriptions.Item>}
               {(data.precursors || []).length ? <Descriptions.Item label={FORMULA_LABEL[data.analysis_mode] || 'Expected formulas'}>{data.precursors.join(', ')}</Descriptions.Item> : null}
               {searchOptionsSummary ? <Descriptions.Item label="Search options">{searchOptionsSummary}</Descriptions.Item> : null}
@@ -2895,13 +2899,14 @@ function TaskDetail({ data, task_id, onDelete, sampleList }) {
               width_mm: s.widthMm,
               dpi: s.dpi,
               hkl: s.peaks !== 'none',
+              names: s.names,
               ...bounds,
               ...(custom ? { custom } : {}),
             };
           },
         }}
         hrefOf={style => withFigureParams(
-          figureHref(URL, task_id, style.format, figureTarget?.selection, style.peaks !== 'none', style.widthMm),
+          figureHref(URL, task_id, style.format, figureTarget?.selection, style.peaks !== 'none', style.widthMm, { names: style.names, dpi: style.dpi, format: style.format }),
           style,
           figureTarget?.zoomRange ?? null,
           style.customRange ?? null,

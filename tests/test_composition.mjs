@@ -27,7 +27,7 @@ test('a phase keeps its fill across trays', () => {
 });
 
 test('line colours: the pinned list, one per fill, each at least 4.5:1 on white', () => {
-  assert.deepEqual(TRAY_LINES, ['#3d7a4e', '#3f6c8f', '#8a6100', '#9c5b3f', '#6b5b9a', '#2f7d78', '#7d7356', '#9a4f72']);
+  assert.deepEqual(TRAY_LINES, ['#2e7d4f', '#2b6cb0', '#b05b00', '#6d4fa8', '#a83b6d', '#167a80', '#9c4a2d', '#4a5568']);
   assert.equal(TRAY_LINES.length, TRAY_FILLS.length);
   // WCAG relative luminance; white is 1, so the contrast with white is 1.05 / (L + 0.05).
   const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)

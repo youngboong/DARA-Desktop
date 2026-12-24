@@ -13,7 +13,8 @@ logger = logging.getLogger(__name__)
 # (5: labels with the CIFs' conventional formulas and ``display_formulas`` kept with the digest)
 # (6: uploaded CIFs ("FeBiO3_161") labelled as formula and space group, not by their stored name)
 # (7: confidence rules of confidence SCHEMA 4 and MP phases measured against the standardized cell)
-SUMMARY_SCHEMA = 7
+# (8: parenthesized space-group labels such as "Bi2O3 (P21/c)")
+SUMMARY_SCHEMA = 8
 
 # Task uuids whose summary could not be refreshed; they are not retried until restart.
 SUMMARY_REFRESH_GAVE_UP: set[str] = set()

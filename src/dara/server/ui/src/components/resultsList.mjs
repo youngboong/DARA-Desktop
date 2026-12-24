@@ -81,6 +81,8 @@ export function phaseAmounts(summary, isSpaceGroup = () => false) {
   const phases = finalPhases(summary);
   if (!phases.some(amountText)) return null;
   const short = label => {
+    const paren = /^(.+?)\s+\(([^()]+)\)$/.exec(label);
+    if (paren && isSpaceGroup(paren[2])) return paren[1];
     const cut = label.lastIndexOf(', ');
     return cut > 0 && isSpaceGroup(label.slice(cut + 2)) ? label.slice(0, cut) : label;
   };

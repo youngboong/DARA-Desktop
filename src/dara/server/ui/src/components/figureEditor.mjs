@@ -4,6 +4,12 @@ export const EMPTY_FIGURE_EDITS = Object.freeze({
   phase_labels: {},
   xlabel: '',
   ylabel: '',
+  xlabel_size: null,
+  ylabel_size: null,
+  tick_size: null,
+  legend_size: null,
+  hkl_size: null,
+  height_ratio: null,
   legend_hidden: false,
   legend_pos: null,
   hkl_hidden: [],
@@ -12,11 +18,25 @@ export const EMPTY_FIGURE_EDITS = Object.freeze({
   text_boxes: [],
 });
 
+const SIZE_KEYS = ['xlabel_size', 'ylabel_size', 'tick_size', 'legend_size', 'hkl_size'];
+
+const finiteOrNull = value => {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+};
+
 export function cloneFigureEdits(edits = EMPTY_FIGURE_EDITS) {
   return {
     phase_labels: { ...(edits?.phase_labels || {}) },
     xlabel: String(edits?.xlabel || ''),
     ylabel: String(edits?.ylabel || ''),
+    xlabel_size: finiteOrNull(edits?.xlabel_size),
+    ylabel_size: finiteOrNull(edits?.ylabel_size),
+    tick_size: finiteOrNull(edits?.tick_size),
+    legend_size: finiteOrNull(edits?.legend_size),
+    hkl_size: finiteOrNull(edits?.hkl_size),
+    height_ratio: finiteOrNull(edits?.height_ratio),
     legend_hidden: Boolean(edits?.legend_hidden),
     legend_pos: Array.isArray(edits?.legend_pos) && edits.legend_pos.length === 2 ? [...edits.legend_pos] : null,
     hkl_hidden: [...(edits?.hkl_hidden || [])],
@@ -32,6 +52,8 @@ export function hasFigureEdits(edits) {
   if (!edits) return false;
   if (Object.values(edits.phase_labels || {}).some(v => typeof v === 'string' && v.trim())) return true;
   if (String(edits.xlabel || '').trim() || String(edits.ylabel || '').trim()) return true;
+  if (SIZE_KEYS.some(key => finiteOrNull(edits[key]) !== null)) return true;
+  if (finiteOrNull(edits.height_ratio) !== null) return true;
   if (edits.legend_hidden) return true;
   if (Array.isArray(edits.legend_pos) && edits.legend_pos.length === 2) return true;
   if ((edits.hkl_hidden || []).length > 0) return true;
@@ -51,6 +73,12 @@ export function cleanFigureEdits(edits) {
   if (Object.keys(phase_labels).length) out.phase_labels = phase_labels;
   if (String(edits.xlabel || '').trim()) out.xlabel = String(edits.xlabel).trim();
   if (String(edits.ylabel || '').trim()) out.ylabel = String(edits.ylabel).trim();
+  for (const key of SIZE_KEYS) {
+    const val = finiteOrNull(edits[key]);
+    if (val !== null) out[key] = val;
+  }
+  const hr = finiteOrNull(edits.height_ratio);
+  if (hr !== null) out.height_ratio = hr;
   if (edits.legend_hidden) out.legend_hidden = true;
   if (Array.isArray(edits.legend_pos) && edits.legend_pos.length === 2) out.legend_pos = [...edits.legend_pos];
   if ((edits.hkl_hidden || []).length) out.hkl_hidden = [...edits.hkl_hidden];
@@ -281,5 +309,133 @@ export function setAxisLabel(edits, axis, value) {
   const next = cloneFigureEdits(edits);
   if (axis === 'x') next.xlabel = String(value || '');
   else next.ylabel = String(value || '');
+  return next;
+}
+
+export function selectionKey(sel) {
+  if (!sel?.kind) return '';
+  return `${sel.kind}:${sel.id ?? ''}`;
+}
+
+const isAxisSel = sel => sel?.kind === 'xlabel' || sel?.kind === 'ylabel';
+
+export function toggleSelection(list, item, additive = false) {
+  const current = Array.isArray(list) ? list : [];
+  if (!item?.kind) return additive ? current : [];
+  if (isAxisSel(item)) return [item];
+  if (!additive) return [item];
+  const base = current.filter(entry => !isAxisSel(entry));
+  const key = selectionKey(item);
+  if (base.some(entry => selectionKey(entry) === key)) {
+    return base.filter(entry => selectionKey(entry) !== key);
+  }
+  return [...base, item];
+}
+
+export function setFontSize(edits, key, value) {
+  if (!SIZE_KEYS.includes(key)) return cloneFigureEdits(edits);
+  const next = cloneFigureEdits(edits);
+  const num = finiteOrNull(value);
+  if (num === null) {
+    next[key] = null;
+    return next;
+  }
+  const clamped = Math.min(20, Math.max(5, Math.round(num * 2) / 2));
+  next[key] = clamped;
+  return next;
+}
+
+export function setHeightRatio(edits, ratio) {
+  const next = cloneFigureEdits(edits);
+  const num = finiteOrNull(ratio);
+  if (num === null) {
+    next.height_ratio = null;
+    return next;
+  }
+  next.height_ratio = Math.min(1.3, Math.max(0.35, Math.round(num * 100) / 100));
+  return next;
+}
+
+export function moveItems(edits, items, dAxX, dAxY) {
+  let next = cloneFigureEdits(edits);
+  const dx = Number(dAxX) || 0;
+  const dy = Number(dAxY) || 0;
+  for (const entry of items || []) {
+    if (!entry?.item) continue;
+    const { kind, id, item } = entry;
+    if (kind === 'hkl') {
+      next = moveHkl(next, item, Number(item.ax_x) + dx, Number(item.ax_y) + dy);
+    } else if (kind === 'legend') {
+      next = moveLegend(next, Number(item.ax_x) + dx, Number(item.ax_y) + dy);
+    } else if (kind === 'text') {
+      next = updateTextBox(next, id, {
+        ax_x: Number(item.ax_x) + dx,
+        ax_y: Number(item.ax_y) + dy,
+      });
+    }
+  }
+  return next;
+}
+
+export function deleteItems(edits, items) {
+  let next = cloneFigureEdits(edits);
+  for (const entry of items || []) {
+    if (!entry?.kind) continue;
+    if (entry.kind === 'hkl') {
+      next = hideHkl(next, entry.id);
+    } else if (entry.kind === 'text') {
+      next = removeTextBox(next, entry.id);
+    } else if (entry.kind === 'legend') {
+      next = setLegendHidden(next, true);
+    }
+  }
+  return next;
+}
+
+export function toggleHklLeaderMany(edits, hklItems) {
+  const list = (hklItems || []).filter(item => item?.id);
+  if (!list.length) return cloneFigureEdits(edits);
+  let next = cloneFigureEdits(edits);
+  const isOn = item => {
+    const added = next.hkl_added.find(entry => entry.id === item.id);
+    if (added) return Boolean(added.leader);
+    const mv = next.hkl_moves[item.id];
+    return mv?.leader ?? Boolean(item.leader);
+  };
+  const target = !list.every(isOn);
+  for (const item of list) {
+    const added = next.hkl_added.find(entry => entry.id === item.id);
+    if (added) {
+      added.leader = target;
+      if (target && (added.ax_x == null || added.ax_y == null)) {
+        added.ax_x = clampAx(item.ax_x);
+        added.ax_y = clampAx(item.ax_y);
+      }
+      continue;
+    }
+    const prev = next.hkl_moves[item.id];
+    next.hkl_moves[item.id] = {
+      ax_x: clampAx(prev?.ax_x ?? item.ax_x),
+      ax_y: clampAx(prev?.ax_y ?? item.ax_y),
+      leader: target,
+    };
+  }
+  return next;
+}
+
+export function resetMovedItems(edits, items) {
+  let next = cloneFigureEdits(edits);
+  for (const entry of items || []) {
+    if (entry?.kind === 'hkl') next = resetHklMove(next, entry.id);
+    else if (entry?.kind === 'legend') next = resetLegend(next);
+  }
+  return next;
+}
+
+export function updateTextBoxesMany(edits, ids, patch) {
+  let next = cloneFigureEdits(edits);
+  for (const id of ids || []) {
+    next = updateTextBox(next, id, patch);
+  }
   return next;
 }

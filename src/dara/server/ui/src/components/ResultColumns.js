@@ -8,6 +8,7 @@ import {
   adoptedLabel, adoptedRwp, displayName, formatDate, formatFixed, isIdentificationEntry, middleSplit, phaseAmounts, phasesTooltip,
   rowStatusLine, runCountFor, verdictView,
 } from './resultsList.mjs';
+import { weightText } from './versions.mjs';
 
 // Results, Series (and any list of tasks) share these cells: one meaning, one form.
 
@@ -111,13 +112,56 @@ export function PhasesCell({ entry }) {
   const labels = Array.isArray(entry.summary?.final_phase_labels) ? entry.summary.final_phase_labels : [];
   if (!labels.length) return '—';
   const amounts = phaseAmounts(entry.summary, isSpaceGroup);
-  return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{phasesTooltip(entry.summary)}</div>} trigger={['hover', 'focus']}>
+  const summaryPhases = Array.isArray(entry.summary?.phases)
+    ? [...entry.summary.phases.filter(item => item?.label)].sort(
+      (a, b) => (Number.isFinite(b.weight_percent) ? b.weight_percent : -1) - (Number.isFinite(a.weight_percent) ? a.weight_percent : -1),
+    )
+    : [];
+  const tip = summaryPhases.length ? (
+    <div className="dara-phases-tip-list">
+      {summaryPhases.map((item, idx) => {
+        const wt = Number.isFinite(item.weight_percent)
+          ? weightText(item.weight_percent, item.weight_esd_percent, { bare: true })
+          : null;
+        return (
+          <div key={idx} className="dara-phases-tip-row">
+            <span className="dara-phases-tip-name"><ChemicalFormula formula={String(item.label)} /></span>
+            {wt ? <span className="dara-phases-tip-wt">{`${wt} wt%`}</span> : null}
+            {item.provenance?.label ? <span className="dara-phases-tip-prov">{item.provenance.label}</span> : null}
+          </div>
+        );
+      })}
+    </div>
+  ) : <div style={{ whiteSpace: 'pre-line' }}>{phasesTooltip(entry.summary)}</div>;
+  return <Tooltip title={tip} trigger={['hover', 'focus']}>
     <span className="dara-row-phases" tabIndex={0}>
       {amounts
-        ? amounts.map((item, index) => <React.Fragment key={index}>
-          {index ? ', ' : ''}<ChemicalFormula formula={item.text} />{item.amount ? ` ${item.amount}` : ''}</React.Fragment>)
-        // A label is "formula, space group": phases are split by "; " so the comma stays inside one phase.
-        : labels.map((item, index) => <React.Fragment key={index}>{index ? '; ' : ''}<ChemicalFormula formula={item} /></React.Fragment>)}
+        ? amounts.map((item, index) => (
+          <span key={index} className="dara-phase-pill">
+            <span className="dara-phase-pill-name"><ChemicalFormula formula={item.text} /></span>
+            {item.amount ? <span className="dara-phase-pill-wt">{`${item.amount}%`}</span> : null}
+          </span>
+        ))
+        : labels.map((item, index) => {
+          const text = String(item);
+          const paren = /^(.+?)\s+\(([^()]+)\)$/.exec(text);
+          if (paren && isSpaceGroup(paren[2])) {
+            return (
+              <span key={index} className="dara-phase-pill">
+                <span className="dara-phase-pill-name"><ChemicalFormula formula={paren[1]} /></span>
+                <span className="dara-phase-pill-sg"><ChemicalFormula formula={paren[2]} /></span>
+              </span>
+            );
+          }
+          const cut = text.lastIndexOf(', ');
+          const hasSg = cut > 0 && isSpaceGroup(text.slice(cut + 2));
+          return (
+            <span key={index} className="dara-phase-pill">
+              <span className="dara-phase-pill-name"><ChemicalFormula formula={hasSg ? text.slice(0, cut) : text} /></span>
+              {hasSg ? <span className="dara-phase-pill-sg"><ChemicalFormula formula={text.slice(cut + 2)} /></span> : null}
+            </span>
+          );
+        })}
     </span>
   </Tooltip>;
 }

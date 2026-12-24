@@ -197,7 +197,7 @@ export function KpiChip({ label, value, review = false, tip = null }) {
 export function ScreeningTags({ candidateSummary }) {
   const tags = screeningTags(candidateSummary);
   if (!tags.length) return null;
-  return <Space size={[4, 4]} wrap style={{ marginTop: 4 }}>
+  return <Space size={[6, 4]} wrap className="dara-screening-tags">
     {tags.map(tag => <Tooltip key={tag.key} title={tag.tooltip ? lines([tag.tooltip]) : undefined}>
       <Tag color={tag.color}>{tag.text}</Tag>
     </Tooltip>)}

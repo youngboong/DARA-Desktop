@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
 import re
 import shutil
 import tempfile
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal, Optional
@@ -771,17 +773,37 @@ async def series_figure_options(series_id: str):
     }
 
 
+_SERIES_REF_LINES_CACHE: OrderedDict[tuple[str, str], tuple] = OrderedDict()
+_SERIES_REF_LINES_CACHE_MAX = 128
+
+
+def _cached_series_ref_lines(review_router, item: dict, name: str):
+    key = (str(item.get("task_uuid") or item["task_id"]), str(name))
+    cached = _SERIES_REF_LINES_CACHE.get(key)
+    if cached is not None:
+        _SERIES_REF_LINES_CACHE.move_to_end(key)
+        return cached
+    lines = review_router.figure_references(item["document"], item["refinement"], [name]).get(name)
+    if lines is not None:
+        _SERIES_REF_LINES_CACHE[key] = lines
+        while len(_SERIES_REF_LINES_CACHE) > _SERIES_REF_LINES_CACHE_MAX:
+            _SERIES_REF_LINES_CACHE.popitem(last=False)
+    return lines
+
+
 class SeriesFigureInteractiveRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     format: Literal["preview", "png", "svg", "pdf"] = "preview"
+    preview_format: Literal["svg", "png"] = "svg"
+    include_reflections: bool = True
     tasks: Optional[str] = None
     phases: Optional[str] = None
     normalize: bool = False
     width_mm: float = 170
     dpi: int = 600
     peaks: Literal["hkl", "symbols", "none"] = "hkl"
-    names: Literal["legend", "strips"] = "legend"
+    names: Literal["legend", "strips", "yaxis"] = "legend"
     bars: bool = True
     labels: Optional[dict | str] = None
     tmin: Optional[float] = None
@@ -806,6 +828,7 @@ async def _render_series_figure(
     tmax: Optional[float] = None,
     custom: Optional[dict] = None,
     with_meta: bool = False,
+    include_reflections: bool = True,
 ):
     import numpy as np
     from starlette.concurrency import run_in_threadpool
@@ -887,7 +910,7 @@ async def _render_series_figure(
                            next(iter(group["names"])))
             item = next(entry for entry in data["tasks"] if entry["task_id"] == task_id)
             name = group["names"][task_id]
-            lines = review_router.figure_references(item["document"], item["refinement"], [name]).get(name)
+            lines = _cached_series_ref_lines(review_router, item, name)
             tt, relative = lines if lines is not None else result_lines(item["refinement"], name, low, high)
             if window is not None:
                 tt_arr = np.asarray(tt, dtype=float)
@@ -901,7 +924,7 @@ async def _render_series_figure(
                 "two_theta": tt,
                 "intensity": relative,
             })
-            if with_meta:
+            if with_meta and include_reflections:
                 src_item = last if last["task_id"] in group["names"] else item
                 src_name = group["names"][src_item["task_id"]]
                 color = PHASE_COLORS[group_idx % len(PHASE_COLORS)]
@@ -933,7 +956,8 @@ async def _render_series_figure(
                               symbols=peaks == "symbols", names=names, bars=bars,
                               two_theta_min=low if window is not None else None,
                               two_theta_max=high if window is not None else None,
-                              custom=custom, meta_out=meta_out, reflections_meta=refl_meta if with_meta else None)
+                              custom=custom, meta_out=meta_out,
+                              reflections_meta=refl_meta if (with_meta and include_reflections) else None)
 
     try:
         content = await run_in_threadpool(render)
@@ -956,7 +980,7 @@ async def series_figure(
     dpi: int = 600,
     download: bool = False,
     peaks: Literal["hkl", "symbols", "none"] = "hkl",
-    names: Literal["legend", "strips"] = "legend",
+    names: Literal["legend", "strips", "yaxis"] = "legend",
     bars: bool = True,
     labels: Optional[str] = None,
     tmin: Optional[float] = None,
@@ -979,16 +1003,27 @@ async def series_figure(
 
 @router.post("/series/{series_id}/figure-interactive")
 async def interactive_series_figure(series_id: str, body: SeriesFigureInteractiveRequest):
-    """Interactive stacked-patterns figure preview (JSON SVG + metadata) or downloadable binary."""
-    render_fmt = "svg" if body.format == "preview" else body.format
+    """Interactive stacked-patterns figure preview (JSON image/SVG + metadata) or downloadable binary."""
+    is_preview = body.format == "preview"
+    use_png_preview = is_preview and body.preview_format == "png"
+    render_fmt = "png" if use_png_preview else ("svg" if is_preview else body.format)
+    render_dpi = (220 if body.width_mm < 120 else 170) if use_png_preview else body.dpi
     content, meta_out, filename = await _render_series_figure(
         series_id, render_fmt,
         tasks=body.tasks, phases=body.phases, normalize=body.normalize,
-        width_mm=body.width_mm, dpi=body.dpi, peaks=body.peaks, names=body.names, bars=body.bars,
+        width_mm=body.width_mm, dpi=render_dpi, peaks=body.peaks, names=body.names, bars=body.bars,
         labels=body.labels, tmin=body.tmin, tmax=body.tmax,
-        custom=body.custom, with_meta=(body.format == "preview"),
+        custom=body.custom, with_meta=is_preview,
+        include_reflections=body.include_reflections if is_preview else False,
     )
-    if body.format == "preview":
+    if use_png_preview:
+        return {
+            "image": f"data:image/png;base64,{base64.b64encode(content).decode('ascii')}",
+            "aspect": (meta_out or {}).get("aspect"),
+            "meta": meta_out or {},
+            "filename": filename,
+        }
+    if is_preview:
         return {"svg": content.decode("utf-8"), "meta": meta_out or {}, "filename": filename}
     return Response(
         content,

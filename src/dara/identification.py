@@ -180,15 +180,16 @@ class IdentificationDocument(MSONable):
         from dara.server.report.figures import phase_card
 
         formula = display_formula_of(phase["name"]) or phase.get("formula") or phase["name"]
-        parts = [re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(str(formula)))]
+        formula_html = re.sub(r"(\d+(?:\.\d+)?)", r"<sub>\1</sub>", escape(str(formula)))
+        details = []
         try:
-            parts.append(spacegroup_html(spacegroup_symbol(phase["spacegroup"])))
+            details.append(spacegroup_html(spacegroup_symbol(phase["spacegroup"])))
         except (TypeError, ValueError, KeyError):
             pass
         card = phase_card(phase["name"])
         if card:
-            parts.append(escape(card))
-        return ", ".join(parts)
+            details.append(escape(card))
+        return f"{formula_html} ({', '.join(details)})" if details else formula_html
 
     def figure(self, peaks=None):
         """Plotly figure as a search-match program shows its result: the measured pattern (a line)
@@ -258,7 +259,7 @@ class IdentificationDocument(MSONable):
         strip = min(0.45, 0.07 * (rows + 0.6))
         ticks = [rows + 0.35] + [rows - 1 - i + 0.4 for i in range(rows)]
         # the name in the plot's ink (a phase colour is for marks, not for 12 px text); the colour on a leading square
-        names = ["Peaks"] + [f'<span style="color:{colors[i]}">■</span> {self.phase_label(phase).split(", ")[0]}'
+        names = ["Peaks"] + [f'<span style="color:{colors[i]}">■</span> {self.phase_label(phase).split(" (")[0].split(", ")[0]}'
                              for i, phase in enumerate(self.phases)]
         frame = dict(showline=True, linewidth=1, linecolor=AXIS, mirror=True)
         fig.update_layout(

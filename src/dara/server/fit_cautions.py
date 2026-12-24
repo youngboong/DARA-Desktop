@@ -54,7 +54,10 @@ def entry_labels(names) -> dict[str, str]:
     out = {}
     for name, label in labels.items():
         record = record_label(name) if shared[label] > 1 else None
-        out[name] = f"{label}, {record}" if record else label
+        if record:
+            out[name] = f"{label[:-1]}, {record})" if label.endswith(")") else f"{label} ({record})"
+        else:
+            out[name] = label
     return out
 
 

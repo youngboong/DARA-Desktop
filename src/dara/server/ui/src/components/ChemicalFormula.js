@@ -54,20 +54,43 @@ export function HklIndex({ value, brackets = false }) {
   </span>;
 }
 
+function renderTail(tail) {
+  if (!tail) return null;
+  return tail.split(/(\([^()]+\))/g).map((chunk, idx) => {
+    const match = /^\(([^()]+)\)$/.exec(chunk);
+    if (!match) return <React.Fragment key={idx}>{chunk}</React.Fragment>;
+    const parts = match[1].split(', ');
+    return (
+      <React.Fragment key={idx}>
+        ({parts.map((part, pIdx) => (
+          <React.Fragment key={pIdx}>
+            {pIdx ? ', ' : ''}
+            {isSpaceGroup(part) ? <SpaceGroupSymbol symbol={part} /> : part}
+          </React.Fragment>
+        ))})
+      </React.Fragment>
+    );
+  });
+}
+
 /** A formula with its digits as subscripts: "Li2CO3" -> Li<sub>2</sub>CO<sub>3</sub>. Plain text in, nodes out.
  *  Labels joined with ", " ("Y2O3, Ia-3", "Hematite, Fe2O3"; " · " in labels stored before) are rendered piece by piece; a trailing
- *  " (R-3c)" or " #2" keeps its digits. */
+ *  " (R-3c)" or " (R-3c, COD 1010912)" formats space-group symbols inside parentheses while keeping numbers/records plain. */
 export default function ChemicalFormula({ formula }) {
   const [, head, tail] = /^([\s\S]*?)(\s[#(][\s\S]*)?$/.exec(String(formula || ''));
   const segments = head.split(/ · |, /);
-  return <>{segments.map((segment, index) => <React.Fragment key={index}>{index ? ', ' : ''}<Segment text={segment} /></React.Fragment>)}{tail}</>;
+  return <>{segments.map((segment, index) => <React.Fragment key={index}>{index ? ', ' : ''}<Segment text={segment} /></React.Fragment>)}{renderTail(tail)}</>;
 }
 
 const FORMULA_WORD = /^((?:[A-Z][a-z]?\d*(?:\.\d+)?){2,})([.,;:)]*)$/;
 
-/** Server prose ("Ambiguous evidence for Y2O3, Ia-3.") with formula words set as formulas. */
+/** Server prose ("Ambiguous evidence for Y2O3 (Ia-3).") with formula words and parenthesized space groups formatted. */
 export function FormulaText({ text }) {
   return <>{String(text ?? '').split(/(\s+)/).map((word, index) => {
+    const sgMatch = /^\(([^()]+)\)([.,;:]*)$/.exec(word);
+    if (sgMatch && isSpaceGroup(sgMatch[1])) {
+      return <React.Fragment key={index}>(<SpaceGroupSymbol symbol={sgMatch[1]} />){sgMatch[2]}</React.Fragment>;
+    }
     const match = /\d/.test(word) ? FORMULA_WORD.exec(word) : null;
     return match ? <React.Fragment key={index}><ChemicalFormula formula={match[1]} />{match[2]}</React.Fragment> : word;
   })}</>;

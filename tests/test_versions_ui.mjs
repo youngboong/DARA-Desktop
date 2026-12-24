@@ -671,9 +671,9 @@ import { databaseIdOf, distinctPhaseLabel, formatSpaceGroup, formatSymbolsInText
   const zro2 = ['ZrO2_14_(cod_1010912)-0', 'ZrO2_14_(cod_2300296)-0', 'Li2CO3_15_(cod_2310703)-0', 'ZrO2_57_(cod_9005834)-None', 'LiO8_8_(mp_mp-1235059)-0'];
   const symbol = name => ({ 14: 'P12_1/c1', 15: 'C12/c1', 57: 'Pbcm', 8: 'C1m1' })[spacegroupOfPhase(name)];
   assert.equal(databaseIdOf(zro2[4]), 'MP mp-1235059');
-  assert.equal(distinctPhaseLabel(zro2[0], zro2, symbol), 'ZrO2, P2₁/c, COD 1010912');
-  assert.equal(distinctPhaseLabel(zro2[3], zro2, symbol), 'ZrO2, Pbcm');
-  assert.equal(distinctPhaseLabel(zro2[2], zro2, symbol), 'Li2CO3, C2/c');
+  assert.equal(distinctPhaseLabel(zro2[0], zro2, symbol), 'ZrO2 (P2₁/c, COD 1010912)');
+  assert.equal(distinctPhaseLabel(zro2[3], zro2, symbol), 'ZrO2 (Pbcm)');
+  assert.equal(distinctPhaseLabel(zro2[2], zro2, symbol), 'Li2CO3 (C2/c)');
   assert.deepEqual(phaseLabels(zro2, symbol), ['ZrO2 (P2₁/c, COD 1010912)', 'ZrO2 (P2₁/c, COD 2300296)', 'Li2CO3', 'ZrO2 (Pbcm)', 'LiO8']);
   assert.equal(removeRequest(zro2[0], zro2, symbol).label, 'Remove ZrO2 (P2₁/c, COD 1010912)');
   assert.deepEqual(removeManyRequest([zro2[4], zro2[3], zro2[0]], zro2, symbol),

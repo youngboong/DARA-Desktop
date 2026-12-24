@@ -40,16 +40,16 @@ assert.deepEqual(cautionRemedies(cautions, { weights, confidence, phases: [P[2]]
 // Caution text: one space-group format, the database record where formula + space group repeat, no raw BGMN list.
 const fit = { phases: P, symbolOf, symbols, confidence, details: {} };
 assert.equal(cautionDisplay(cautions[3], fit).text,
-  'ZrO2, P2₁/c, COD 1010912: same compound as ZrO2, P2₁/c, COD 2300296; the split of the amount between the two entries is not reliable.');
-assert.deepEqual(cautionDisplay(cautions[2], fit), { text: 'LiO8, Cm: refinement failed; its amount is not reliable.', parameters: 'A, B, B1, BETA, C, GrainSize(1,1,1), k1, k2' });
-assert.equal(cautionDisplay(cautions[5], fit).text.startsWith('ZrO2, P2₁/c, COD 1010912: lattice parameter a, beta'), true, 'a message stored with " · " reads too');
-assert.equal(cautionDisplay(cautions[0], fit).text.startsWith('ZrO2, Pbcm: 0.41 wt%'), true);
+  'ZrO2 (P2₁/c, COD 1010912): same compound as ZrO2 (P2₁/c, COD 2300296); the split of the amount between the two entries is not reliable.');
+assert.deepEqual(cautionDisplay(cautions[2], fit), { text: 'LiO8 (Cm): refinement failed; its amount is not reliable.', parameters: 'A, B, B1, BETA, C, GrainSize(1,1,1), k1, k2' });
+assert.equal(cautionDisplay(cautions[5], fit).text.startsWith('ZrO2 (P2₁/c, COD 1010912): lattice parameter a, beta'), true, 'a message stored with " · " reads too');
+assert.equal(cautionDisplay(cautions[0], fit).text.startsWith('ZrO2 (Pbcm): 0.41 wt%'), true);
 const uncertain = { code: 'weight_uncertain', phase: P[2], message: 'Li2CO3, C12/c1: the weight fraction is uncertain (ambiguous identification or lattice held at the database values).' };
 assert.equal(cautionDisplay(uncertain, { ...fit, details: { [P[2]]: { refinement_status: { codes: ['lattice_fixed'] } } } }).text,
-  'Li2CO3, C2/c: the weight fraction is uncertain because the lattice was held at the database values.');
+  'Li2CO3 (C2/c): the weight fraction is uncertain because the lattice was held at the database values.');
 assert.equal(cautionDisplay(uncertain, { ...fit, confidence: { [P[2]]: { level: 'ambiguous' } } }).text,
-  'Li2CO3, C2/c: the weight fraction is uncertain because the identification is ambiguous.');
-assert.equal(cautionDisplay(uncertain, fit).text, 'Li2CO3, C2/c: the weight fraction is uncertain (ambiguous identification or lattice held at the database values).',
+  'Li2CO3 (C2/c): the weight fraction is uncertain because the identification is ambiguous.');
+assert.equal(cautionDisplay(uncertain, fit).text, 'Li2CO3 (C2/c): the weight fraction is uncertain (ambiguous identification or lattice held at the database values).',
   'kept when the payload does not say which');
 assert.deepEqual(splitUndefinedParameters('Refinement of X failed (A, k1 undefined); its amount is not reliable.'),
   { text: 'Refinement of X failed; its amount is not reliable.', parameters: 'A, k1' });
@@ -69,9 +69,9 @@ assert.deepEqual(splitUndefinedParameters('Refinement of X failed (A, k1 undefin
   assert.equal(items[3], reasons[3], 'a compound with one entry keeps the server sentence');
   const spinel = { phases: S, symbolOf: name => ({ 227: 'Fd-3m', 167: 'R-3c' })[spacegroupOfPhase(name)], symbols: ['Fd-3m', 'R-3c'], confidence: phases, details: {} };
   assert.deepEqual(items.map(item => cautionDisplay(item, spinel).text), [
-    'MnCr2O4, Fd3̄m, COD 9012051: same compound as MnCr2O4, Fd3̄m, MP mp-28226; the split of the amount between the two entries is not reliable.',
-    'Ambiguous evidence for MnCr2O4, Fd3̄m, COD 9012051.',
-    'Ambiguous evidence for MnCr2O4, Fd3̄m, MP mp-28226.',
+    'MnCr2O4 (Fd3̄m, COD 9012051): same compound as MnCr2O4 (Fd3̄m, MP mp-28226); the split of the amount between the two entries is not reliable.',
+    'Ambiguous evidence for MnCr2O4 (Fd3̄m, COD 9012051).',
+    'Ambiguous evidence for MnCr2O4 (Fd3̄m, MP mp-28226).',
     'Ambiguous evidence for Cr2O3, R3̄c.',
   ]);
   // One sentence for two entries (deduplicated) cannot say which: it stays as sent.
@@ -80,7 +80,7 @@ assert.deepEqual(splitUndefinedParameters('Refinement of X failed (A, k1 undefin
   const weak = { ...phases, [S[0]]: { ...phases[S[0]], level: 'weak' } };
   assert.equal(reasonItems(['Weak evidence for MnCr2O4, Fd-3m (9.7 wt%).'], weak)[0].phase, S[0]);
   assert.equal(cautionDisplay(reasonItems(['Weak evidence for MnCr2O4, Fd-3m (9.7 wt%).'], weak)[0], { ...spinel, confidence: weak }).text,
-    'Weak evidence for MnCr2O4, Fd3̄m, COD 9012051 (9.7 wt%).');
+    'Weak evidence for MnCr2O4 (Fd3̄m, COD 9012051) (9.7 wt%).');
 }
 
 // Verdict reasons carry the two decimals of the tables (task 41 v3, Fe2O3: 2.65 vs 2.64), in the page's Rwp format.

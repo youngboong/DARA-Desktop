@@ -487,7 +487,8 @@ export function databaseIdOf(name) {
 export function distinctPhaseLabel(name, phases = [], symbolOf = () => null) {
   const repeated = (phases || []).filter(other => identityOf(other) === identityOf(name)).length > 1;
   const sg = spacegroupOfPhase(name) === null && !symbolOf(name) ? null : formatSpaceGroup(symbolOf(name), spacegroupOfPhase(name));
-  return [displayFormula(name), sg, repeated ? databaseIdOf(name) : null].filter(Boolean).join(', ');
+  const detail = [sg, repeated ? databaseIdOf(name) : null].filter(Boolean).join(', ');
+  return detail ? `${displayFormula(name)} (${detail})` : displayFormula(name);
 }
 
 /**
@@ -1115,10 +1116,9 @@ export function weightSpread(allResults = [], ratio = NEAR_RWP_RATIO) {
 export function phaseTableTsv(phases = [], { details = {}, symbolOf = () => null } = {}) {
   const rows = (phases || []).map(name => {
     const row = details?.[name] || {};
-    const label = distinctPhaseLabel(name, phases, symbolOf).split(', ');
     const record = (phases || []).filter(other => identityOf(other) === identityOf(name)).length > 1 ? databaseIdOf(name) : null;
     const amount = row.le_bail ? 'Le Bail' : finite(row.weight_percent) ? Number(row.weight_percent).toFixed(2) : '';
-    return [[label[0], record].filter(Boolean).join(' '), plainSpaceGroup(symbolOf(name), spacegroupOfPhase(name)),
+    return [[displayFormula(name), record].filter(Boolean).join(' '), plainSpaceGroup(symbolOf(name), spacegroupOfPhase(name)),
       amount, finite(row.weight_esd_percent) && !row.le_bail ? Number(row.weight_esd_percent).toFixed(2) : ''];
   });
   return [['Phase', 'Space group', 'wt%', '± e.s.d.'], ...rows].map(cells => cells.join('\t')).join('\n');

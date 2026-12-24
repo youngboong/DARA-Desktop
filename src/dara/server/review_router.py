@@ -7,6 +7,7 @@ a chemically plausible candidate never changes the minimum-Rwp result.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import math
 import re
@@ -489,6 +490,8 @@ class FigureInteractiveRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     format: Literal["preview", "png", "svg", "pdf"] = "preview"
+    preview_format: Literal["svg", "png"] = "svg"
+    include_reflections: bool = True
     idx: int | None = Field(default=None, ge=0)
     best: bool = False
     dpi: int = 600
@@ -496,7 +499,7 @@ class FigureInteractiveRequest(BaseModel):
     sel: str | None = None
     hkl: bool = False
     peaks: Literal["hkl", "symbols", "none"] = "hkl"
-    names: Literal["legend", "strips"] = "legend"
+    names: Literal["legend", "strips", "yaxis"] = "legend"
     bars: bool = True
     two_theta_min: float | None = None
     two_theta_max: float | None = None
@@ -520,6 +523,7 @@ async def _render_task_figure(
     two_theta_max: float | None = None,
     custom: dict | None = None,
     with_meta: bool = False,
+    include_reflections: bool = True,
 ):
     if fmt not in _FIGURE_MEDIA:
         raise HTTPException(404, "Unsupported figure format; use png, svg or pdf")
@@ -569,6 +573,7 @@ async def _render_task_figure(
                 peaks=peaks, names=names, bars=bars,
                 two_theta_min=lo, two_theta_max=hi,
                 custom=custom, meta_out=meta_out,
+                include_reflections=include_reflections,
             )
 
     try:
@@ -581,9 +586,12 @@ async def _render_task_figure(
         kind += f"_{round(window[0], 2):g}-{round(window[1], 2):g}deg"
     if getattr(refinement.plot_data, "y_calc", None) is None:  # an identification: its own style options
         kind += {"symbols": "_symbols", "none": "_nolabels"}.get(peaks, "")
-        kind += ("_strips" if names == "strips" else "") if bars else "_nobars"
-    elif hkl is not True:
-        kind += "_nolabels"
+        kind += (f"_{names}" if names in {"strips", "yaxis"} else "") if bars else "_nobars"
+    else:
+        if hkl is not True:
+            kind += "_nolabels"
+        if names in {"strips", "yaxis"}:
+            kind += f"_{names}"
     if fmt == "png":
         kind += f"_{min(max(int(dpi), DPI_RANGE[0]), DPI_RANGE[1])}dpi"
     filename = download_name(task_id, task["job"]["name"], kind, _download_selection(selection), fmt)
@@ -601,15 +609,14 @@ async def download_figure(
     sel: str | None = Query(None),
     hkl: bool = False,
     peaks: Literal["hkl", "symbols", "none"] = "hkl",
-    names: Literal["legend", "strips"] = "legend",
+    names: Literal["legend", "strips", "yaxis"] = "legend",
     bars: bool = True,
     two_theta_min: float | None = Query(None),
     two_theta_max: float | None = Query(None),
 ):
     """Publication-style fit figure (PNG, SVG or PDF) of the selected refinement; ``width_mm`` about
-    85 for a single journal column, 170 for a double one. An identification's figure takes its style
-    from ``peaks`` (hkl, symbols or none), ``names`` (legend or strips) and ``bars`` (reference strips);
-    a fit's from ``hkl``."""
+    85 for a single journal column, 170 for a double one. ``names`` selects phase-label placement
+    (``legend``, ``strips`` or ``yaxis``)."""
     content, _, filename = await _render_task_figure(
         task_id, fmt, idx=idx, best=best, dpi=dpi, width_mm=width_mm, sel=sel,
         hkl=hkl, peaks=peaks, names=names, bars=bars,
@@ -628,16 +635,27 @@ async def download_figure(
 
 @router.post("/task/{task_id}/figure-interactive")
 async def interactive_figure(task_id: int, body: FigureInteractiveRequest):
-    """Render an editable figure with live SVG preview metadata (``format='preview'``) or download binary."""
-    render_fmt = "svg" if body.format == "preview" else body.format
+    """Render an editable figure with live preview metadata (``format='preview'``) or download binary."""
+    is_preview = body.format == "preview"
+    use_png_preview = is_preview and body.preview_format == "png"
+    render_fmt = "png" if use_png_preview else ("svg" if is_preview else body.format)
+    render_dpi = (220 if body.width_mm < 120 else 170) if use_png_preview else body.dpi
     content, meta_out, filename = await _render_task_figure(
         task_id, render_fmt,
-        idx=body.idx, best=body.best, dpi=body.dpi, width_mm=body.width_mm, sel=body.sel,
+        idx=body.idx, best=body.best, dpi=render_dpi, width_mm=body.width_mm, sel=body.sel,
         hkl=body.hkl, peaks=body.peaks, names=body.names, bars=body.bars,
         two_theta_min=body.two_theta_min, two_theta_max=body.two_theta_max,
-        custom=body.custom, with_meta=(body.format == "preview"),
+        custom=body.custom, with_meta=is_preview,
+        include_reflections=body.include_reflections if is_preview else False,
     )
-    if body.format == "preview":
+    if use_png_preview:
+        return {
+            "image": f"data:image/png;base64,{base64.b64encode(content).decode('ascii')}",
+            "aspect": (meta_out or {}).get("aspect"),
+            "meta": meta_out or {},
+            "filename": filename,
+        }
+    if is_preview:
         return {"svg": content.decode("utf-8"), "meta": meta_out or {}, "filename": filename}
     return Response(
         content,

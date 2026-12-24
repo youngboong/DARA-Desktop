@@ -907,3 +907,81 @@ def test_custom_phase_label_with_korean_and_subscript_uses_cjk_mathtext():
     if figures._cjk_font() is not None:
         dummy_warnings = [w for w in caught if "substituting with a dummy symbol" in str(w.message)]
         assert not dummy_warnings, [str(w.message) for w in dummy_warnings]
+
+
+def test_fit_and_identification_figure_legend_modes_and_custom_sizes():
+    from dara.server.report import figures
+
+    refinement = _refinement(5.0)
+    for mode in ("legend", "strips", "yaxis"):
+        meta = {}
+        out = figures.fit_figure(
+            refinement,
+            fmt="png",
+            dpi=100,
+            width_mm=170,
+            hkl_labels=True,
+            names=mode,
+            custom={
+                "xlabel": "Bragg Angle 2θ (deg)",
+                "ylabel": "Counts",
+                "xlabel_size": 12.5,
+                "ylabel_size": 11.0,
+                "tick_size": 9.5,
+                "legend_size": 8.5,
+                "hkl_size": 7.5,
+                "height_ratio": 0.78,
+            },
+            meta_out=meta,
+            include_reflections=False,
+        )
+        assert out.startswith(b"\x89PNG\r\n\x1a\n")
+        assert meta["xlabel_box"] and meta["ylabel_box"]
+        assert meta["font_sizes"] == {
+            "xlabel": 12.5, "ylabel": 11.0, "tick": 9.5, "legend": 8.5, "hkl": 7.5,
+        }
+        assert meta["aspect"] > 0
+        assert "reflections" not in meta
+        if mode in ("strips", "yaxis"):
+            assert len(meta["strip_labels"]) == len(refinement.lst_data.phases_results)
+        else:
+            assert meta["strip_labels"] == []
+
+    id_ref = _refinement(5.0)
+    id_ref.plot_data.y_calc = None
+    id_meta = {}
+    id_out = figures.identification_figure(
+        id_ref,
+        fmt="png",
+        dpi=100,
+        width_mm=170,
+        names="yaxis",
+        bars=True,
+        custom={"xlabel_size": 12.0, "height_ratio": 0.65},
+        meta_out=id_meta,
+        include_reflections=True,
+    )
+    assert id_out.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(id_meta["strip_labels"]) == len(id_ref.lst_data.phases_results)
+    assert "reflections" in id_meta
+
+
+def test_interactive_figure_png_preview_and_reflections_toggle(monkeypatch):
+    import json
+
+    client, _, _ = _context(monkeypatch, final=_refinement(7.0), results=[_refinement(7.0)])
+    prev = _asgi_post(client.app, "/api/task/9/figure-interactive", {
+        "format": "preview",
+        "preview_format": "png",
+        "include_reflections": False,
+        "hkl": True,
+        "names": "yaxis",
+        "custom": {"xlabel_size": 13.0, "height_ratio": 0.72},
+    })
+    assert prev.status_code == 200
+    body = json.loads(prev.text)
+    assert body["image"].startswith("data:image/png;base64,")
+    assert body["aspect"] > 0
+    assert "reflections" not in body["meta"]
+    assert body["meta"]["font_sizes"]["xlabel"] == 13.0
+    assert "yaxis" in body["filename"]

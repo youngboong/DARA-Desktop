@@ -9,9 +9,10 @@ import {
 import { FIGURE_STYLE_DEFAULT, readFigureStyle, writeFigureStyle } from './figureExport.mjs';
 import {
   EMPTY_FIGURE_EDITS, addHkl, addTextBox, axToTwoTheta, clampAx, cleanFigureEdits, cloneFigureEdits,
-  dragDeltaAx, hasFigureEdits, hideHkl, hklParts, moveHkl, moveLegend, nearestReflections,
-  removeTextBox, resetHklMove, resetLegend, setAxisLabel, setLegendHidden, setPhaseLabel,
-  stageFracToAx, toggleHklLeader, unhideHkl, updateTextBox,
+  deleteItems, dragDeltaAx, hasFigureEdits, hideHkl, hklParts, moveHkl, moveItems, moveLegend,
+  nearestReflections, removeTextBox, resetHklMove, resetLegend, resetMovedItems, selectionKey,
+  setAxisLabel, setFontSize, setHeightRatio, setLegendHidden, setPhaseLabel, stageFracToAx,
+  toggleHklLeader, toggleHklLeaderMany, toggleSelection, unhideHkl, updateTextBox, updateTextBoxesMany,
 } from './figureEditor.mjs';
 
 const storage = () => {
@@ -38,7 +39,7 @@ export const figureHkl = () => readFigureStyle(storage()).reportHkl === true;
 
 const FORMAT_LABELS = { png: 'PNG', svg: 'SVG', pdf: 'PDF' };
 const MAX_HISTORY = 30;
-const DEBOUNCE_MS = 180;
+const DEBOUNCE_MS = 140;
 
 const validBounds = range => Array.isArray(range) && range.length === 2
   && range[0] != null && range[1] != null
@@ -103,7 +104,9 @@ export default function FigureExportDialog({
   const [debouncedEdits, setDebouncedEdits] = React.useState(EMPTY_FIGURE_EDITS);
   const [history, setHistory] = React.useState([]);
   const [tool, setTool] = React.useState('select'); // 'select' | 'add-hkl' | 'add-text'
-  const [selected, setSelected] = React.useState(null); // { kind: 'hkl' | 'text' | 'legend', id }
+  const [selectedList, setSelectedList] = React.useState([]); // [{ kind: 'hkl' | 'text' | 'legend' | 'xlabel' | 'ylabel', id }]
+  const [pendingOffsets, setPendingOffsets] = React.useState({}); // { [key]: { dxPct, dyPct } }
+  const [pendingHidden, setPendingHidden] = React.useState(() => new Set());
   const [peakPicker, setPeakPicker] = React.useState(null); // { fx, fy, twoTheta, candidates }
   const [textDraft, setTextDraft] = React.useState(null); // { fx, fy, ax_x, ax_y, text, color, fontsize, boxed }
   const [rightTab, setRightTab] = React.useState('style');
@@ -114,12 +117,13 @@ export default function FigureExportDialog({
   const [previewState, setPreviewState] = React.useState({
     url: null, meta: null, filename: null, loading: false, failed: false, aspect: null,
   });
-  const [dragState, setDragState] = React.useState(null); // { kind, id, item, startX, startY, dxPx, dyPx, moved }
+  const [dragState, setDragState] = React.useState(null); // { items, primary, additive, startX, startY, dxPx, dyPx, moved }
 
   const stageRef = React.useRef(null);
   const phaseInputRefs = React.useRef({});
   const debounceTimer = React.useRef(null);
   const typingBurstAt = React.useRef(0);
+  const reflCacheRef = React.useRef({ key: '', list: null });
   const editsRef = React.useRef(edits);
   editsRef.current = edits;
 
@@ -137,11 +141,14 @@ export default function FigureExportDialog({
     setDebouncedEdits(cloneFigureEdits(EMPTY_FIGURE_EDITS));
     setHistory([]);
     setTool('select');
-    setSelected(null);
+    setSelectedList([]);
+    setPendingOffsets({});
+    setPendingHidden(new Set());
     setPeakPicker(null);
     setTextDraft(null);
     setRightTab('style');
     setDownloadError('');
+    reflCacheRef.current = { key: '', list: null };
     typingBurstAt.current = 0;
     return () => {
       if (debounceTimer.current) window.clearTimeout(debounceTimer.current);
@@ -191,7 +198,9 @@ export default function FigureExportDialog({
       if (debounceTimer.current) window.clearTimeout(debounceTimer.current);
       setEdits(prev);
       setDebouncedEdits(prev);
-      setSelected(null);
+      setSelectedList([]);
+      setPendingOffsets({});
+      setPendingHidden(new Set());
       setPeakPicker(null);
       setTextDraft(null);
       return h.slice(0, -1);
@@ -201,24 +210,38 @@ export default function FigureExportDialog({
   const handleResetEdits = React.useCallback(() => {
     if (!hasFigureEdits(editsRef.current)) return;
     commitEdits(EMPTY_FIGURE_EDITS, { immediate: true });
-    setSelected(null);
+    setSelectedList([]);
+    setPendingOffsets({});
+    setPendingHidden(new Set());
     setPeakPicker(null);
     setTextDraft(null);
   }, [commitEdits]);
 
-  // Serialize interactive preview payload for effect dependency
-  const interactivePayload = isInteractive && open
+  const reflKey = `${interactive?.endpoint || ''}|${effectiveRange}|${JSON.stringify(customRange)}|${Boolean(effectiveStyle.bars)}`;
+
+  // Serialize interactive preview payload (without volatile include_reflections flag so updating the cache never double-fetches)
+  const basePreviewPayload = isInteractive && open
     ? JSON.stringify(interactive.bodyOf(effectiveStyle, 'preview', cleanFigureEdits(debouncedEdits)))
     : null;
 
   React.useEffect(() => {
-    if (!isInteractive || !open || !interactivePayload) return undefined;
+    if (!isInteractive || !open || !basePreviewPayload) return undefined;
     const controller = new AbortController();
+    const needReflections = reflCacheRef.current.key !== reflKey || !Array.isArray(reflCacheRef.current.list);
+    let bodyText = basePreviewPayload;
+    try {
+      const parsed = JSON.parse(basePreviewPayload);
+      bodyText = JSON.stringify({
+        ...parsed,
+        preview_format: 'png',
+        include_reflections: needReflections,
+      });
+    } catch (e) { /* leave base payload unchanged */ }
     setPreviewState(prev => ({ ...prev, loading: true, failed: false }));
     fetch(interactive.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: interactivePayload,
+      body: bodyText,
       signal: controller.signal,
     })
       .then(async response => {
@@ -227,14 +250,33 @@ export default function FigureExportDialog({
       })
       .then(data => {
         if (controller.signal.aborted) return;
-        const svgText = String(data?.svg || '');
-        const vbMatch = /viewBox=["'][\d.\-]+\s+[\d.\-]+\s+([\d.]+)\s+([\d.]+)["']/.exec(svgText);
-        const aspect = vbMatch && Number(vbMatch[2]) > 0 ? Number(vbMatch[1]) / Number(vbMatch[2]) : null;
-        const blob = new Blob([svgText], { type: 'image/svg+xml' });
-        const url = URL.createObjectURL(blob);
+        if (Array.isArray(data?.meta?.reflections)) {
+          reflCacheRef.current = { key: reflKey, list: data.meta.reflections };
+        }
+        const mergedMeta = data?.meta
+          ? {
+            ...data.meta,
+            reflections: Array.isArray(data.meta.reflections)
+              ? data.meta.reflections
+              : (reflCacheRef.current.key === reflKey ? (reflCacheRef.current.list || []) : []),
+          }
+          : null;
+        let url = null;
+        let aspect = Number(data?.aspect ?? mergedMeta?.aspect);
+        if (!Number.isFinite(aspect) || !(aspect > 0)) aspect = null;
+        if (typeof data?.image === 'string' && data.image) {
+          url = data.image;
+        } else {
+          const svgText = String(data?.svg || '');
+          const vbMatch = /viewBox=["'][\d.\-]+\s+[\d.\-]+\s+([\d.]+)\s+([\d.]+)["']/.exec(svgText);
+          if (!aspect && vbMatch && Number(vbMatch[2]) > 0) aspect = Number(vbMatch[1]) / Number(vbMatch[2]);
+          url = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' }));
+        }
+        setPendingOffsets({});
+        setPendingHidden(new Set());
         setPreviewState({
           url,
-          meta: data?.meta || null,
+          meta: mergedMeta,
           filename: data?.filename || null,
           loading: false,
           failed: false,
@@ -246,14 +288,14 @@ export default function FigureExportDialog({
         setPreviewState(prev => ({ ...prev, loading: false, failed: true }));
       });
     return () => controller.abort();
-  }, [isInteractive, open, interactive?.endpoint, interactivePayload]);
+  }, [isInteractive, open, interactive?.endpoint, basePreviewPayload, reflKey]);
 
   // Legacy GET SVG path when interactive is null
   const legacySrc = !isInteractive && open ? hrefOf({ ...effectiveStyle, format: 'svg' }, false) : null;
   const [legacyShown, setLegacyShown] = React.useState({ src: null, failed: false });
   const legacyLoading = Boolean(legacySrc && legacyShown.src !== legacySrc);
 
-  // Drag handling for interactive overlays (hkl, legend, text boxes)
+  // Drag handling for interactive overlays (single or multi-selected hkl, legend, text boxes)
   React.useEffect(() => {
     if (!dragState) return undefined;
     const onMove = event => {
@@ -271,26 +313,28 @@ export default function FigureExportDialog({
       if (!current.moved) {
         setPeakPicker(null);
         setTextDraft(null);
-        setSelected({ kind: current.kind, id: current.id });
+        setSelectedList(prev => toggleSelection(prev, current.primary, current.additive));
         return;
       }
       const rect = stageRef.current?.getBoundingClientRect();
       const axesBox = previewState.meta?.axes_box;
       if (!rect || !axesBox) return;
       const { dAxX, dAxY } = dragDeltaAx(current.dxPx, current.dyPx, rect.width, rect.height, axesBox);
-      if (current.kind === 'hkl') {
-        commitEdits(moveHkl(editsRef.current, current.item, current.item.ax_x + dAxX, current.item.ax_y + dAxY));
-        setSelected({ kind: 'hkl', id: current.id });
-      } else if (current.kind === 'legend') {
-        commitEdits(moveLegend(editsRef.current, current.item.ax_x + dAxX, current.item.ax_y + dAxY));
-        setSelected({ kind: 'legend', id: 'legend' });
-      } else if (current.kind === 'text') {
-        commitEdits(updateTextBox(editsRef.current, current.id, {
-          ax_x: current.item.ax_x + dAxX,
-          ax_y: current.item.ax_y + dAxY,
-        }));
-        setSelected({ kind: 'text', id: current.id });
-      }
+      commitEdits(moveItems(editsRef.current, current.items, dAxX, dAxY));
+      setSelectedList(current.items.map(({ kind, id }) => ({ kind, id })));
+      const dxPct = (current.dxPx / rect.width) * 100;
+      const dyPct = (current.dyPx / rect.height) * 100;
+      setPendingOffsets(prev => {
+        const next = { ...prev };
+        for (const entry of current.items) {
+          const k = selectionKey(entry);
+          next[k] = {
+            dxPct: (prev[k]?.dxPct || 0) + dxPct,
+            dyPct: (prev[k]?.dyPct || 0) + dyPct,
+          };
+        }
+        return next;
+      });
     };
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);
@@ -301,9 +345,68 @@ export default function FigureExportDialog({
   }, [dragState, previewState.meta?.axes_box, commitEdits]);
 
   const meta = previewState.meta;
-  const selectedHkl = selected?.kind === 'hkl' ? (meta?.hkl_items || []).find(item => item.id === selected.id) : null;
-  const selectedText = selected?.kind === 'text' ? (meta?.text_items || []).find(item => item.id === selected.id) : null;
-  const selectedLegend = selected?.kind === 'legend' && meta?.legend && !meta.legend.hidden ? meta.legend : null;
+  const selectedKeys = React.useMemo(() => new Set(selectedList.map(selectionKey)), [selectedList]);
+  const draggingKeys = React.useMemo(
+    () => (dragState?.moved ? new Set(dragState.items.map(selectionKey)) : new Set()),
+    [dragState],
+  );
+  const resolveDraggable = React.useCallback(entry => {
+    if (!meta || !entry) return null;
+    if (entry.kind === 'hkl') return (meta.hkl_items || []).find(item => item.id === entry.id) || null;
+    if (entry.kind === 'text') return (meta.text_items || []).find(item => item.id === entry.id) || null;
+    if (entry.kind === 'legend' && meta.legend && !meta.legend.hidden) return meta.legend;
+    return null;
+  }, [meta]);
+
+  const selectedDraggables = selectedList
+    .map(entry => ({ ...entry, item: resolveDraggable(entry) }))
+    .filter(entry => entry.item && !pendingHidden.has(selectionKey(entry)));
+  const selectedHklItems = selectedDraggables.filter(entry => entry.kind === 'hkl').map(entry => entry.item);
+  const selectedTextItems = selectedDraggables.filter(entry => entry.kind === 'text').map(entry => entry.item);
+  const selectedLegendItem = selectedDraggables.find(entry => entry.kind === 'legend')?.item || null;
+  const selectedAxis = selectedList.length === 1 && (selectedList[0].kind === 'xlabel' || selectedList[0].kind === 'ylabel')
+    ? selectedList[0].kind : null;
+  const selectedHkl = selectedList.length === 1 && selectedList[0].kind === 'hkl' ? (selectedHklItems[0] || null) : null;
+  const selectedText = selectedList.length === 1 && selectedList[0].kind === 'text' ? (selectedTextItems[0] || null) : null;
+  const selectedLegend = selectedList.length === 1 && selectedList[0].kind === 'legend' ? selectedLegendItem : null;
+
+  const markPendingHidden = React.useCallback(items => {
+    setPendingHidden(prev => {
+      const next = new Set(prev);
+      for (const entry of items || []) next.add(selectionKey(entry));
+      return next;
+    });
+  }, []);
+
+  const startDragItem = (e, kind, id, item) => {
+    if (e.button !== 0) return;
+    if (kind === 'legend' && tool !== 'select') return;
+    e.stopPropagation();
+    const additive = Boolean(e.ctrlKey || e.metaKey || e.shiftKey);
+    const primary = { kind, id };
+    const clickedKey = selectionKey(primary);
+    const alreadySelected = selectedKeys.has(clickedKey);
+    let dragItems;
+    if (!additive && alreadySelected && selectedDraggables.length > 1) {
+      dragItems = selectedDraggables;
+    } else if (additive && alreadySelected) {
+      dragItems = [{ kind, id, item }];
+    } else if (additive && !alreadySelected) {
+      dragItems = [...selectedDraggables, { kind, id, item }];
+    } else {
+      dragItems = [{ kind, id, item }];
+    }
+    setDragState({
+      items: dragItems,
+      primary,
+      additive,
+      startX: e.clientX,
+      startY: e.clientY,
+      dxPx: 0,
+      dyPx: 0,
+      moved: false,
+    });
+  };
 
   const focusPhaseInput = React.useCallback(key => {
     setRightTab('labels');
@@ -319,13 +422,13 @@ export default function FigureExportDialog({
     const fy = (event.clientY - rect.top) / rect.height;
     const axPt = stageFracToAx(fx, fy, meta.axes_box);
     if (!axPt.inside) {
-      setSelected(null);
+      setSelectedList([]);
       setPeakPicker(null);
       setTextDraft(null);
       return;
     }
     if (tool === 'add-text') {
-      setSelected(null);
+      setSelectedList([]);
       setPeakPicker(null);
       setTextDraft({
         fx: clampAx(fx, 0.06, 0.72),
@@ -339,8 +442,8 @@ export default function FigureExportDialog({
       });
       return;
     }
-    if (tool === 'select' && (selected || peakPicker || textDraft)) {
-      setSelected(null);
+    if (tool === 'select' && (selectedList.length || peakPicker || textDraft)) {
+      setSelectedList([]);
       setPeakPicker(null);
       setTextDraft(null);
       return;
@@ -350,7 +453,7 @@ export default function FigureExportDialog({
     const radius = tool === 'add-hkl' ? 0.8 : 0.3;
     const candidates = nearestReflections(meta.reflections, twoTheta, { radius, limit: 8 });
     if (tool === 'select' && !candidates.length) return;
-    setSelected(null);
+    setSelectedList([]);
     setTextDraft(null);
     setPeakPicker({
       fx: clampAx(fx, 0.04, 0.68),
@@ -368,25 +471,26 @@ export default function FigureExportDialog({
       handleUndo();
       return;
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && selected && !editingInput) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && !editingInput && isInteractive) {
       event.preventDefault();
-      if (selected.kind === 'hkl') {
-        commitEdits(hideHkl(editsRef.current, selected.id));
-        setSelected(null);
-      } else if (selected.kind === 'text') {
-        commitEdits(removeTextBox(editsRef.current, selected.id));
-        setSelected(null);
-      } else if (selected.kind === 'legend') {
-        commitEdits(setLegendHidden(editsRef.current, true));
-        setSelected(null);
-      }
+      const allHkls = (meta?.hkl_items || [])
+        .filter(item => !pendingHidden.has(selectionKey({ kind: 'hkl', id: item.id })))
+        .map(item => ({ kind: 'hkl', id: item.id }));
+      setSelectedList(allHkls);
       return;
     }
-    if (event.key === 'Escape' && (peakPicker || textDraft || selected)) {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && selectedDraggables.length && !editingInput) {
+      event.preventDefault();
+      commitEdits(deleteItems(editsRef.current, selectedDraggables));
+      markPendingHidden(selectedDraggables);
+      setSelectedList([]);
+      return;
+    }
+    if (event.key === 'Escape' && (peakPicker || textDraft || selectedList.length)) {
       event.stopPropagation();
       setPeakPicker(null);
       setTextDraft(null);
-      setSelected(null);
+      setSelectedList([]);
     }
   };
 
@@ -424,16 +528,149 @@ export default function FigureExportDialog({
 
   const activeAutoHklIds = new Set((meta?.hkl_items || []).map(item => item.id));
   const colorPalette = Array.from(new Set(['#000000', ...(meta?.phases || []).map(p => p.color).filter(Boolean)]));
+  const anySizeCustom = ['xlabel_size', 'ylabel_size', 'tick_size', 'legend_size', 'hkl_size']
+    .some(key => edits[key] !== null && edits[key] !== undefined);
+  const effectiveNamesMode = (!rietveld && !effectiveStyle.bars) ? 'legend' : (effectiveStyle.names || 'legend');
+  const hitBoxStyle = (box, key) => {
+    const pend = pendingOffsets[key];
+    const dragging = draggingKeys.has(key);
+    const left = box.left * 100 + (pend?.dxPct || 0);
+    const top = box.top * 100 + (pend?.dyPct || 0);
+    return {
+      left: `${left}%`,
+      top: `${top}%`,
+      width: `${box.width * 100}%`,
+      height: `${box.height * 100}%`,
+      ...(dragging ? { transform: `translate(${dragState.dxPx}px, ${dragState.dyPx}px)` } : {}),
+    };
+  };
 
   const renderFloatBar = () => {
+    if (selectedAxis && meta) {
+      const isX = selectedAxis === 'xlabel';
+      const box = isX ? meta.xlabel_box : meta.ylabel_box;
+      if (!box) return null;
+      const topPct = isX
+        ? Math.max(2, box.top * 100 - 11)
+        : Math.min(76, Math.max(4, (box.top + box.height * 0.5) * 100 - 5));
+      const leftPct = isX
+        ? Math.min(48, Math.max(4, box.left * 100))
+        : Math.min(58, (box.left + box.width) * 100 + 2);
+      const axisKey = isX ? 'x' : 'y';
+      const sizeKey = isX ? 'xlabel_size' : 'ylabel_size';
+      const textVal = isX ? edits.xlabel : edits.ylabel;
+      const sizeVal = edits[sizeKey];
+      const defaultText = isX ? (meta.default_xlabel || '2θ (°)') : (meta.default_ylabel || 'Intensity');
+      const defaultSize = meta.font_defaults?.[isX ? 'xlabel' : 'ylabel'];
+      const hasCustomAxis = Boolean(textVal.trim()) || sizeVal !== null;
+      return <div
+        className="dara-figure-floatbar"
+        style={{ top: `${topPct}%`, left: `${leftPct}%` }}
+        onMouseDown={e => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
+      >
+        <span className="dara-figure-floatbar-title">{isX ? 'X axis' : 'Y axis'}</span>
+        <Input size="small" autoFocus aria-label={isX ? 'Edit X axis label' : 'Edit Y axis label'}
+          style={{ width: 150 }} placeholder={defaultText} value={textVal}
+          onChange={e => commitEdits(setAxisLabel(editsRef.current, axisKey, e.target.value), { immediate: false, burst: true })} />
+        <InputNumber size="small" aria-label={isX ? 'X axis font size' : 'Y axis font size'}
+          min={5} max={20} step={0.5} style={{ width: 82 }} addonAfter="pt"
+          placeholder={defaultSize != null ? String(defaultSize) : undefined}
+          value={sizeVal}
+          onChange={v => commitEdits(setFontSize(editsRef.current, sizeKey, v), { immediate: false, burst: true })} />
+        {hasCustomAxis ? <Button size="small" icon={<ReloadOutlined aria-hidden="true" />}
+          aria-label={`Reset ${isX ? 'X' : 'Y'} axis label`}
+          onClick={() => {
+            const cleared = setFontSize(setAxisLabel(editsRef.current, axisKey, ''), sizeKey, null);
+            commitEdits(cleared);
+          }} /> : null}
+        <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />}
+          aria-label="Close axis editor" onClick={() => setSelectedList([])} />
+      </div>;
+    }
+
+    if (selectedDraggables.length > 1) {
+      const anchor = selectedDraggables[selectedDraggables.length - 1];
+      const box = anchor.item?.box || anchor.item;
+      if (!box) return null;
+      const pend = pendingOffsets[selectionKey(anchor)];
+      const anchorTop = box.top * 100 + (pend?.dyPct || 0);
+      const anchorLeft = box.left * 100 + (pend?.dxPct || 0);
+      const placeBelow = anchorTop / 100 + box.height < 0.78;
+      const topPct = placeBelow
+        ? Math.min(86, anchorTop + box.height * 100 + 1.5)
+        : Math.max(2, anchorTop - 11);
+      const leftPct = Math.min(54, Math.max(2, anchorLeft));
+      const allText = selectedTextItems.length === selectedDraggables.length;
+      const anyMoved = selectedHklItems.some(h => h.moved) || Boolean(selectedLegendItem && edits.legend_pos);
+      const allLeaderOn = selectedHklItems.length > 0 && selectedHklItems.every(h => {
+        const added = edits.hkl_added.find(entry => entry.id === h.id);
+        if (added) return Boolean(added.leader);
+        return edits.hkl_moves[h.id]?.leader ?? Boolean(h.leader);
+      });
+      const textIds = selectedTextItems.map(t => t.id);
+      return <div
+        className="dara-figure-floatbar"
+        style={{ top: `${topPct}%`, left: `${leftPct}%` }}
+        onMouseDown={e => e.stopPropagation()}
+        onClick={e => e.stopPropagation()}
+      >
+        <span className="dara-figure-sel-count">{`${selectedDraggables.length} selected`}</span>
+        {selectedHklItems.length ? <Button size="small" type={allLeaderOn ? 'primary' : 'default'}
+          onClick={() => commitEdits(toggleHklLeaderMany(editsRef.current, selectedHklItems))}>
+          Line
+        </Button> : null}
+        {allText ? <>
+          <div className="dara-figure-swatches" role="group" aria-label="Text color">
+            {colorPalette.map(c => (
+              <button key={c} type="button" className="dara-figure-swatch"
+                style={{ background: c }} aria-label={`Color ${c}`}
+                onClick={() => commitEdits(updateTextBoxesMany(editsRef.current, textIds, { color: c }))} />
+            ))}
+          </div>
+          <Button size="small"
+            onClick={() => {
+              const allBoxed = selectedTextItems.every(t => (edits.text_boxes.find(tb => tb.id === t.id)?.boxed ?? t.boxed));
+              commitEdits(updateTextBoxesMany(editsRef.current, textIds, { boxed: !allBoxed }));
+            }}>
+            Box
+          </Button>
+          <Select size="small" aria-label="Font size" style={{ width: 64 }}
+            placeholder="pt"
+            options={[7, 8, 9, 10, 11, 12].map(v => ({ value: v, label: `${v}pt` }))}
+            onChange={v => commitEdits(updateTextBoxesMany(editsRef.current, textIds, { fontsize: v }))} />
+        </> : null}
+        {anyMoved ? <Button size="small" icon={<ReloadOutlined aria-hidden="true" />}
+          aria-label="Reset selected positions"
+          onClick={() => commitEdits(resetMovedItems(editsRef.current, selectedDraggables))} /> : null}
+        <Button size="small" danger icon={<DeleteOutlined aria-hidden="true" />}
+          aria-label={`Remove ${selectedDraggables.length} items`}
+          onClick={() => {
+            commitEdits(deleteItems(editsRef.current, selectedDraggables));
+            markPendingHidden(selectedDraggables);
+            setSelectedList([]);
+          }}>
+          {`Remove ${selectedDraggables.length}`}
+        </Button>
+        <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />}
+          aria-label="Clear selection" onClick={() => setSelectedList([])} />
+      </div>;
+    }
+
     const activeItem = selectedHkl || selectedText || selectedLegend;
-    if (!activeItem?.box) return null;
-    const { box } = activeItem;
-    const placeBelow = box.top + box.height < 0.78;
+    const activeKey = selectedHkl ? selectionKey({ kind: 'hkl', id: selectedHkl.id })
+      : selectedText ? selectionKey({ kind: 'text', id: selectedText.id })
+        : selectedLegend ? selectionKey({ kind: 'legend', id: 'legend' }) : '';
+    const box = activeItem?.box || (selectedLegend ? selectedLegend : null);
+    if (!box) return null;
+    const pend = pendingOffsets[activeKey];
+    const bTop = box.top * 100 + (pend?.dyPct || 0);
+    const bLeft = box.left * 100 + (pend?.dxPct || 0);
+    const placeBelow = bTop / 100 + box.height < 0.78;
     const topPct = placeBelow
-      ? Math.min(86, (box.top + box.height) * 100 + 1.5)
-      : Math.max(2, box.top * 100 - 11);
-    const leftPct = Math.min(72, Math.max(2, box.left * 100));
+      ? Math.min(86, bTop + box.height * 100 + 1.5)
+      : Math.max(2, bTop - 11);
+    const leftPct = Math.min(72, Math.max(2, bLeft));
     return <div
       className="dara-figure-floatbar"
       style={{ top: `${topPct}%`, left: `${leftPct}%` }}
@@ -451,7 +688,11 @@ export default function FigureExportDialog({
           onClick={() => commitEdits(resetHklMove(editsRef.current, selectedHkl.id))} /> : null}
         <Button size="small" danger icon={<DeleteOutlined aria-hidden="true" />}
           aria-label="Remove hkl label"
-          onClick={() => { commitEdits(hideHkl(editsRef.current, selectedHkl.id)); setSelected(null); }} />
+          onClick={() => {
+            commitEdits(hideHkl(editsRef.current, selectedHkl.id));
+            markPendingHidden([{ kind: 'hkl', id: selectedHkl.id }]);
+            setSelectedList([]);
+          }} />
       </> : null}
       {selectedText ? <>
         <Input size="small" aria-label="Edit text box" style={{ width: 150 }}
@@ -474,11 +715,15 @@ export default function FigureExportDialog({
         </Button>
         <Select size="small" aria-label="Font size" style={{ width: 64 }}
           value={edits.text_boxes.find(tb => tb.id === selectedText.id)?.fontsize ?? selectedText.fontsize}
-          options={[7, 8, 9, 10, 11].map(v => ({ value: v, label: `${v}pt` }))}
+          options={[7, 8, 9, 10, 11, 12].map(v => ({ value: v, label: `${v}pt` }))}
           onChange={v => commitEdits(updateTextBox(editsRef.current, selectedText.id, { fontsize: v }))} />
         <Button size="small" danger icon={<DeleteOutlined aria-hidden="true" />}
           aria-label="Delete text box"
-          onClick={() => { commitEdits(removeTextBox(editsRef.current, selectedText.id)); setSelected(null); }} />
+          onClick={() => {
+            commitEdits(removeTextBox(editsRef.current, selectedText.id));
+            markPendingHidden([{ kind: 'text', id: selectedText.id }]);
+            setSelectedList([]);
+          }} />
       </> : null}
       {selectedLegend ? <>
         <span className="dara-figure-floatbar-title">Legend</span>
@@ -487,7 +732,11 @@ export default function FigureExportDialog({
           aria-label="Reset legend position"
           onClick={() => commitEdits(resetLegend(editsRef.current))} /> : null}
         <Button size="small" danger
-          onClick={() => { commitEdits(setLegendHidden(editsRef.current, true)); setSelected(null); }}>
+          onClick={() => {
+            commitEdits(setLegendHidden(editsRef.current, true));
+            markPendingHidden([{ kind: 'legend', id: 'legend' }]);
+            setSelectedList([]);
+          }}>
           Hide
         </Button>
       </> : null}
@@ -495,16 +744,26 @@ export default function FigureExportDialog({
   };
 
   const styleControls = <div className="dara-figure-choices">
-    {rietveld ? (
+    {rietveld ? <>
       <Choice label="Miller indices" value={effectiveStyle.peaks} onChange={set('peaks')}
         options={[{ value: 'hkl', label: 'Shown' }, { value: 'none', label: 'Hidden' }]} />
-    ) : <>
+      <Choice label="Phase labels" value={effectiveStyle.names || 'legend'} onChange={set('names')}
+        options={[
+          { value: 'legend', label: 'Legend' },
+          { value: 'strips', label: 'Above ticks' },
+          { value: 'yaxis', label: 'On Y-axis' },
+        ]} />
+    </> : <>
       <Choice label="Peak labels" value={effectiveStyle.peaks} onChange={set('peaks')}
         options={[{ value: 'hkl', label: 'hkl' }, { value: 'symbols', label: 'Symbols' }, { value: 'none', label: 'None' }]} />
       <Choice label="Reference bars" value={effectiveStyle.bars} onChange={set('bars')}
         options={[{ value: true, label: 'Shown' }, { value: false, label: 'Hidden' }]} />
-      <Choice label="Phase names" value={effectiveStyle.bars ? effectiveStyle.names : 'legend'} onChange={set('names')}
-        options={[{ value: 'legend', label: 'Legend' }, { value: 'strips', label: 'On the bars', disabled: !effectiveStyle.bars }]} />
+      <Choice label="Phase labels" value={effectiveNamesMode} onChange={set('names')}
+        options={[
+          { value: 'legend', label: 'Legend' },
+          { value: 'strips', label: 'Above bars', disabled: !effectiveStyle.bars },
+          { value: 'yaxis', label: 'On Y-axis', disabled: !effectiveStyle.bars },
+        ]} />
     </>}
     <Checkbox checked={Boolean(style.reportHkl)} onChange={event => set('reportHkl')(event.target.checked)}>
       Also show hkl in downloaded reports
@@ -526,8 +785,37 @@ export default function FigureExportDialog({
           value={customMax} onChange={setCustomMax} addonAfter="°" />
       </Space> : null}
     </>}
-    <Choice label="Width" value={effectiveStyle.widthMm} onChange={set('widthMm')}
-      options={[{ value: 85, label: '85 mm' }, { value: 170, label: '170 mm' }]} />
+    <div className="dara-figure-choice">
+      <span className="dara-figure-choice-label">Width</span>
+      <div className="dara-figure-dim-row">
+        <Radio.Group size="small" optionType="button" buttonStyle="solid"
+          value={[85, 170].includes(effectiveStyle.widthMm) ? effectiveStyle.widthMm : null}
+          onChange={e => set('widthMm')(e.target.value)}
+          options={[{ value: 85, label: '85 mm' }, { value: 170, label: '170 mm' }]} />
+        <InputNumber size="small" aria-label="Figure width mm" min={40} max={250} step={5} style={{ width: 92 }}
+          addonAfter="mm" value={effectiveStyle.widthMm}
+          onChange={v => { if (v != null && Number.isFinite(Number(v))) set('widthMm')(Math.min(250, Math.max(40, Number(v)))); }} />
+      </div>
+    </div>
+    {isInteractive ? <div className="dara-figure-choice">
+      <span className="dara-figure-choice-label">Height ratio</span>
+      <div className="dara-figure-dim-row">
+        <Radio.Group size="small" optionType="button" buttonStyle="solid"
+          value={edits.height_ratio === 0.54 ? 0.54 : edits.height_ratio === 0.88 ? 0.88 : edits.height_ratio === null ? null : 'custom'}
+          onChange={e => {
+            if (e.target.value !== 'custom') commitEdits(setHeightRatio(editsRef.current, e.target.value), { immediate: true });
+          }}
+          options={[
+            { value: 0.54, label: 'Short' },
+            { value: null, label: 'Standard' },
+            { value: 0.88, label: 'Tall' },
+          ]} />
+        <InputNumber size="small" aria-label="Height ratio" min={0.35} max={1.30} step={0.05} style={{ width: 72 }}
+          placeholder={meta?.height_ratio != null ? String(meta.height_ratio) : '0.68'}
+          value={edits.height_ratio}
+          onChange={v => commitEdits(setHeightRatio(editsRef.current, v), { immediate: false, burst: true })} />
+      </div>
+    </div> : null}
     <Choice label="Format" value={effectiveStyle.format} onChange={set('format')}
       options={[{ value: 'png', label: 'PNG' }, { value: 'svg', label: 'SVG' }, { value: 'pdf', label: 'PDF' }]} />
     {effectiveStyle.format === 'png' ? <Choice label="DPI" value={effectiveStyle.dpi} onChange={set('dpi')}
@@ -571,15 +859,69 @@ export default function FigureExportDialog({
     <div className="dara-figure-choice">
       <span className="dara-figure-choice-label">Axis labels</span>
       <Space direction="vertical" size={6} style={{ width: '100%' }}>
-        <Input size="small" aria-label="X axis label"
-          placeholder={meta?.default_xlabel || '2θ (°)'}
-          value={edits.xlabel}
-          onChange={e => commitEdits(setAxisLabel(editsRef.current, 'x', e.target.value), { immediate: false, burst: true })} />
-        <Input size="small" aria-label="Y axis label"
-          placeholder={meta?.default_ylabel || 'Intensity'}
-          value={edits.ylabel}
-          onChange={e => commitEdits(setAxisLabel(editsRef.current, 'y', e.target.value), { immediate: false, burst: true })} />
+        <div className="dara-figure-axis-row">
+          <span className="dara-figure-axis-tag">X</span>
+          <Input size="small" aria-label="X axis label"
+            placeholder={meta?.default_xlabel || '2θ (°)'}
+            value={edits.xlabel}
+            onChange={e => commitEdits(setAxisLabel(editsRef.current, 'x', e.target.value), { immediate: false, burst: true })} />
+          <InputNumber size="small" aria-label="X axis font size" min={5} max={20} step={0.5} addonAfter="pt"
+            placeholder={meta?.font_defaults?.xlabel != null ? String(meta.font_defaults.xlabel) : undefined}
+            value={edits.xlabel_size}
+            onChange={v => commitEdits(setFontSize(editsRef.current, 'xlabel_size', v), { immediate: false, burst: true })} />
+        </div>
+        <div className="dara-figure-axis-row">
+          <span className="dara-figure-axis-tag">Y</span>
+          <Input size="small" aria-label="Y axis label"
+            placeholder={meta?.default_ylabel || 'Intensity'}
+            value={edits.ylabel}
+            onChange={e => commitEdits(setAxisLabel(editsRef.current, 'y', e.target.value), { immediate: false, burst: true })} />
+          <InputNumber size="small" aria-label="Y axis font size" min={5} max={20} step={0.5} addonAfter="pt"
+            placeholder={meta?.font_defaults?.ylabel != null ? String(meta.font_defaults.ylabel) : undefined}
+            value={edits.ylabel_size}
+            onChange={v => commitEdits(setFontSize(editsRef.current, 'ylabel_size', v), { immediate: false, burst: true })} />
+        </div>
       </Space>
+    </div>
+    <div className="dara-figure-choice">
+      <div className="dara-figure-choice-head">
+        <span className="dara-figure-choice-label">Text sizes (pt)</span>
+        {anySizeCustom ? (
+          <Button size="small" type="link" style={{ padding: 0, height: 'auto' }}
+            onClick={() => {
+              let next = editsRef.current;
+              for (const k of ['xlabel_size', 'ylabel_size', 'tick_size', 'legend_size', 'hkl_size']) {
+                next = setFontSize(next, k, null);
+              }
+              commitEdits(next);
+            }}>
+            Reset
+          </Button>
+        ) : null}
+      </div>
+      <div className="dara-figure-size-grid">
+        <label className="dara-figure-size-cell">
+          <span>Ticks</span>
+          <InputNumber size="small" aria-label="Tick font size" min={5} max={18} step={0.5} style={{ width: '100%' }}
+            placeholder={meta?.font_defaults?.tick != null ? String(meta.font_defaults.tick) : undefined}
+            value={edits.tick_size}
+            onChange={v => commitEdits(setFontSize(editsRef.current, 'tick_size', v), { immediate: false, burst: true })} />
+        </label>
+        <label className="dara-figure-size-cell">
+          <span>Legend</span>
+          <InputNumber size="small" aria-label="Legend font size" min={5} max={18} step={0.5} style={{ width: '100%' }}
+            placeholder={meta?.font_defaults?.legend != null ? String(meta.font_defaults.legend) : undefined}
+            value={edits.legend_size}
+            onChange={v => commitEdits(setFontSize(editsRef.current, 'legend_size', v), { immediate: false, burst: true })} />
+        </label>
+        <label className="dara-figure-size-cell">
+          <span>hkl</span>
+          <InputNumber size="small" aria-label="hkl font size" min={5} max={18} step={0.5} style={{ width: '100%' }}
+            placeholder={meta?.font_defaults?.hkl != null ? String(meta.font_defaults.hkl) : undefined}
+            value={edits.hkl_size}
+            onChange={v => commitEdits(setFontSize(editsRef.current, 'hkl_size', v), { immediate: false, burst: true })} />
+        </label>
+      </div>
     </div>
     {edits.hkl_hidden.length ? <div className="dara-figure-choice">
       <span className="dara-figure-choice-label">Hidden hkl (click to restore)</span>
@@ -600,7 +942,7 @@ export default function FigureExportDialog({
         {edits.hkl_added.map(item => (
           <div key={item.id} className="dara-figure-added-row">
             <button type="button" className="dara-figure-added-pick"
-              onClick={() => setSelected({ kind: 'hkl', id: item.id })}>
+              onClick={() => setSelectedList([{ kind: 'hkl', id: item.id }])}>
               <HklBadge hkl={item.hkl} /> <span>{`${Number(item.two_theta).toFixed(2)}°`}</span>
             </button>
             <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />}
@@ -611,7 +953,7 @@ export default function FigureExportDialog({
         {edits.text_boxes.map(item => (
           <div key={item.id} className="dara-figure-added-row">
             <button type="button" className="dara-figure-added-pick"
-              onClick={() => setSelected({ kind: 'text', id: item.id })}>
+              onClick={() => setSelectedList([{ kind: 'text', id: item.id }])}>
               {item.text}
             </button>
             <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />}
@@ -622,7 +964,7 @@ export default function FigureExportDialog({
       </div>
     </div> : null}
     <div className="dara-figure-hint-note">
-      Tip: click any peak or label on the figure to drag, add hkl, or remove it.
+      Tip: drag labels to move, Ctrl+click to select multiple, click X/Y axis labels to edit text or size.
     </div>
   </div>;
 
@@ -652,7 +994,7 @@ export default function FigureExportDialog({
       <div className="dara-figure-left">
         {isInteractive ? <div className="dara-figure-toolbar">
           <Radio.Group size="small" optionType="button" buttonStyle="solid" value={tool}
-            onChange={e => { setTool(e.target.value); setSelected(null); setPeakPicker(null); setTextDraft(null); }}>
+            onChange={e => { setTool(e.target.value); setSelectedList([]); setPeakPicker(null); setTextDraft(null); }}>
             <Radio.Button value="select"><DragOutlined aria-hidden="true" /> Select / Move</Radio.Button>
             <Radio.Button value="add-hkl"><PlusOutlined aria-hidden="true" /> Add hkl</Radio.Button>
             <Radio.Button value="add-text"><EditOutlined aria-hidden="true" /> Add text</Radio.Button>
@@ -677,28 +1019,68 @@ export default function FigureExportDialog({
               )}
               {isInteractive && meta ? (
                 <div className="dara-figure-overlay" onClick={handleStageClick}>
-                  {meta.legend && !meta.legend.hidden && meta.legend.width > 0 ? (() => {
+                  {meta.xlabel_box ? (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label="X axis label (click to edit text or font size)"
+                      className={`dara-figure-hit is-subtle${selectedAxis === 'xlabel' ? ' is-selected' : ''}`}
+                      style={{
+                        left: `${meta.xlabel_box.left * 100}%`, top: `${meta.xlabel_box.top * 100}%`,
+                        width: `${meta.xlabel_box.width * 100}%`, height: `${meta.xlabel_box.height * 100}%`,
+                      }}
+                      onClick={e => {
+                        e.stopPropagation();
+                        setPeakPicker(null);
+                        setTextDraft(null);
+                        setSelectedList([{ kind: 'xlabel', id: 'xlabel' }]);
+                      }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedList([{ kind: 'xlabel', id: 'xlabel' }]);
+                        }
+                      }}
+                    />
+                  ) : null}
+
+                  {meta.ylabel_box ? (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Y axis label (click to edit text or font size)"
+                      className={`dara-figure-hit is-subtle${selectedAxis === 'ylabel' ? ' is-selected' : ''}`}
+                      style={{
+                        left: `${meta.ylabel_box.left * 100}%`, top: `${meta.ylabel_box.top * 100}%`,
+                        width: `${meta.ylabel_box.width * 100}%`, height: `${meta.ylabel_box.height * 100}%`,
+                      }}
+                      onClick={e => {
+                        e.stopPropagation();
+                        setPeakPicker(null);
+                        setTextDraft(null);
+                        setSelectedList([{ kind: 'ylabel', id: 'ylabel' }]);
+                      }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedList([{ kind: 'ylabel', id: 'ylabel' }]);
+                        }
+                      }}
+                    />
+                  ) : null}
+
+                  {meta.legend && !meta.legend.hidden && meta.legend.width > 0 && !pendingHidden.has(selectionKey({ kind: 'legend', id: 'legend' })) ? (() => {
                     const b = meta.legend;
-                    const dragging = dragState?.kind === 'legend' && dragState.moved;
-                    const isSel = selected?.kind === 'legend';
+                    const key = selectionKey({ kind: 'legend', id: 'legend' });
+                    const dragging = draggingKeys.has(key);
+                    const isSel = selectedKeys.has(key);
                     return <div
                       role="button"
                       tabIndex={0}
-                      aria-label="Legend (drag to move, double-click to rename phases)"
+                      aria-label="Legend (drag to move, Ctrl+click to multi-select, double-click to rename phases)"
                       className={`dara-figure-hit${isSel ? ' is-selected' : ''}${dragging ? ' is-dragging' : ''}`}
-                      style={{
-                        left: `${b.left * 100}%`, top: `${b.top * 100}%`,
-                        width: `${b.width * 100}%`, height: `${b.height * 100}%`,
-                        ...(dragging ? { transform: `translate(${dragState.dxPx}px, ${dragState.dyPx}px)` } : {}),
-                      }}
-                      onMouseDown={e => {
-                        if (e.button !== 0 || tool !== 'select') return;
-                        e.stopPropagation();
-                        setDragState({
-                          kind: 'legend', id: 'legend', item: meta.legend,
-                          startX: e.clientX, startY: e.clientY, dxPx: 0, dyPx: 0, moved: false,
-                        });
-                      }}
+                      style={hitBoxStyle(b, key)}
+                      onMouseDown={e => startDragItem(e, 'legend', 'legend', meta.legend)}
                       onDoubleClick={e => {
                         e.stopPropagation();
                         const firstKey = meta?.phases?.[0]?.key;
@@ -725,58 +1107,40 @@ export default function FigureExportDialog({
                   ))}
 
                   {(meta.hkl_items || []).map(item => {
-                    const dragging = dragState?.kind === 'hkl' && dragState.id === item.id && dragState.moved;
-                    const isSel = selected?.kind === 'hkl' && selected.id === item.id;
+                    const key = selectionKey({ kind: 'hkl', id: item.id });
+                    if (pendingHidden.has(key)) return null;
+                    const dragging = draggingKeys.has(key);
+                    const isSel = selectedKeys.has(key);
                     return <div
                       key={item.id}
                       role="button"
                       tabIndex={0}
                       aria-label={`hkl (${item.hkl.join(' ')}) at ${item.two_theta.toFixed(2)}°`}
                       className={`dara-figure-hit${isSel ? ' is-selected' : ''}${dragging ? ' is-dragging' : ''}`}
-                      style={{
-                        left: `${item.box.left * 100}%`, top: `${item.box.top * 100}%`,
-                        width: `${item.box.width * 100}%`, height: `${item.box.height * 100}%`,
-                        ...(dragging ? { transform: `translate(${dragState.dxPx}px, ${dragState.dyPx}px)` } : {}),
-                      }}
-                      onMouseDown={e => {
-                        if (e.button !== 0) return;
-                        e.stopPropagation();
-                        setDragState({
-                          kind: 'hkl', id: item.id, item,
-                          startX: e.clientX, startY: e.clientY, dxPx: 0, dyPx: 0, moved: false,
-                        });
-                      }}
+                      style={hitBoxStyle(item.box, key)}
+                      onMouseDown={e => startDragItem(e, 'hkl', item.id, item)}
                       onKeyDown={e => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          setSelected({ kind: 'hkl', id: item.id });
+                          setSelectedList(prev => toggleSelection(prev, { kind: 'hkl', id: item.id }, Boolean(e.ctrlKey || e.metaKey || e.shiftKey)));
                         }
                       }}
                     />;
                   })}
 
                   {(meta.text_items || []).map(item => {
-                    const dragging = dragState?.kind === 'text' && dragState.id === item.id && dragState.moved;
-                    const isSel = selected?.kind === 'text' && selected.id === item.id;
+                    const key = selectionKey({ kind: 'text', id: item.id });
+                    if (pendingHidden.has(key)) return null;
+                    const dragging = draggingKeys.has(key);
+                    const isSel = selectedKeys.has(key);
                     return <div
                       key={item.id}
                       role="button"
                       tabIndex={0}
                       aria-label={`Text box: ${item.text}`}
                       className={`dara-figure-hit${isSel ? ' is-selected' : ''}${dragging ? ' is-dragging' : ''}`}
-                      style={{
-                        left: `${item.box.left * 100}%`, top: `${item.box.top * 100}%`,
-                        width: `${item.box.width * 100}%`, height: `${item.box.height * 100}%`,
-                        ...(dragging ? { transform: `translate(${dragState.dxPx}px, ${dragState.dyPx}px)` } : {}),
-                      }}
-                      onMouseDown={e => {
-                        if (e.button !== 0) return;
-                        e.stopPropagation();
-                        setDragState({
-                          kind: 'text', id: item.id, item,
-                          startX: e.clientX, startY: e.clientY, dxPx: 0, dyPx: 0, moved: false,
-                        });
-                      }}
+                      style={hitBoxStyle(item.box, key)}
+                      onMouseDown={e => startDragItem(e, 'text', item.id, item)}
                     />;
                   })}
 
@@ -791,17 +1155,23 @@ export default function FigureExportDialog({
                         <Button size="small" type="text" icon={<CloseOutlined aria-hidden="true" />}
                           aria-label="Close reflection picker" onClick={() => setPeakPicker(null)} />
                       </div>
+                      {peakPicker.candidates.length > 1 ? (
+                        <div className="dara-figure-popover-hint">Ctrl+click to add multiple</div>
+                      ) : null}
                       {peakPicker.candidates.length ? (
                         <div className="dara-figure-refl-list">
                           {peakPicker.candidates.map(c => {
-                            const already = activeAutoHklIds.has(c.id);
+                            const already = activeAutoHklIds.has(c.id) || edits.hkl_added.some(item => item.id === c.id);
                             return <button key={c.id} type="button" className="dara-figure-refl-opt"
                               disabled={already}
-                              onClick={() => {
+                              onClick={e => {
                                 const autoEnabled = effectiveStyle.peaks === 'hkl';
+                                const keepOpen = Boolean(e.ctrlKey || e.metaKey);
                                 commitEdits(addHkl(editsRef.current, c, autoEnabled));
-                                setPeakPicker(null);
-                                setSelected({ kind: 'hkl', id: c.id });
+                                if (!keepOpen) {
+                                  setPeakPicker(null);
+                                  setSelectedList([{ kind: 'hkl', id: c.id }]);
+                                }
                               }}>
                               <span className="dara-figure-phase-dot" style={{ background: c.color }} aria-hidden="true" />
                               <HklBadge hkl={c.hkl} color={c.color} />
@@ -837,7 +1207,7 @@ export default function FigureExportDialog({
                             const id = `tb-${Date.now()}`;
                             commitEdits(addTextBox(editsRef.current, { ...textDraft, text: val, id }));
                             setTextDraft(null);
-                            setSelected({ kind: 'text', id });
+                            setSelectedList([{ kind: 'text', id }]);
                             setTool('select');
                           }}
                         />
@@ -859,7 +1229,7 @@ export default function FigureExportDialog({
                               const id = `tb-${Date.now()}`;
                               commitEdits(addTextBox(editsRef.current, { ...textDraft, id }));
                               setTextDraft(null);
-                              setSelected({ kind: 'text', id });
+                              setSelectedList([{ kind: 'text', id }]);
                               setTool('select');
                             }}>
                             Add

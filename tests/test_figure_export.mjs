@@ -30,6 +30,13 @@ import assert from 'node:assert/strict';
   // only what differs from the server default goes in the URL
   assert.deepEqual(figureStylePairs(FIGURE_STYLE_DEFAULT), []);
   assert.deepEqual(figureStylePairs({ peaks: 'none', names: 'strips', bars: false }), [['peaks', 'none'], ['names', 'strips'], ['bars', '0']]);
+  assert.equal(figureStyle({ names: 'yaxis' }).names, 'yaxis');
+  assert.deepEqual(figureStylePairs({ names: 'yaxis' }), [['names', 'yaxis']]);
+  assert.equal(figureStyle({ widthMm: 120 }).widthMm, 120);
+  assert.equal(figureStyle({ widthMm: 120.36 }).widthMm, 120.4);
+  assert.equal(figureStyle({ widthMm: 10 }).widthMm, FIGURE_STYLE_DEFAULT.widthMm);
+  assert.equal(figureStyle({ widthMm: 400 }).widthMm, FIGURE_STYLE_DEFAULT.widthMm);
+  assert.equal(figureStyle({ widthMm: true }).widthMm, FIGURE_STYLE_DEFAULT.widthMm);
   assert.deepEqual(figureStylePairs({ format: 'png', dpi: 300 }), [['dpi', '300']]);
   assert.deepEqual(figureStylePairs({ format: 'svg', dpi: 300 }), [], 'dpi is omitted for vector formats');
   assert.equal(figureHref('/api', 7, 'svg', undefined, false, 170, FIGURE_STYLE_DEFAULT), '/api/task/7/figure.svg');

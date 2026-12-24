@@ -164,7 +164,7 @@ def phase_display_name(reference: str) -> str:
     try:
         symbol = spacegroup_symbol(group)
         symbol = re.sub(r"_(\d)", r"<sub>\1</sub>", escape(symbol))
-        return f"{formula}, {symbol}"
+        return f"{formula} ({symbol})"
     except ValueError:
         return formula
 
@@ -212,7 +212,7 @@ AXIS = "#c9cdc6"
 GRID = "#eef0ec"
 # Phase colours of the screen plots: TRAY_LINES of ui/src/components/composition.mjs, so a phase keeps
 # its colour from page to page (tests/test_plot_layout.py compares the two lists).
-PHASE_COLORS = ("#3d7a4e", "#3f6c8f", "#8a6100", "#9c5b3f", "#6b5b9a", "#2f7d78", "#7d7356", "#9a4f72")
+PHASE_COLORS = ("#2e7d4f", "#2b6cb0", "#b05b00", "#6d4fa8", "#a83b6d", "#167a80", "#9c4a2d", "#4a5568")
 
 
 def visualize(

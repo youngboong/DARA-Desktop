@@ -115,7 +115,7 @@ def test_identification_task_and_its_result_tools(server):
         assert [p["marker"]["symbol"] for p in proxies] == [142, 142]
         assert [p["legendgroup"] for p in proxies] == [plot["data"][2]["legendgroup"], plot["data"][3]["legendgroup"]]
         assert [p["marker"]["color"] for p in proxies] == [plot["data"][2]["line"]["color"], plot["data"][3]["line"]["color"]]
-        assert plot["data"][2]["name"] == "ZnO, <i>P</i>6<sub>3</sub><i>mc</i>, COD 9004178"  # as the table
+        assert plot["data"][2]["name"] == "ZnO (<i>P</i>6<sub>3</sub><i>mc</i>, COD 9004178)"  # as the table
         assert " · " not in plot["data"][3]["name"] and "P42" not in plot["data"][3]["name"]
         sticks = plot["data"][2]  # Miller indices in the hover as the app writes them, one text per point
         assert "hkl %{text}" in sticks["hovertemplate"] and len(sticks["text"]) == len(sticks["customdata"])
