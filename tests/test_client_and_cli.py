@@ -1158,3 +1158,30 @@ def test_cli_prefilter_and_screening_timeout_flags_and_config(
 
     assert cli.main(["run", str(pat), "--no-prefilter", "--quiet"]) == 0
     assert fake_client.submit.call_args.kwargs["candidate_prefilter"] is False
+
+
+def test_cli_help_focuses_on_sdl_commands_and_keeps_hidden_aliases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["--help"])
+    assert exc_info.value.code == 0
+    help_text = capsys.readouterr().out
+    for cmd in ("server", "health", "profiles", "config", "run", "identify", "batch", "watch", "status", "cancel"):
+        assert cmd in help_text
+    assert "  library" not in help_text
+    assert "  inspect" not in help_text
+
+    # Hidden subcommands and flags remain functional for backward compatibility.
+    with pytest.raises(SystemExit) as exc_inspect:
+        cli.main(["inspect", "--help"])
+    assert exc_inspect.value.code == 0
+    capsys.readouterr()
+
+    pat = tmp_path / "sample.xy"
+    pat.write_text("10 1\n20 2\n", encoding="utf-8")
+    fake_client = MagicMock()
+    fake_client.submit.return_value = {"status": "COMPLETED", "needs_human_review": False}
+    monkeypatch.setattr(cli, "DaraClient", lambda base_url=None: fake_client)
+    assert cli.main(["run", str(pat), "--no-defaults", "--confirm-wavelength", "--quiet"]) == 0
+    assert fake_client.submit.call_args.kwargs["confirm_wavelength"] is True
