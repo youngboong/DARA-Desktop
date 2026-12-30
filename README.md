@@ -1,38 +1,38 @@
 **English** | [한국어](README.ko.md)
 
-# Data-driven Automated Rietveld Analysis (DARA)
+# AUTRIX — Automated Rietveld & Identification for XRD
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.chemmater.5c02820-blue)](https://doi.org/10.1021/acs.chemmater.5c02820)
 
-DARA finds the phases in a powder XRD pattern and refines them with BGMN (Rietveld), in a browser
-on your own PC. You give it a measured pattern and the elements or phases you expect. It returns
-the phases, their weight fractions, lattice parameters and crystallite sizes, with a verdict on how
-far each result can be trusted.
+AUTRIX finds the phases in a powder XRD pattern and refines them with BGMN (Rietveld), in a desktop
+window or browser on your own PC. You give it a measured pattern and the elements or phases you
+expect. It returns the phases, their weight fractions, lattice parameters and crystallite sizes,
+with a verdict on how far each result can be trusted.
 
-This is a Windows desktop edition of [CederGroupHub/dara](https://github.com/CederGroupHub/dara).
-It adds a one-click installer and a web interface built for checking results, not only producing
-them.
+Built on [CederGroupHub/dara](https://github.com/CederGroupHub/dara), AUTRIX adds a Windows desktop
+installer (`AUTRIX-Setup-<version>.exe`), an interactive verification workbench, publication figure
+export, and autonomous XRD CLI workflows.
 
 ![Result page: verdict, fits and the refined pattern](docs/images/readme/result.png)
 
 ## Start
 
 1. Download this repository (**Code → Download ZIP**) and unpack it to a short path outside
-   OneDrive, for example `C:\DARA`.
+   OneDrive, for example `C:\AUTRIX`.
 2. Double-click **`START.cmd`**.
 3. The browser opens http://localhost:8898.
 
-No Python installation is needed. The first launch downloads up to about 1 GB into the DARA folder
+No Python installation is needed. The first launch downloads up to about 1 GB into the AUTRIX folder
 and takes 5 to 15 minutes. Later launches take about a second and work offline. Searching the
 structure databases still needs the internet.
 
 | | |
 | --- | --- |
 | Requirements | Windows 10 or 11 (64-bit), about 3 GB of free disk space |
-| Materials Project key | Optional. A dialog asks for it on first launch. Without a key DARA uses the Crystallography Open Database (COD) only. |
-| Update | START checks GitHub at launch and downloads only the files that changed. `UPDATE.cmd` does the same without starting DARA. Git is not needed. |
-| Stop | Close the last DARA window. The server stops about 20 seconds later. A running analysis keeps it alive. |
+| Materials Project key | Optional. A dialog asks for it on first launch. Without a key AUTRIX uses the Crystallography Open Database (COD) only. |
+| Update | START checks GitHub at launch and downloads only the files that changed. `UPDATE.cmd` does the same without starting AUTRIX. Git is not needed. |
+| Stop | Close the last AUTRIX window. The server stops about 20 seconds later. A running analysis keeps it alive. |
 
 Switches, exit codes and recovery steps are in [docs/launcher.md](docs/launcher.md).
 

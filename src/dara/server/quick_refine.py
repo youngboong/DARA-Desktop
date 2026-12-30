@@ -57,7 +57,7 @@ from dara.bgmn_worker import RefinementCancelled
 from dara.cif import Cif
 from dara.cif2str import cif2str
 from dara.final_refinement_spec import REFINEMENT_CODE_DATE, build_final_refinement_spec
-from dara.refine import do_refinement, single_refinement_threads, with_single_refinement_threads
+from dara.refine import RefinementPhase, do_refinement, single_refinement_threads, with_single_refinement_threads
 from dara.refinement_controls import RefinementControls
 from dara.selected_refinement import valid_reference_filename
 from dara.server import versions
@@ -2107,3 +2107,172 @@ async def load_completed(task_id: int) -> tuple[dict, Any]:
     """``(worker record, decoded document)`` of a COMPLETED task (cached document)."""
     record = completed_task(task_id)
     return record, await load_document(record["uuid"])
+
+
+async def apply_recipe_to_task(
+    target_task_id: int,
+    *,
+    phase_cifs: list[tuple[str, Any]],
+    controls: RefinementControls | None = None,
+    background: QuickBackground | None = None,
+    label: str = "Applied series fit recipe",
+    auto_adopt: bool = False,
+) -> dict:
+    """Create a full re-refinement version on ``target_task_id`` from a source fit's recipe.
+
+    Runs inside the event loop using the existing quick-refine thread pool and stores the
+    resulting version cleanly without altering the task's original ``v1`` fit.
+    """
+    from dara.cif import Cif
+    from dara.server.review_router import ADOPTION_HISTORY_MAX
+
+    record = completed_task(target_task_id)
+    document = await load_document(record["uuid"])
+    if not phase_cifs:
+        raise QuickRefineError("Recipe has no phase CIFs.")
+    if len(phase_cifs) > MAX_PHASES:
+        raise QuickRefineError(f"At most {MAX_PHASES} phases can be refined together.")
+
+    target_uuid = record["uuid"]
+    task_dir = task_cache(target_uuid)
+    pattern_path = _ensure_pattern(document, task_dir)
+    base_params = (getattr(document, "search_kwargs", None) or {}).get("refinement_params")
+    refinement_params = merge_background(base_params, background)
+    if background and (
+        {"wmin", "wmax", "excluded_ranges"} & background.model_fields_set
+        or background.replace_excluded_ranges
+    ):
+        validate_analysis_range(
+            np.asarray(document.xrd_data.angles, dtype=float),
+            refinement_params.get("wmin"),
+            refinement_params.get("wmax"),
+            refinement_params.get("excluded_ranges"),
+        )
+
+    stems: list[str] = []
+    cif_map: dict[str, Cif] = {}
+    for raw_stem, raw_cif in phase_cifs:
+        stem = str(raw_stem)
+        if not valid_reference_filename(stem):
+            raise QuickRefineError(f"Invalid phase reference filename: {stem}")
+        cif_obj = raw_cif if isinstance(raw_cif, Cif) else Cif.from_str(str(raw_cif))
+        cif_obj.filename = stem
+        stems.append(stem)
+        cif_map[stem] = cif_obj
+
+    function_kwargs = (record.get("job") or {}).get("function_kwargs") or {}
+    identity_paths = [Path(f"{stem}.cif") for stem in stems]
+    spec = build_final_refinement_spec(
+        document,
+        function_kwargs,
+        identity_paths,
+        controls=controls,
+        extra_additional_stems=stems,
+        refinement_params=refinement_params,
+    )
+    effective = spec.effective_phase_params()
+    cif_texts = {stem: str(cif_map[stem]) for stem in stems}
+    key = fit_key(
+        stems,
+        cif_texts,
+        refine_mode="full",
+        base="best",
+        phase_params=spec.phase_params,
+        overrides=_spec_overrides(spec),
+        effective=effective,
+        refinement_params=refinement_params,
+        uploaded=sorted(stems),
+    )
+    existing = _stored_versions_by_key(target_uuid)
+    if key in existing:
+        version_no = existing[key]
+        loaded = versions.load_version(target_uuid, version_no, light=True)
+        rwp = ((loaded.get("metrics") or {}).get("rwp"))
+        reused = True
+    else:
+        job = _new_job(target_task_id, target_uuid, label[:120])
+        _update(job, status="running", stage="Refining (series recipe)")
+        loop = asyncio.get_running_loop()
+
+        def _exec_recipe():
+            run_dir = task_dir / "runs" / job.job_id
+            run_dir.mkdir(parents=True, exist_ok=True)
+            t0 = time.monotonic()
+            phases_in = []
+            for stem in stems:
+                cif_path = run_dir / f"{stem}.cif"
+                cif_path.write_text(cif_texts[stem], encoding="utf-8")
+                phases_in.append(RefinementPhase(path=cif_path, params=dict(effective[stem])))
+            rparams = {**refinement_params, "n_threads": single_refinement_threads()}
+            result = do_refinement(
+                pattern_path=pattern_path,
+                phases=phases_in,
+                wavelength=(document.search_kwargs or {}).get("wavelength", "Cu"),
+                instrument_profile=(document.search_kwargs or {}).get("instrument_profile", "Aeris-fds-Pixcel1d-Medipix3"),
+                working_dir=run_dir,
+                phase_params=spec.phase_params,
+                refinement_params=rparams,
+                show_progress=False,
+                cancel_event=job.cancel,
+            )
+            elapsed = round(time.monotonic() - t0, 3)
+            return result, elapsed, run_dir
+
+        try:
+            result, elapsed, run_dir = await loop.run_in_executor(_refine_pool(), _exec_recipe)
+        except Exception as exc:
+            _update(job, status="failed", stage="Done", error=str(exc)[:500])
+            raise
+        payload = {
+            "job_id": job.job_id,
+            "label": label[:120],
+            "origin": {"kind": "series_recipe", "base": "best", "added": [], "removed": []},
+            "phases": stems,
+            "cifs": {stem: cif_texts[stem] for stem in stems},
+            "uploaded_stems": sorted(stems),
+            "controls": controls.model_dump() if controls else None,
+            "background": background_record(
+                QuickRefineRequest(base="best", background=background, origin="manual") if background else QuickRefineRequest(base="best", origin="refine_all"),
+                None,
+                refinement_params,
+                result,
+            ),
+            "phase_params": versions.encode_json(spec.phase_params),
+            "overrides": versions.encode_json(_spec_overrides(spec)),
+            "refinement_params": versions.encode_json(refinement_params),
+            "effective_phase_params": versions.encode_json({s: effective[s] for s in stems}),
+            "elapsed_s": elapsed,
+            "fit_key": key,
+            "refine_mode": "full",
+            "result": versions.encode_result(result),
+            "metrics": {"rwp": float(result.lst_data.rwp), "gof": getattr(result.lst_data, "gof", None)},
+            "created_at": versions.utc_now(),
+        }
+        version_no = versions.save_version(target_uuid, target_task_id, payload)
+        rwp = float(result.lst_data.rwp)
+        reused = False
+        _remove_run_dir(run_dir)
+        _update(job, status="done", stage="Done", version=version_no, reused=False)
+
+    if auto_adopt:
+        with get_worker_store() as store:
+            rec = store.query_one({"index": target_task_id})
+            if rec is not None:
+                review = dict(rec.get("review") or {})
+                sel = f"version:{version_no}"
+                now_iso = _now_iso()
+                history = list(review.get("history") or [])
+                history.append({"selection": sel, "at": now_iso, "note": label[:120]})
+                review.update({
+                    "selection": sel,
+                    "adopted": sel,
+                    "adopted_at": now_iso,
+                    "updated_at": now_iso,
+                    "history": history[-ADOPTION_HISTORY_MAX:],
+                })
+                rec["review"] = review
+                store.update(rec)
+                from dara.server import task_index
+
+                task_index.upsert_task_record(rec)
+    return {"task_id": target_task_id, "status": "done", "version": version_no, "rwp": rwp, "reused": reused}

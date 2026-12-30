@@ -4,6 +4,7 @@ import {
   lowerIndex, ownedHklCandidates, peakAnchorX, placeHklLabels, stickHklCandidates, topForLabels,
 } from './plotLabels.mjs';
 import { INTENSITY_TICKFORMAT, PLOT_AXIS, formatIntensityTick, intensityAxisTitle } from './plotTheme.mjs';
+import { breakLineGaps, decimateMinMax } from './plotDecimation.mjs';
 
 // Keep legend selection in React state: Plotly's internal visibility is lost
 // whenever a toolbar action supplies a fresh data array.
@@ -261,6 +262,8 @@ const SHORT_RESIDUAL_PX = 80;
 const DEFAULT_FIGURE_PX = 450; // before the plot is measured
 /** Above this many points in the 2θ window `Observed` is drawn as a 1 px line (markers redraw too slowly). */
 export const OBSERVED_LINE_POINTS = 1500;
+/** Above this many points in a continuous trace, peak-preserving min-max decimation engages. */
+export const DECIMATE_THRESHOLD_POINTS = 3600;
 
 /** A phase's legend name without the amount (`Bi2O3, P21/c (56.81 wt%)` -> `Bi2O3, P21/c`): the amounts are in the result line. */
 const withoutAmount = name => (typeof name === 'string' ? name.replace(/ \([^()]*wt%[^()]*\)$/, '') : name);
@@ -428,6 +431,30 @@ export function buildRefinementView(plot, {
       if (count > OBSERVED_LINE_POINTS) Object.assign(next, { mode: 'lines', line: { color: trace.marker?.color, width: 1 } });
       // A narrow window: Plotly draws every marker of the trace unless `maxdisplayed` makes it keep those in view.
       else next.marker = { ...trace.marker, maxdisplayed: OBSERVED_LINE_POINTS };
+    }
+    const isBreakableLine = (
+      (!trace.meta && ['Observed', 'Calculated', 'Background'].includes(trace.name || ''))
+      || trace.meta === 'phase-profile'
+      || trace.meta === 'difference'
+    );
+    if (isBreakableLine && next.mode === 'lines' && next.x && next.y) {
+      const broken = derived(trace.x, `gap:${trace.meta || trace.name}:${scale}:${rawFit ? 1 : 0}`, () => {
+        const xs = Array.isArray(next.x) ? next.x : numbersOf(next.x);
+        const ys = Array.isArray(next.y) ? next.y : numbersOf(next.y);
+        return breakLineGaps(xs, ys);
+      });
+      next.x = broken.x;
+      next.y = broken.y;
+      next.connectgaps = false;
+    }
+    const isDecimatableLine = (!trace.meta && ['Observed', 'Calculated', 'Background'].includes(trace.name || ''))
+      || trace.meta === 'difference';
+    if (isDecimatableLine && next.mode === 'lines' && Array.isArray(next.x) && next.x.length > DECIMATE_THRESHOLD_POINTS) {
+      const dec = decimateMinMax(next.x, next.y, 1600, xView);
+      if (dec.x.length < next.x.length) {
+        next.x = dec.x;
+        next.y = dec.y;
+      }
     }
     return next;
   });

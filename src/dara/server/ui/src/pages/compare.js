@@ -4,9 +4,10 @@ import {
   Alert, Button, Checkbox, Dropdown, InputNumber, Radio, Select, Space, Spin, Switch, Table, Tag, Tooltip, Typography,
 } from 'antd';
 import {
-  ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, DownloadOutlined, DownOutlined, InfoCircleOutlined,
+  ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, DownloadOutlined, DownOutlined,
   LineChartOutlined, ReloadOutlined, SwapOutlined,
 } from '@ant-design/icons';
+import { CrispInfoIcon } from '../components/CrispIcons';
 import Loadable from 'react-loadable';
 import Layout from '../components/Layout';
 import { spaClick } from '../components/HeaderMenu';
@@ -222,7 +223,7 @@ function MeasuredComparePage({ location }) {
       try {
         const response = await fetch(`${URL}/task/${taskId}/pattern`, { signal: controller.signal });
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'DARA could not read its pattern.');
+        if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'AUTRIX could not read its pattern.');
         // Legends, the map and the A/B lists name a pattern by its sample; the file stays in the table.
         return { pattern: { ...body, file: body.name, name: body.sample || body.name } };
       } catch (error) {
@@ -575,7 +576,7 @@ function MeasuredComparePage({ location }) {
           {' › '}Compare patterns
         </h1>
         {ready ? <Tooltip title={helpText} trigger={['hover', 'focus']}>
-          <Button type="text" size="small" icon={<InfoCircleOutlined aria-hidden="true" />} aria-label="Comparison notes" style={{ color: 'var(--dara-text-hint)' }} />
+          <Button type="text" size="small" icon={<CrispInfoIcon aria-hidden="true" />} aria-label="Comparison notes" style={{ color: 'var(--dara-text-hint)' }} />
         </Tooltip> : null}
         {ready ? <div className="dara-page-actions">
           <Dropdown trigger={['click']} disabled={!csvAvailable && !plot} menu={{

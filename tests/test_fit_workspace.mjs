@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  FILL_MIN_HEIGHT, PARAMS_OPEN_KEY, plotBoxStyle, readParamsOpen, shownDeltaRows, windowRange, writeParamsOpen,
+  FILL_MIN_HEIGHT, PARAMS_OPEN_KEY, foldBoundaryExclusions, plotBoxStyle, readParamsOpen, shownDeltaRows, windowRange, writeParamsOpen,
 } from '../src/dara/server/ui/src/components/fitWorkspace.mjs';
 import { deltaStrip, deltaText } from '../src/dara/server/ui/src/components/versions.mjs';
 
@@ -73,5 +73,24 @@ const blocked = { getItem: () => { throw new Error('blocked'); }, setItem: () =>
 assert.equal(readParamsOpen(blocked), false);
 assert.doesNotThrow(() => writeParamsOpen(true, blocked));
 assert.equal(readParamsOpen(null), false);
+
+// foldBoundaryExclusions: edge-touching cuts trim wmin/wmax; interior stays excluded
+assert.deepEqual(
+  foldBoundaryExclusions([[9.9, 24.1], [61.3, 100.1]], [9.9, 100.1]),
+  { wmin: 24.1, wmax: 61.3, excluded: [], trimmed: true },
+);
+assert.deepEqual(
+  foldBoundaryExclusions([[10.0, 20.0], [35.0, 38.0], [85.0, 100.0]], [10.0, 100.0]),
+  { wmin: 20.0, wmax: 85.0, excluded: [[35.0, 38.0]], trimmed: true },
+);
+assert.deepEqual(
+  foldBoundaryExclusions([[30.0, 35.0]], [10.0, 100.0], 15.0, 90.0),
+  { wmin: 15.0, wmax: 90.0, excluded: [[30.0, 35.0]], trimmed: false },
+);
+// whole-pattern guard refuses to collapse below 0.5 deg
+assert.deepEqual(
+  foldBoundaryExclusions([[10.0, 60.0], [59.8, 100.0]], [10.0, 100.0]),
+  { wmin: null, wmax: null, excluded: [[10.0, 60.0], [59.8, 100.0]], trimmed: false },
+);
 
 console.log('fit workspace helpers: ok');

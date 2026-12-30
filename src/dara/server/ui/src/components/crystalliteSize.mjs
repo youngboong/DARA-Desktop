@@ -17,7 +17,7 @@ const STATUS_TEXT = {
   },
   stale: {
     text: 'Not determined (older run)',
-    tooltip: "Not determined by the DARA version that ran this task. Run 'Baseline (current code)' in Versions to get the size.",
+    tooltip: "Not determined by the AUTRIX version that ran this task. Run 'Baseline (current code)' in Versions to get the size.",
   },
 };
 

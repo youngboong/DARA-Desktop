@@ -220,7 +220,7 @@ def test_unwritable_phase_falls_back_to_the_reference_cif(tmp_path):
     reference = SimpleNamespace(filename=NAMES[1], orig_string="data_ref\n")
     text, folder = refined_cif_text(NAMES[1], refinement, meta=META, reference_cif=reference)
     assert folder == "reference_cifs"
-    assert text.startswith("# NOT REFINED by DARA: ")
+    assert text.startswith("# NOT REFINED by AUTRIX: ")
     assert "# Task 33, version:3" in text and text.endswith("data_ref\n")
     with pytest.raises(CifNotExportable):
         refined_cif_text(NAMES[1], refinement, meta=META)

@@ -466,3 +466,27 @@ export function tabStops(box) {
   return [...box.querySelectorAll(TAB_STOP_SELECTOR)]
     .filter(node => !node.disabled && node.tabIndex >= 0 && node.getAttribute('aria-hidden') !== 'true' && node.getClientRects().length > 0);
 }
+
+/** Normalizes legacy explicit default choices on a new submission back to `inherit`. */
+export function normalizeNewControls(controls) {
+  if (!controls || typeof controls !== 'object') return controls;
+  const next = { ...controls };
+  if (next.orientation === 'SPHAR4') next.orientation = 'inherit';
+  if (next.peak_width === 'refine') next.peak_width = 'inherit';
+  return next;
+}
+
+/** Base defaults inferred from a task's `final_refinement_params` (matching `DEFAULT_PHASE_PARAMS`). */
+export function baseControlDefaults(basePhaseParams) {
+  const p = basePhaseParams && typeof basePhaseParams === 'object' ? basePhaseParams : {};
+  const orientation = p.gewicht === '0_0' ? 'isotropic' : p.gewicht === 'SPHAR2' ? 'SPHAR2' : 'SPHAR4';
+  const peakWidth = p.k1 === 'fixed' && p.k2 === 'fixed' && p.b1 === 'fixed' ? 'instrument_only' : 'refine';
+  const latticeFixed = p.lattice_range === 'fixed';
+  const range = Number(p.lattice_range);
+  const latticeLabel = latticeFixed
+    ? 'Fixed, 0 % (default)'
+    : Number.isFinite(range) && range > 0
+      ? `Default (±${Number((range * 100).toPrecision(4))} %)`
+      : 'Default (±2 %)';
+  return { orientation, peakWidth, latticeFixed, latticeLabel };
+}

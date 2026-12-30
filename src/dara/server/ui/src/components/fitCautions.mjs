@@ -164,6 +164,47 @@ export function cautionTagColor(cautions) {
   return counts && counts.warnings > 0 ? 'orange' : 'default';
 }
 
+const CAUTION_RAMP = [
+  { t: 0, bg: [249, 245, 215], fg: [107, 86, 8] },
+  { t: 0.33, bg: [252, 233, 184], fg: [125, 74, 0] },
+  { t: 0.67, bg: [252, 212, 178], fg: [148, 55, 12] },
+  { t: 1, bg: [249, 191, 183], fg: [153, 27, 27] },
+];
+
+const lerp = (a, b, f) => Math.round(a + (b - a) * f);
+
+function interpolateRgb(stops, t, key) {
+  for (let i = 1; i < stops.length; i += 1) {
+    if (t <= stops[i].t) {
+      const prev = stops[i - 1];
+      const next = stops[i];
+      const f = (t - prev.t) / (next.t - prev.t);
+      return `rgb(${lerp(prev[key][0], next[key][0], f)}, ${lerp(prev[key][1], next[key][1], f)}, ${lerp(prev[key][2], next[key][2], f)})`;
+    }
+  }
+  const last = stops[stops.length - 1][key];
+  return `rgb(${last[0]}, ${last[1]}, ${last[2]})`;
+}
+
+/** Graded severity badge style for the candidate table's Cautions count. */
+export function cautionBadgeStyle(cautions) {
+  const counts = countCautions(cautions);
+  if (!counts) return null;
+  if (counts.total === 0) {
+    return { background: '#f0f2ee', color: '#5a605c', borderColor: 'transparent', fontWeight: 600, minWidth: 28, textAlign: 'center' };
+  }
+  const score = Math.max(0.5, counts.warnings + counts.info * 0.5);
+  const t = Math.min(1, Math.max(0, (score - 0.5) / 4.5));
+  return {
+    background: interpolateRgb(CAUTION_RAMP, t, 'bg'),
+    color: interpolateRgb(CAUTION_RAMP, t, 'fg'),
+    borderColor: 'transparent',
+    fontWeight: 600,
+    minWidth: 28,
+    textAlign: 'center',
+  };
+}
+
 export function cautionTooltip(cautions) {
   return sortCautions(cautions).map(item => item.message).join('\n');
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { drawSnugOverbars, tspanCharRange } from '../src/dara/server/ui/src/components/svgOverbars.mjs';
+import { alignLegendMarkers, drawSnugOverbars, tspanCharRange } from '../src/dara/server/ui/src/components/svgOverbars.mjs';
 
 function makeNode(nodeType, { tagName = '', value = '', attrs = {}, style = {}, children = [] } = {}) {
   const node = {
@@ -203,3 +203,40 @@ function charBoxes(str, xStart = 0, step = 6, y = 20) {
 }
 
 console.log('SVG overbar geometry, offsets, idempotency, and fallback passed.');
+
+// 6. alignLegendMarkers centers marker-only legend symbols, skips line+marker traces, and is idempotent.
+{
+  const makeLegendRow = ({ hasLine = false, textBox, ptBox, ptTransform = 'translate(20,0)' }) => {
+    const pt = el('path', { class: 'scatterpts', transform: ptTransform });
+    pt.getBBox = () => ptBox;
+    const text = el('text', { class: 'legendtext' }, [textNode('Label')]);
+    text.getBBox = () => textBox;
+    const line = hasLine ? el('path', { class: 'js-line' }) : null;
+    const legendlines = el('g', { class: 'legendlines' }, line ? [line] : []);
+    const legendpoints = el('g', { class: 'legendpoints' }, [pt]);
+    const row = el('g', { class: 'traces' }, [text, legendlines, legendpoints]);
+    row.querySelector = sel => {
+      if (sel === 'g.legendlines path.js-line') return line;
+      if (sel === 'text.legendtext') return text;
+      if (sel === 'g.legendpoints path.scatterpts') return pt;
+      return null;
+    };
+    return { row, pt };
+  };
+  const tri = makeLegendRow({ hasLine: false, textBox: { y: -6, height: 12 }, ptBox: { y: -2, height: 8 } });
+  const curve = makeLegendRow({ hasLine: true, textBox: { y: -6, height: 12 }, ptBox: { y: -2, height: 8 } });
+  const gd = {
+    querySelectorAll(sel) {
+      return sel === 'g.legend g.traces' ? [tri.row, curve.row] : [];
+    },
+  };
+  alignLegendMarkers(gd);
+  const firstTf = tri.pt.getAttribute('transform');
+  // textMid = -6 + 5.52 = -0.48, ptMid = 0 + (-2) + 4 = 2.0, dy = -2.48
+  assert.equal(firstTf, 'translate(20,-2.48)');
+  assert.equal(curve.pt.getAttribute('transform'), 'translate(20,0)');
+  // Idempotent on second call.
+  alignLegendMarkers(gd);
+  assert.equal(tri.pt.getAttribute('transform'), firstTf);
+}
+console.log('Legend marker vertical alignment passed.');

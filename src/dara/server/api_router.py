@@ -27,7 +27,7 @@ from traceback import print_exc
 from typing import Annotated, Any, Literal, Optional
 
 import numpy as np
-from fastapi import APIRouter, Body, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from monty.serialization import MontyDecoder
 from pydantic import BaseModel
@@ -3497,7 +3497,7 @@ def _make_result_archive(
         )
         output.writestr(
             "README.txt",
-            "DARA result export\n"
+            "AUTRIX result export\n"
             f"Task ID: {task_id}\n"
             f"{description}"
             "summary.json: task settings, phases, and Rwp values\n"
@@ -4159,7 +4159,7 @@ async def task_pattern_xy(
         name = task["job"]["name"]
         short = ("measured" if kind == "measured" else "bgsub") + treatment_suffix(kalpha2, window)
         header = (
-            f"DARA {kind.replace('_', '-')} pattern, {treatment}; display treatment only, the fit uses the "
+            f"AUTRIX {kind.replace('_', '-')} pattern, {treatment}; display treatment only, the fit uses the "
             f"measured data | task {task_id}: {name} | fit range of {selection} | wavelength {wavelength_text(wavelength)}"
         )
         return Response(
@@ -4181,7 +4181,7 @@ async def task_pattern_xy(
         short = "bgsub"
     name = task["job"]["name"]
     wavelength = (getattr(document, "search_kwargs", None) or {}).get("wavelength", "Cu")
-    header = f"DARA {kind.replace('_', '-')} pattern | task {task_id}: {name} | wavelength {wavelength_text(wavelength)}"
+    header = f"AUTRIX {kind.replace('_', '-')} pattern | task {task_id}: {name} | wavelength {wavelength_text(wavelength)}"
     return Response(
         content=xy_bytes(angles, intensities, header),
         media_type="text/plain; charset=utf-8",
@@ -4283,7 +4283,9 @@ def delete_task_record(task_id: int) -> None:
             result_store.remove_docs({"uuid": job["uuid"]})
     _plot_json.cache_clear()
     # Quick re-refinements: cancel running/queued jobs first, then drop versions and caches.
-    from dara.server import quick_refine, versions
+    from dara.server import quick_refine, task_index, versions
+
+    task_index.delete_task_record(task_index=task_id)
 
     try:
         quick_refine.discard_task(job["uuid"])
@@ -4463,6 +4465,10 @@ def _refresh_listed_summaries(tasks: list[dict]) -> dict[int, dict | None]:
             with get_worker_store() as worker_store:
                 record = worker_store.query_one({"index": task["index"]}) or task
             fresh[task["index"]] = refresh_stale_summary(record, lambda: get_worker_store())
+            if fresh[task["index"]] is not None:
+                from dara.server import task_index
+
+                task_index.upsert_task_record({**record, "summary": fresh[task["index"]]})
         except Exception:
             logger.debug("List summary refresh failed", exc_info=True)
     return fresh
@@ -4557,13 +4563,47 @@ def list_row(task: dict, summary, queue=()) -> dict:
     }
 
 
+@router.get("/tasks/stream")
+async def tasks_stream(request: Request):
+    """Server-Sent Events stream emitting ``{"version": seq}`` whenever task metadata changes."""
+    from dara.server import task_index
+
+    async def event_gen():
+        last_seq = task_index.current_change_seq()
+        last_ping = time.monotonic()
+        yield f'data: {{"version": {last_seq}}}\n\n'
+        while True:
+            if await request.is_disconnected():
+                break
+            await asyncio.sleep(0.5)
+            seq = task_index.current_change_seq()
+            if seq != last_seq:
+                last_seq = seq
+                last_ping = time.monotonic()
+                yield f'data: {{"version": {seq}}}\n\n'
+            elif time.monotonic() - last_ping >= 20.0:
+                yield ": keepalive\n\n"
+                last_ping = time.monotonic()
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
 @router.get("/tasks/users")
 async def task_users():
     """Users of the stored tasks with their task counts, for the Results user filter. Spellings
     that differ only in case are one entry (the filter ignores case), named by the most used one."""
     from collections import Counter
 
+    from dara.server import task_index
+
     with get_worker_store() as worker_store:
+        indexed = task_index.fast_task_users(worker_store)
+        if indexed is not None:
+            return {"users": indexed}
         counts = Counter(task.get("user") for task in worker_store.query(criteria={}, properties=["user"]))
     merged: dict[str, list] = {}
     for user, count in counts.items():
@@ -4622,6 +4662,10 @@ async def get_all_tasks(
     elif user is not None and user.strip():
         text = re.escape(user.strip())
         query_dict["user"] = {"$regex": rf"^\s*{text}\s*$" if user_exact else text, "$options": "i"}
+    from dara.server import task_index
+
+    total_tasks = None
+    wanted_ids = None
     if ids is not None:
         try:
             wanted_ids = [int(item) for item in values(ids)][:1000]
@@ -4640,8 +4684,25 @@ async def get_all_tasks(
     if states:
         # Status filter of the Results table, applied before paging so it covers every page.
         query_dict["status"] = {"$in": states}
-    total_tasks = None
-    if sort == "submitted" and not verdicts:
+    fast_page = None
+    with get_worker_store() as worker_store:
+        fast_page = task_index.fast_task_index_query(
+            worker_store, user=user, user_exact=user_exact, ids=wanted_ids,
+            modes=modes or None, name=name, states=states or None,
+            verdicts=verdicts or None, sort=sort, order=order, skip=skip, limit=limit,
+        )
+    if fast_page is not None:
+        wanted, total_tasks = fast_page
+        if wanted:
+            with get_worker_store() as worker_store:
+                by_index = {
+                    task["index"]: task
+                    for task in worker_store.query(criteria={"index": {"$in": wanted}}, properties=LIST_TASK_FIELDS)
+                }
+            tasks = [by_index[index] for index in wanted if index in by_index]
+        else:
+            tasks = []
+    elif sort == "submitted" and not verdicts:
         with get_worker_store() as worker_store:
             tasks = list(
                 worker_store.query(

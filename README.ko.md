@@ -1,30 +1,30 @@
 [English](README.md) | **한국어**
 
-# Data-driven Automated Rietveld Analysis (DARA)
+# AUTRIX — Automated Rietveld & Identification for XRD
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![DOI](https://img.shields.io/badge/DOI-10.1021%2Facs.chemmater.5c02820-blue)](https://doi.org/10.1021/acs.chemmater.5c02820)
 
-이 프로그램은 [CederGroupHub/dara](https://github.com/CederGroupHub/dara)를 Windows에서 쓰기 편하게 고친 데스크톱 버전입니다. 분말 XRD 측정 파일과 시료에 들어 있을 원소(또는 상)를 넣으면 어떤 상이 있는지 찾고, BGMN으로 Rietveld 정밀화를 해서 상별 함량(wt%), 격자상수, 결정 크기를 계산합니다. 결과를 얼마나 믿을 수 있는지도 함께 판정합니다.
+이 프로그램은 [CederGroupHub/dara](https://github.com/CederGroupHub/dara)를 기반으로 확장한 Windows용 자동화 XRD 분석 워크스테이션 **AUTRIX**입니다. 분말 XRD 측정 파일과 시료에 들어 있을 원소(또는 상)를 넣으면 어떤 상이 있는지 찾고, BGMN으로 Rietveld 정밀화를 해서 상별 함량(wt%), 격자상수, 결정 크기를 계산합니다. 결과를 얼마나 믿을 수 있는지도 함께 판정합니다.
 
-설치는 `START.cmd`를 한 번 실행하면 끝나고, 분석은 내 PC에서 돌아가는 DARA를 웹 브라우저로 열어서 합니다. 결과를 꼼꼼히 검토할 수 있는 화면도 새로 넣었습니다.
+설치는 `AUTRIX-Setup-<version>.exe` 또는 `START.cmd` 한 번 실행하면 끝나고, 분석은 내 PC에서 돌아가는 AUTRIX 데스크톱 창(또는 웹 브라우저)으로 열어서 합니다. 결과를 꼼꼼히 검토할 수 있는 워크벤치와 자율실험 CLI도 포함됩니다.
 
 ![결과 화면: 판정, 피팅 목록, 정밀화된 패턴](docs/images/readme/result.png)
 
 ## 시작
 
-1. 이 저장소를 내려받아(**Code → Download ZIP**) OneDrive 밖의 짧은 경로에 푸세요. 예: `C:\DARA`
+1. 이 저장소를 내려받아(**Code → Download ZIP**) OneDrive 밖의 짧은 경로에 푸세요. 예: `C:\AUTRIX`
 2. **`START.cmd`** 를 더블클릭하세요.
 3. 브라우저에 http://localhost:8898 이 열립니다.
 
-Python을 미리 설치할 필요는 없습니다. 첫 실행 때는 DARA 폴더 안에 최대 약 1 GB를 내려받으며 5~15분이 걸립니다. 그 뒤로는 1초 안팎이면 켜지고 인터넷 없이도 동작합니다. 다만 구조 데이터베이스를 검색할 때는 인터넷이 필요합니다.
+Python을 미리 설치할 필요는 없습니다. 첫 실행 때는 AUTRIX 폴더 안에 최대 약 1 GB를 내려받으며 5~15분이 걸립니다. 그 뒤로는 1초 안팎이면 켜지고 인터넷 없이도 동작합니다. 다만 구조 데이터베이스를 검색할 때는 인터넷이 필요합니다.
 
 | | |
 | --- | --- |
 | 요구 사항 | Windows 10 또는 11(64비트), 여유 공간 약 3 GB |
 | Materials Project 키 | 선택 사항이며 첫 실행 때 입력 창이 뜹니다. 키가 없으면 COD(Crystallography Open Database)만 사용합니다. |
-| 업데이트 | START가 실행될 때 GitHub를 확인해 바뀐 파일만 받습니다. `UPDATE.cmd`는 DARA를 켜지 않고 업데이트만 합니다. Git은 필요하지 않습니다. |
-| 종료 | 마지막 DARA 창을 닫으면 약 20초 뒤 서버가 꺼집니다. 분석이 진행 중이면 끝날 때까지 켜져 있습니다. |
+| 업데이트 | START가 실행될 때 GitHub를 확인해 바뀐 파일만 받습니다. `UPDATE.cmd`는 AUTRIX를 켜지 않고 업데이트만 합니다. Git은 필요하지 않습니다. |
+| 종료 | 마지막 AUTRIX 창을 닫으면 약 20초 뒤 서버가 꺼집니다. 분석이 진행 중이면 끝날 때까지 켜져 있습니다. |
 
 실행 옵션, 종료 코드, 복구 방법은 [docs/launcher.md](docs/launcher.md)에서 볼 수 있습니다(영문).
 

@@ -175,28 +175,28 @@ export function resultColumns(
   { hideSeries = optHideSeries, amounts = optAmounts } = {},
 ) {
   return {
-    id: { title: 'ID', dataIndex: 'fw_id', key: 'fw_id', width: 52, className: 'dara-num' },
+    id: { title: 'ID', dataIndex: 'fw_id', key: 'fw_id', width: 52, className: 'dara-num dara-col-center' },
     name: {
-      title: 'Name', key: 'name', ...sorter('name'),
+      title: 'Name', key: 'name', width: '26%', ...sorter('name'),
       render: (_, entry) => <NameCell entry={entry} href={hrefOf(entry)} sourceHref={sourceHref} hideSeries={hideSeries}
         runCount={runCounts ? runCountFor(runCounts, entry) : 0} onFilterFile={onFilterFile} filterHref={filterHref} />,
     },
-    verdict: { title: 'Verdict', key: 'verdict', width: 118, ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
+    verdict: { title: 'Verdict', key: 'verdict', width: 128, className: 'dara-col-center', ...sorter('verdict'), render: (_, entry) => <VerdictCell entry={entry} /> },
     rwp: {
       title: 'Rwp (%)',
-      key: 'rwp', width: 76, className: 'dara-num', onCell: metricCell, ...sorter('rwp'),
+      key: 'rwp', width: 84, className: 'dara-num dara-col-center', onCell: metricCell, ...sorter('rwp'),
       render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? '—' : formatFixed(adoptedRwp(entry.summary))),
     },
     gof: {
       title: 'GOF',
-      key: 'gof', width: 64, className: 'dara-num', onCell: metricCell, ...sorter('gof'),
+      key: 'gof', width: 68, className: 'dara-num dara-col-center', onCell: metricCell, ...sorter('gof'),
       render: (_, entry) => (noResult(entry) || entry.state !== 'COMPLETED' ? '—' : formatFixed(entry.summary?.gof)),
     },
     phases: { title: amounts ? 'Final phases (wt%)' : 'Final phases', key: 'phases', onCell: metricCell, render: (_, entry) => <PhasesCell entry={entry} /> },
     submitted: {
-      title: 'Submitted', key: 'submitted', dataIndex: 'created_on', width: 128, className: 'dara-nowrap', ...sorter('submitted'),
+      title: 'Submitted', key: 'submitted', dataIndex: 'created_on', width: 134, className: 'dara-nowrap', ...sorter('submitted'),
       render: value => formatDate(value) || '—',
     },
-    user: { title: 'User', dataIndex: 'user', key: 'user', width: 120, ellipsis: true },
+    user: { title: 'User', dataIndex: 'user', key: 'user', width: 92, ellipsis: true },
   };
 }

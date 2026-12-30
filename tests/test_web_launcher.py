@@ -69,7 +69,7 @@ def test_crashed_server_is_reported_instead_of_waiting_silently(monkeypatch, cap
                              command=[sys.executable, "-c", "print('test startup failure', flush=True); raise SystemExit(9)"])
     assert result == 1
     assert len(opened) == 1
-    assert "Starting DARA..." in opened[0]
+    assert "Starting AUTRIX..." in opened[0]
     assert "Server exited with code 9" in capsys.readouterr().err
 
 # ---------------------------------------------------------------------------------------------
@@ -358,5 +358,5 @@ def test_download_bgmn_extracts_good_archive_and_keeps_existing_files(tmp_path):
 
 def test_installer_keeps_exact_file_times():
     # Inno's default 2-second rounding makes the precompiled .pyc files stale (slow first start).
-    text = (REPO_ROOT / "packaging" / "DARA.iss").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "packaging" / "AUTRIX.iss").read_text(encoding="utf-8")
     assert re.search(r"(?m)^TimeStampRounding=0\s*$", text)

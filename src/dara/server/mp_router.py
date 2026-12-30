@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 CACHE_SECONDS = 600
 FAILURE_CACHE_SECONDS = 30  # undecided results (network trouble) are retried soon
 PROBE_TIMEOUT_SECONDS = 15
-LAUNCHER_WINDOW_ENV = "DARA_LAUNCHER_WINDOW"  # set by DARA.exe when it starts this server
+LAUNCHER_WINDOW_ENV = "AUTRIX_LAUNCHER_WINDOW"  # set by AUTRIX.exe when it starts this server (legacy DARA_LAUNCHER_WINDOW also kept)
 _AUTH_MARKERS = ("401", "403", "unauthorized", "unauthorised", "forbidden", "invalid api key", "api key")
 _VALID_KEY = re.compile(r"^[\x21-\x7e]{1,256}$")
 
@@ -83,11 +83,12 @@ def _persist_user_mp_key(api_key: str) -> None:
         return
     local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app_data:
-        skip_marker = Path(local_app_data) / "DARA" / "mp-api-setup-skipped"
-        try:
-            skip_marker.unlink(missing_ok=True)
-        except OSError:
-            pass
+        for folder in ("AUTRIX", "DARA"):
+            skip_marker = Path(local_app_data) / folder / "mp-api-setup-skipped"
+            try:
+                skip_marker.unlink(missing_ok=True)
+            except OSError:
+                pass
     if sys.platform == "win32":
         import winreg
 

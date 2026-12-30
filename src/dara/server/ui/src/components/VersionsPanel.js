@@ -97,7 +97,17 @@ function createdText(value) {
 
 function phaseSummary(phases = [], symbolOf = () => null) {
   if (!phases.length) return '—';
-  return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{phases.map(name => phaseRecordLine(name, symbolOf(name))).join('\n')}</div>}><span>{phaseLabels(phases, symbolOf).map((label, index) => <React.Fragment key={index}>{index ? ', ' : ''}<ChemicalFormula formula={label} /></React.Fragment>)}</span></Tooltip>;
+  return (
+    <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{phases.map(name => phaseRecordLine(name, symbolOf(name))).join('\n')}</div>}>
+      <span className="dara-row-phases">
+        {phaseLabels(phases, symbolOf).map((label, index) => (
+          <span key={index} className="dara-phase-pill">
+            <span className="dara-phase-pill-name"><ChemicalFormula formula={label} /></span>
+          </span>
+        ))}
+      </span>
+    </Tooltip>
+  );
 }
 
 function originTag(row, analysisMode = null) {
@@ -138,7 +148,7 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
   const rows = versions.map(item => ({ ...item, key: item.version }));
   const columns = [
     { title: 'Version',
-      dataIndex: 'version', width: 90, className: 'dara-tray-code', render: (n, row) => <Space size={4} direction="vertical">
+      dataIndex: 'version', width: 82, className: 'dara-tray-code', render: (n, row) => <Space size={4} direction="vertical">
       <Tooltip title={createdText(row.created_at)}><span className="dara-code">{`v${n}`}</span></Tooltip>
       {isAdoptedRow(n) ? <span className="dara-adopted-mark">Adopted</span> : null}
     </Space> },
@@ -147,16 +157,16 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
       return <>{row.version === 1 ? 'Automatic fit' : versionLabel(row, versions, symbolOf) || '—'}
         {same ? <Text type="secondary">{` (same fit as v${same.version})`}</Text> : null}</>;
     } },
-    { title: 'Origin', key: 'origin', render: (_, row) => <Space size={4} wrap>
+    { title: 'Origin', key: 'origin', width: 132, render: (_, row) => <Space size={4} wrap>
       {originTag(row, analysisMode)}
       {row.refine_mode === 'fast' ? <Tooltip title={QUICK_CHECK_HINT}><Tag color="gold">Quick check</Tag></Tooltip> : null}
     </Space> },
-    { title: <Tooltip title="Weighted-profile R-factor (Rwp)"><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', className: 'dara-num', render: value => fixed(value) },
+    { title: <Tooltip title="Weighted-profile R-factor (Rwp)"><span>Rwp (%)</span></Tooltip>, dataIndex: 'rwp', width: 88, className: 'dara-num dara-col-center', render: value => fixed(value) },
     { title: 'Phases', dataIndex: 'phases', render: (phases, row) => phaseSummary(phases, name => row.phase_symbols?.[name] ?? symbolOf(name)) },
     // Same format as the candidates table: significant (+minor).
-    { title: 'Unexplained', dataIndex: 'n_unexplained', className: 'dara-num', render: (value, row) => (value == null ? '—'
+    { title: 'Unexplained', dataIndex: 'n_unexplained', width: 118, className: 'dara-num dara-col-center', render: (value, row) => (value == null ? '—'
       : row.n_unexplained_minor ? `${value - row.n_unexplained_minor} (+${row.n_unexplained_minor} minor)` : value) },
-    { title: 'Actions', key: 'actions', fixed: 'right', render: (_, row) => {
+    { title: 'Actions', key: 'actions', width: 188, render: (_, row) => {
       const sel = row.version === 1 ? 'best' : `version:${row.version}`;
       const isAdopted = adopted === sel;
       const quickCheck = row.refine_mode === 'fast';
@@ -205,7 +215,7 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
     <h2 style={{ margin: '0 0 8px', fontSize: 'var(--dara-font-14)', fontWeight: 600 }}>Versions</h2>
     {extra}
     {error ? <Alert type="error" showIcon style={{ marginBottom: 8 }} message={error} /> : null}
-    <Table className="dara-standalone-table" size="small" pagination={false} loading={loading} rowKey="version" dataSource={rows} tableLayout="auto"
+    <Table className="dara-standalone-table" size="small" pagination={false} loading={loading} rowKey="version" dataSource={rows} tableLayout="fixed"
       // A row click shows that version's fit in the page plot (buttons keep their own action).
       onRow={row => {
         if (!onPreview) return {};
@@ -215,6 +225,6 @@ export default function VersionsPanel({ taskId, store, review, onView, onCompare
           tabIndex: 0, 'aria-current': sel === shownSel ? 'true' : undefined, style: { cursor: 'pointer' }, title: 'Show this fit in the plot' };
       }}
       rowClassName={row => ((row.version === 1 ? null : `version:${row.version}`) === shownSel ? 'dara-row-shown' : '')}
-      scroll={{ x: 'max-content' }} columns={columns} />
+      scroll={{ x: 940 }} columns={columns} />
   </section>;
 }

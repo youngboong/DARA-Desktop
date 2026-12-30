@@ -1,9 +1,7 @@
 import React from 'react';
 import { Button, Dropdown, Space, Tag, Tooltip } from 'antd';
-import {
-  CheckCircleFilled, DownloadOutlined, DownOutlined, ExclamationCircleFilled,
-  InfoCircleOutlined, QuestionCircleOutlined, WarningFilled,
-} from '@ant-design/icons';
+import { DownloadOutlined, DownOutlined } from '@ant-design/icons';
+import { CrispCheckIcon, CrispExclamationIcon, CrispInfoIcon, CrispQuestionIcon, CrispWarningIcon } from './CrispIcons';
 import { FormulaText } from './ChemicalFormula';
 import {
   EXPORT_FORMATS, FIGURE_FILES, displacementTag, evidenceLines, exportHref, figureHref, patternHref,
@@ -28,10 +26,10 @@ const formatted = (format, values) => values.map(value => format(value).text);
 const VERDICT_LEVELS = new Set(['high', 'check', 'expert']);
 
 const verdictIcon = level => {
-  if (level === 'high') return <CheckCircleFilled aria-hidden="true" />;
-  if (level === 'check') return <ExclamationCircleFilled aria-hidden="true" />;
-  if (level === 'expert') return <WarningFilled aria-hidden="true" />;
-  return <InfoCircleOutlined aria-hidden="true" />;
+  if (level === 'high') return <CrispCheckIcon aria-hidden="true" />;
+  if (level === 'check') return <CrispExclamationIcon aria-hidden="true" />;
+  if (level === 'expert') return <CrispWarningIcon aria-hidden="true" />;
+  return <CrispInfoIcon aria-hidden="true" />;
 };
 
 let nextHelpId = 0;
@@ -62,7 +60,7 @@ export const HelpButton = React.forwardRef(function HelpButton(
   return (
     <DismissibleTooltip ref={ref} title={text} trigger={['hover', 'focus']}>
       <button type="button" className={className} style={style} aria-label={label} aria-describedby={id}>
-        {icon || <InfoCircleOutlined aria-hidden="true" />}
+        {icon || <CrispInfoIcon aria-hidden="true" />}
         <span id={id} hidden>{text}</span>
       </button>
     </DismissibleTooltip>
@@ -129,7 +127,7 @@ export function ConfidenceBanner({ confidence, action = null, style = null, subj
           <DismissibleTooltip trigger={['hover', 'focus']} title="How confidence is assessed (opens in your web browser)">
             <a className="dara-verdict-help" href="/tutorial#result-confidence" target="_blank" rel="noopener noreferrer"
               aria-label="How confidence is assessed (opens in your web browser)">
-              <QuestionCircleOutlined aria-hidden="true" />
+              <CrispQuestionIcon aria-hidden="true" />
             </a>
           </DismissibleTooltip>
         </div>

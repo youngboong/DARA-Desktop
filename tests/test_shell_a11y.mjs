@@ -17,7 +17,7 @@ test('HeaderMenu: Settings menu, spaClick/GuardedLink, 32px rows, modals and upd
   assert.match(src, /afterClose:\s*\(\)\s*=>\s*\{\s*if \(document\.activeElement === document\.body\)/, 'GuardedLink restores focus when body gets it');
   assert.match(src, /height:\s*32px;\s*line-height:\s*32px;/, 'Settings popup items use 32 px row height');
   assert.ok(src.includes("triggerSubMenuAction='click'") && src.includes("prev.includes('help') ? [] : ['help']"), 'Settings submenu toggles on click');
-  assert.ok(src.includes('>Settings<DownOutlined'), 'header menu stays named Settings without advanced dot');
+  assert.ok(src.includes("aria-label='Settings'") && src.includes("title='Settings'"), 'header menu stays named Settings without advanced dot');
   assert.ok(!src.includes('CederGroupHub.github.io') && !src.includes("key='tutorial'") && !src.includes('useAdvancedTools') && !src.includes('dara-nav-adv-dot'),
     'Documentation, Tutorial and Advanced analysis tools removed from HeaderMenu');
   assert.ok(src.includes("key='mp-key'") && src.includes('<MpKeyDialog') && src.includes("key='structure-library'") && src.includes('<StructureLibraryModal'),
@@ -46,7 +46,7 @@ test('CSS tokens and layout: RA6 forced-colors, RM8 affix-wrapper focus ring, RT
   assert.ok(tokens.includes('.ant-input-affix-wrapper input:focus-visible { outline: none !important; }'), 'inner input drops duplicate ring');
   assert.ok(tokens.includes('.ant-switch { border: 1px solid ButtonText; }'), 'forced-colors switches get visible border');
   assert.ok(tokens.includes('--dara-control-border: #868c88;'), '3:1+ interactive control border token preserved');
-  assert.ok(tokens.includes('--dara-radius: 3px;') && tokens.includes('--dara-radius-md: 4px;'), 'radius tokens defined');
+  assert.ok(tokens.includes('--dara-radius: 6px;') && tokens.includes('--dara-radius-md: 10px;'), 'radius tokens defined');
   assert.ok(tokens.includes('--dara-shadow-card:') && tokens.includes('--dara-shadow-popover:'), 'card and popover shadow tokens defined');
   assert.ok(tokens.includes('--dara-brass-bg: #dfb54c;') && tokens.includes('--dara-neutral: #4a504c;') && tokens.includes('--dara-neutral-bg: #f2f4f0;') && tokens.includes('--dara-neutral-border: #d2d6ce;'),
     'warm neutral and brass tokens defined');

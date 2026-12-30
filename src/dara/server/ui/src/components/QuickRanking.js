@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import Loadable from 'react-loadable';
 import styled from 'styled-components';
 import { Alert, Button, Checkbox, Input, InputNumber, message, Popover, Progress, Radio, Select, Slider, Space, Spin, Switch, Table, Tag, Tooltip } from 'antd';
-import { ArrowLeftOutlined, CloseOutlined, DeleteOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, WarningOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloseOutlined, DeleteOutlined, DownOutlined, FilterOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined, ZoomOutOutlined } from '@ant-design/icons';
+import { CrispWarningIcon } from './CrispIcons';
 import { navigate } from 'gatsby';
 import ChemicalFormula, { HklIndex } from './ChemicalFormula';
 import PeriodicTablePicker from './PeriodicTablePicker.js';
@@ -534,6 +535,17 @@ function RangeForm({ initial, bounds, open, getView, onApply, onClose }) {
     idx === index ? (pos === 0 ? [value, row[1]] : [row[0], value]) : row
   )));
 
+  const useCurrentViewForRange = () => {
+    const view = getView?.();
+    if (!view) {
+      message.info('Zoom into a 2θ region first');
+      return;
+    }
+    const [lo, hi] = [Math.min(...view), Math.max(...view)];
+    setMin(Number(lo.toFixed(2)));
+    setMax(Number(hi.toFixed(2)));
+  };
+
   const useCurrentView = () => {
     const view = getView?.();
     if (!view) {
@@ -573,6 +585,9 @@ function RangeForm({ initial, bounds, open, getView, onApply, onClose }) {
           <InputNumber size="small" min={0} max={180} placeholder="End" aria-label="2θ range end"
             value={max} onChange={value => setMax(value)} style={{ width: 92 }} />
         </Space>
+        <div style={{ marginTop: 4 }}>
+          <Button size="small" onClick={useCurrentViewForRange}>Use current view</Button>
+        </div>
         {minMaxError ? <div className="dara-qr-bg-error" role="alert">{minMaxError}</div> : null}
       </div>
       <div className="dara-qr-range-section">
@@ -1750,7 +1765,7 @@ export default function QuickRankingWorkspace({
                 {pointsEdit ? <>
                   {(() => {
                     const issues = [pointsError, ...pointWarnings, ...(shownCurve?.error ? [shownCurve.error] : [])].filter(Boolean);
-                    return issues.length ? <Tooltip title={issues.join('; ')}><WarningOutlined aria-label={issues.join(' ')}
+                    return issues.length ? <Tooltip title={issues.join('; ')}><CrispWarningIcon aria-label={issues.join(' ')}
                       style={{ color: pointsError ? 'var(--dara-fail)' : 'var(--dara-review)' }} /></Tooltip> : null;
                   })()}
                   <Tooltip title={pointsError || null}>
@@ -1789,7 +1804,14 @@ export default function QuickRankingWorkspace({
                   {/* One Background control: the method (automatic, granularity / bending, manual points), rank again. */}
                   {data.background?.settings ? <Popover trigger="click" placement="bottomRight" title="Background" open={backgroundOpen}
                     getPopupContainer={trigger => trigger.parentElement}
-                    onOpenChange={value => { if (value) viewBeforeBg.current = plotView; setBackgroundOpen(value); if (!value) setBackgroundPreview(null); }}
+                    onOpenChange={value => {
+                      if (value) viewBeforeBg.current = plotView;
+                      setBackgroundOpen(value);
+                      if (!value) {
+                        setBackgroundPreview(null);
+                        if (viewBeforeBg.current && viewBeforeBg.current !== plotView) showView(viewBeforeBg.current);
+                      }
+                    }}
                     content={<BackgroundForm key={data.job_id} initial={data.background.settings} jobId={data.job_id} onPreview={setBackgroundPreview}
                       open={backgroundOpen} onClose={closeBackground}
                       onShow={backgroundTraces(data.background) ? show => {
@@ -2071,7 +2093,7 @@ export default function QuickRankingWorkspace({
           </div>
           <div className="dara-qr-pane">
           {caveats.length ? <div className="dara-caution-list" role="note"><ul>
-            {caveats.map(text => <li key={text}><WarningOutlined aria-hidden="true" /><span>{text}
+            {caveats.map(text => <li key={text}><CrispWarningIcon aria-hidden="true" /><span>{text}
               {/* The dropped filter can be insisted on: the same required elements, ranked without the fallback. */}
               {onApplyRequired && data.must_relaxed === true && text.startsWith(RELAXED_CAVEAT)
                 ? <Button type="link" size="small" className="dara-caution-action" onClick={onApplyRequired}>Apply anyway</Button> : null}

@@ -19,10 +19,10 @@ assert.equal(showUpdateTag({ ...base, latest: '1.3.1' }), false);
 assert.equal(showUpdateTag({ ...base, available: false }), false);
 assert.equal(showUpdateTag(null), false);
 
-assert.equal(updateStateText({ ...base, available: false, latest: '1.3.1' }), 'DARA 1.3.1 is up to date');
+assert.equal(updateStateText({ ...base, available: false, latest: '1.3.1' }), 'AUTRIX 1.3.1 is up to date');
 assert.equal(updateStateText({ ...base, state: 'downloading', progress: 42 }), 'Downloading 42 %');
 assert.equal(updateStateText({ ...base, state: 'verifying' }), 'Verifying…');
-assert.equal(updateStateText({ ...base, state: 'installing' }), 'Installing: DARA will close and reopen');
+assert.equal(updateStateText({ ...base, state: 'installing' }), 'Installing: AUTRIX will close and reopen');
 assert.equal(updateStateText({ ...base, state: 'error', error: 'damaged' }), 'damaged');
 assert.equal(updateStateText({ ...base, available: false, error: 'offline' }), 'offline');
 assert.equal(updateStateText(null), 'Checking…');
@@ -60,4 +60,4 @@ assert.ok(dialogSrc.includes('{busy ? <Progress') && dialogSrc.includes("type={r
   'UpdateDialog shows active progress for all busy states and demotes Retry when refused');
 
 console.log('app update UI helpers ok');
-assert.equal(updateStateText({ state: 'ready', available: false }), 'The installed version could not be read.', 'never "DARA undefined"');
+assert.equal(updateStateText({ state: 'ready', available: false }), 'The installed version could not be read.', 'never "AUTRIX undefined"');

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, Checkbox, Modal, Tooltip, Typography } from 'antd';
-import { ExclamationCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { CrispExclamationIcon, CrispInfoIcon } from './CrispIcons';
 import { cautionDisplay, cautionsBesideBanner, remedyForCaution } from './fitCautions.mjs';
 import { HelpButton } from './ConfidenceViews';
 import ChemicalFormula, { FormulaText } from './ChemicalFormula';
@@ -76,8 +76,8 @@ export default function FitCautions({ cautions, style, besideBanner = false, ban
           const firstFor = remedy && shown.findIndex(other => remedyForCaution(other, remedies, fit.confidence)?.phase === remedy.phase) === index;
           return <li key={`${item.code}-${item.phase || ''}-${index}`}>
             {item.level === 'warning'
-              ? <ExclamationCircleOutlined aria-label="Warning" style={{ color: 'var(--dara-review)' }} />
-              : <InfoCircleOutlined aria-label="Note" style={{ color: 'var(--dara-text-secondary)' }} />}
+              ? <CrispExclamationIcon aria-label="Warning" style={{ color: 'var(--dara-review)' }} />
+              : <CrispInfoIcon aria-label="Note" style={{ color: 'var(--dara-text-secondary)' }} />}
             <span>
               <FormulaText text={text} />
               {parameters ? <HelpButton label="Parameters without a value" text={`Parameters without a value: ${parameters}`} className="dara-help-btn dara-caution-detail" /> : null}

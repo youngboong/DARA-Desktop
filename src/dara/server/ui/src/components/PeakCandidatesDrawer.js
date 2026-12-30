@@ -1,6 +1,6 @@
 import React from 'react';
-import { Alert, Button, Drawer, List, Modal, Radio, Space, Spin, Tag, Tooltip, Typography, message } from 'antd';
-import { CloseOutlined, TableOutlined } from '@ant-design/icons';
+import { Alert, Button, Drawer, Modal, Radio, Space, Spin, Tag, Tooltip, Typography, message } from 'antd';
+import { CloseOutlined, EyeOutlined, TableOutlined } from '@ant-design/icons';
 import { NOT_AVAILABLE, postJson } from './QuickRefineProgress';
 import ReferenceSearch, { ExistingMark } from './ReferenceSearch';
 import ChemicalFormula, { FormulaText, SpaceGroupSymbol } from './ChemicalFormula';
@@ -21,6 +21,7 @@ const MAX_EXTRA_ELEMENTS = 8;
 export const DRAWER_WIDTH = 'min(560px, max(360px, 38vw))';
 
 const SOURCE_LABEL = { task: 'This task', library: 'Library', cod: 'COD' };
+const SHORT_STRENGTH = { 'Strong match': 'Strong', 'Possible match': 'Possible', 'Weak match': 'Weak' };
 
 function sourceKind(source) {
   return String(source || 'task').split(':')[0];
@@ -106,50 +107,72 @@ function CandidateList({
   const shown = limit && !expanded ? candidates.slice(0, limit) : candidates;
   return <>
     {pending ? <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>Still searching COD…</Text> : null}
-    <List dataSource={shown} rowKey={item => `${item.source}|${item.ref}`} renderItem={candidate => {
-      // The same reference can be in both lists; only the row that was clicked shows its ticks.
-      const key = `${list}|${candidate.source}|${candidate.ref}`;
-      const previewing = previewRef === key;
-      const disabledReason = candidate.cif_available === false ? 'Local CIF unavailable.'
-        : busy ? 'Refinement already running.' : null;
-      const strength = strengthOf(candidate);
-      const existing = existingOf(candidate.ref);
-      const staged = stagedRefs.some(entry => entry.ref === candidate.ref);
-      return <List.Item key={`${candidate.source}|${candidate.ref}`} actions={[
-        <Button key="preview" size="small" disabled={!candidate.sticks?.length}
-          onClick={() => onPreview(previewing ? null : { key, sticks: candidate.sticks })}>
-          {previewing ? 'Hide ticks' : 'Preview ticks'}
-        </Button>,
-        ...(existing ? [<ExistingMark key="add" existing={existing} onOpenVersion={onOpenVersion} />] : [
-          ...(onStage ? [<Tooltip key="stage" title={disabledReason || 'Stage phase to refine several together'}>
-            <span><Button size="small" disabled={Boolean(disabledReason)} onClick={() => onStage(candidate)}>
-              {staged ? 'Staged' : 'Stage'}
-            </Button></span>
-          </Tooltip>] : []),
-          <Tooltip key="add" title={disabledReason || 'Add and refine as a new version'}>
-            <span><Button size="small" disabled={Boolean(disabledReason)} onClick={() => onAdd(candidate)}>Add</Button></span>
-          </Tooltip>,
-        ]),
-      ]}>
-        <List.Item.Meta
-          title={<Space wrap size="small">
-            <Tooltip title={candidate.ref}><strong><ChemicalFormula formula={candidateFormula(candidate)} /></strong></Tooltip>
-            {candidate.spacegroup_symbol || candidate.spacegroup_number ? <Tooltip title={candidate.spacegroup_number ? `Space group No. ${candidate.spacegroup_number}` : null}>
-              <Text type="secondary">{candidate.spacegroup_symbol ? <SpaceGroupSymbol symbol={candidate.spacegroup_symbol} /> : formatSpaceGroup(null, candidate.spacegroup_number)}</Text></Tooltip> : null}
-            <Tag>{SOURCE_LABEL[sourceKind(candidate.source)] || candidate.source}</Tag>
-            {strength ? <Tooltip title="Strong: ≥2 peaks matched, 0 strong lines absent. Possible: matched with few absent lines (single peak max Possible). Weak: partial overlap.">
-              <Tag color={strength.color}>{strength.label}</Tag>
-            </Tooltip> : null}
-            {isSlowCandidate(candidate) ? <Tooltip title={`${candidate.n_lines} reflections (slow refinement)`}>
-              <Tag color="orange">Slow</Tag>
-            </Tooltip> : null}
-          </Space>}
-          description={<Text type="secondary">
-            {`${candidate.matched?.length ?? 0}/${peaks.length} peak${peaks.length === 1 ? '' : 's'}`}
-            {candidate.n_strong ? `, ${candidate.strong_unobserved ?? 0} of ${candidate.n_strong} strong lines absent` : ''}
-          </Text>} />
-      </List.Item>;
-    }} />
+    <ul className="dara-cand-list">
+      {shown.map(candidate => {
+        // The same reference can be in both lists; only the row that was clicked shows its ticks.
+        const key = `${list}|${candidate.source}|${candidate.ref}`;
+        const previewing = previewRef === key;
+        const disabledReason = candidate.cif_available === false ? 'Local CIF unavailable.'
+          : busy ? 'Refinement already running.' : null;
+        const strength = strengthOf(candidate);
+        const existing = existingOf(candidate.ref);
+        const staged = stagedRefs.some(entry => entry.ref === candidate.ref);
+        const matchedCount = candidate.matched?.length ?? 0;
+        const peakText = `${matchedCount}/${peaks.length} peak${peaks.length === 1 ? '' : 's'}`;
+        const absentText = candidate.n_strong ? `, ${candidate.strong_unobserved ?? 0} of ${candidate.n_strong} strong lines absent` : '';
+        return <li key={`${candidate.source}|${candidate.ref}`} className={`dara-cand-row${previewing ? ' is-previewing' : ''}`}>
+          <div className="dara-cand-line1">
+            <span className="dara-cand-name">
+              <Tooltip title={candidate.ref} placement="topLeft">
+                <strong><ChemicalFormula formula={candidateFormula(candidate)} /></strong>
+              </Tooltip>
+              {candidate.spacegroup_symbol || candidate.spacegroup_number ? (
+                <Tooltip title={candidate.spacegroup_number ? `Space group No. ${candidate.spacegroup_number}` : null}>
+                  <span className="dara-cand-sg">
+                    {'('}{candidate.spacegroup_symbol ? <SpaceGroupSymbol symbol={candidate.spacegroup_symbol} /> : formatSpaceGroup(null, candidate.spacegroup_number)}{')'}
+                  </span>
+                </Tooltip>
+              ) : null}
+            </span>
+            <span className="dara-cand-meta">
+              <span className="dara-cand-src">{SOURCE_LABEL[sourceKind(candidate.source)] || candidate.source}</span>
+              {strength ? (
+                <Tooltip placement="topRight" title="Strong: ≥2 peaks matched, 0 strong lines absent. Possible: matched with few absent lines (single peak max Possible). Weak: partial overlap.">
+                  <Tag color={strength.color} className="dara-cand-pill">{SHORT_STRENGTH[strength.label] || strength.label}</Tag>
+                </Tooltip>
+              ) : null}
+              {isSlowCandidate(candidate) ? (
+                <Tooltip placement="topRight" title={`${candidate.n_lines} reflections (slow refinement)`}>
+                  <Tag color="orange" className="dara-cand-pill">Slow</Tag>
+                </Tooltip>
+              ) : null}
+            </span>
+          </div>
+          <div className="dara-cand-line2">
+            <span className="dara-cand-metrics" title={`${peakText}${absentText}`}>{`${peakText}${absentText}`}</span>
+            <span className="dara-cand-actions">
+              <Button size="small" className="dara-cand-ticks" aria-pressed={previewing} icon={<EyeOutlined aria-hidden="true" />}
+                disabled={!candidate.sticks?.length} aria-label={previewing ? 'Hide ticks' : 'Preview ticks'}
+                onClick={() => onPreview(previewing ? null : { key, sticks: candidate.sticks })}>
+                {previewing ? 'Hide' : 'Ticks'}
+              </Button>
+              {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} /> : <>
+                {onStage ? (
+                  <Tooltip placement="topRight" title={disabledReason || (staged ? 'Remove from staged phases' : 'Stage phase to refine several together')}>
+                    <span><Button size="small" className="dara-ws-toggle" aria-pressed={staged} disabled={Boolean(disabledReason)} onClick={() => onStage(candidate)}>
+                      {staged ? 'Staged' : 'Stage'}
+                    </Button></span>
+                  </Tooltip>
+                ) : null}
+                <Tooltip placement="topRight" title={disabledReason || 'Add and refine as a new version'}>
+                  <span><Button size="small" type="primary" disabled={Boolean(disabledReason)} onClick={() => onAdd(candidate)}>Add</Button></span>
+                </Tooltip>
+              </>}
+            </span>
+          </div>
+        </li>;
+      })}
+    </ul>
     {limit && candidates.length > limit ? <Button type="link" size="small" style={{ padding: 0 }} onClick={() => setExpanded(value => !value)}>
       {expanded ? 'Show fewer' : `+${candidates.length - limit} more`}
     </Button> : null}
@@ -225,7 +248,7 @@ export default function PeakCandidatesDrawer({
     <Typography.Title level={5} style={{ marginTop: 0 }}>{peaks?.length ? `Clicked peaks ${peakList(peaks)}` : 'Clicked peaks'}</Typography.Title>
     {peaks?.length
       ? <CandidateList list="clicked" search={clicked} peaks={peaks} limit={CANDIDATES_SHOWN} emptyText="No reference matched the selected peaks." {...listProps} />
-      : <Text type="secondary">Click peaks in the plot, or search one from the Peaks tab (Shift+click to multi-select).</Text>}
+      : <Text type="secondary">Click peaks in the plot, or search one from the Peaks tab (Ctrl+click to multi-select).</Text>}
   </div>;
 
   const stagedBar = stagedRefs.length > 0 ? (
@@ -239,16 +262,16 @@ export default function PeakCandidatesDrawer({
     </div>
   ) : null;
 
-  const elementsRow = <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginBottom: 12 }}>
-    <Text type="secondary" style={{ fontSize: 12, marginRight: 2 }}>Elements:</Text>
-    {baseElements.map(el => <Tag key={`base-${el}`} style={{ margin: 0 }}>{el}</Tag>)}
+  const elementsRow = <div className="dara-el-bar">
+    <span className="dara-el-label">Elements</span>
+    {baseElements.map(el => <span key={`base-${el}`} className="dara-el-pill">{el}</span>)}
     {extraElements.map(el => (
       <Tag key={`extra-${el}`} color="blue" closable style={{ margin: 0 }}
         onClose={event => { event.preventDefault(); setExtraElements(previous => previous.filter(item => item !== el)); }}>
         {`+${el}`}
       </Tag>
     ))}
-    <Button size="small" icon={<TableOutlined aria-hidden="true" />} onClick={() => setElementsOpen(true)}>
+    <Button size="small" className="dara-el-add" icon={<TableOutlined aria-hidden="true" />} onClick={() => setElementsOpen(true)}>
       {extraElements.length ? 'Edit' : '+ Elements'}
     </Button>
   </div>;
@@ -290,33 +313,46 @@ export default function PeakCandidatesDrawer({
       {diagnostics?.hints_pending ? <><Spin size="small" style={{ marginRight: 8 }} />Looking for suggestions…</> : 'No suggestions for this fit.'}
     </Text> : null}
     {hints.length ? <div aria-label="Trace phase hints" style={{ marginBottom: 12 }}>
-      <Text strong style={{ display: 'block', marginBottom: 4 }}>Trial-refined trace candidates</Text>
-      {hints.map(hint => {
-        const target = refSourceForHint(hint);
-        const existing = existingOf(hint.phase);
-        const key = `hint|${hint.phase}`;
-        const previewing = previewRef === key;
-        const staged = stagedRefs.some(entry => entry.ref === hint.phase);
-        return <div key={hint.phase} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-          <Text style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><FormulaText text={hintText(hint)} /></Text>
-          <Space size="small" style={{ flexShrink: 0 }}>
-            <Button size="small" loading={hintTicks[hint.phase] === 'loading'}
-              disabled={!onPreview || hintTicks[hint.phase] === 'none' || (!hint.sticks?.length && !hint.matched_peaks?.length)}
-              onClick={() => previewHint(hint, key)}>
-              {previewing ? 'Hide ticks' : 'Preview ticks'}
-            </Button>
-            {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} />
-              : <>
-                {onStage && target ? <Button size="small" disabled={busy} onClick={() => onStage({ ref: hint.phase, ...target })}>
-                  {staged ? 'Staged' : 'Stage'}
-                </Button> : null}
-                <Tooltip title={!target ? 'Local CIF unavailable.' : busy ? 'Refinement already running.' : 'Add and refine as a new version'}>
-                  <span><Button size="small" disabled={!target || busy || !onAddHint} onClick={() => onAddHint(hint, target)}>Add</Button></span>
-                </Tooltip>
-              </>}
-          </Space>
-        </div>;
-      })}
+      <Text strong style={{ display: 'block', marginBottom: 6 }}>Trial-refined trace candidates</Text>
+      <ul className="dara-cand-list">
+        {hints.map(hint => {
+          const target = refSourceForHint(hint);
+          const existing = existingOf(hint.phase);
+          const key = `hint|${hint.phase}`;
+          const previewing = previewRef === key;
+          const staged = stagedRefs.some(entry => entry.ref === hint.phase);
+          return <li key={hint.phase} className={`dara-cand-row${previewing ? ' is-previewing' : ''}`}>
+            <div className="dara-cand-line1">
+              <span className="dara-cand-name" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                <FormulaText text={hintText(hint)} />
+              </span>
+            </div>
+            <div className="dara-cand-line2">
+              <span className="dara-cand-metrics">Trial-refined trace match</span>
+              <span className="dara-cand-actions">
+                <Button size="small" className="dara-cand-ticks" aria-pressed={previewing} icon={<EyeOutlined aria-hidden="true" />}
+                  loading={hintTicks[hint.phase] === 'loading'}
+                  disabled={!onPreview || hintTicks[hint.phase] === 'none' || (!hint.sticks?.length && !hint.matched_peaks?.length)}
+                  aria-label={previewing ? 'Hide ticks' : 'Preview ticks'}
+                  onClick={() => previewHint(hint, key)}>
+                  {previewing ? 'Hide' : 'Ticks'}
+                </Button>
+                {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} /> : <>
+                  {onStage && target ? (
+                    <Button size="small" className="dara-ws-toggle" aria-pressed={staged} disabled={busy}
+                      onClick={() => onStage({ ref: hint.phase, ...target })}>
+                      {staged ? 'Staged' : 'Stage'}
+                    </Button>
+                  ) : null}
+                  <Tooltip placement="topRight" title={!target ? 'Local CIF unavailable.' : busy ? 'Refinement already running.' : 'Add and refine as a new version'}>
+                    <span><Button size="small" type="primary" disabled={!target || busy || !onAddHint} onClick={() => onAddHint(hint, target)}>Add</Button></span>
+                  </Tooltip>
+                </>}
+              </span>
+            </div>
+          </li>;
+        })}
+      </ul>
     </div> : null}
     {autoPeaks.length ? <div aria-label="Significant unexplained peaks" style={{ marginBottom: 16 }}>
       <Text strong style={{ display: 'block', marginBottom: 4 }}>{`Unexplained peaks (${peakList(autoPeaks)})`}</Text>

@@ -7,7 +7,7 @@ import {
 } from './plotNavigation.mjs';
 import { HIT_PX, addAnchor } from './backgroundAnchors.mjs';
 import { axisToIntensity } from './plotAnnotations.mjs';
-import { drawSnugOverbars } from './svgOverbars.mjs';
+import { alignLegendMarkers, drawSnugOverbars } from './svgOverbars.mjs';
 
 // The refinement view only renders scatter traces. Importing react-plotly.js
 // directly pulls every Plotly trace type (maps, 3-D, finance, etc.) into the
@@ -621,8 +621,185 @@ function attachAnnotating(gd, annotateRef) {
  * `onNavigate([lo, hi])` takes the 2θ window of a wheel step or pan move: the caller redraws with it
  * (without it the window is applied here by a relayout).
  */
+function attachRangeSelect(gd, modeRef, onSelectRef, onExclusionClickRef, excludedRef) {
+  let drag = null;
+  let overlay = null;
+  let badge = null;
+
+  const ensureOverlay = () => {
+    if (overlay && overlay.isConnected) return overlay;
+    const host = gd.parentElement || gd;
+    if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+    overlay = document.createElement('div');
+    overlay.style.cssText = 'position:absolute;pointer-events:none;background:rgba(181,72,42,0.16);border-left:1px solid #b5482a;border-right:1px solid #b5482a;z-index:20;display:none;';
+    badge = document.createElement('span');
+    badge.style.cssText = 'position:absolute;top:6px;left:50%;transform:translateX(-50%);background:#1c1f1d;color:#f7f8f5;font-size:12px;font-variant-numeric:tabular-nums;padding:2px 6px;border-radius:3px;white-space:nowrap;';
+    overlay.appendChild(badge);
+    host.appendChild(overlay);
+    return overlay;
+  };
+
+  const hideOverlay = () => {
+    if (overlay) overlay.style.display = 'none';
+  };
+
+  const mainPanel = (clientX, clientY) => {
+    const full = gd._fullLayout;
+    if (!full?.xaxis || !full?.yaxis) return null;
+    const rect = gd.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const { xaxis: xa, yaxis: ya } = full;
+    if (px < xa._offset || px > xa._offset + xa._length || py < ya._offset || py > ya._offset + ya._length) return null;
+    return { xa, ya, px, py };
+  };
+
+  const SNAP_PX = 8;
+  const clampPx = (px, xa) => {
+    const loPx = xa._offset;
+    const hiPx = xa._offset + xa._length;
+    const clamped = Math.min(hiPx, Math.max(loPx, px));
+    if (clamped - loPx <= SNAP_PX) return loPx;
+    if (hiPx - clamped <= SNAP_PX) return hiPx;
+    return clamped;
+  };
+
+  const updateOverlay = (x0, x1) => {
+    const { xa, ya } = drag;
+    const loPx = xa._offset;
+    const hiPx = xa._offset + xa._length;
+    const left = Math.max(loPx, Math.min(x0, x1));
+    const right = Math.min(hiPx, Math.max(x0, x1));
+    const el = ensureOverlay();
+    const gdRect = gd.getBoundingClientRect();
+    const hostRect = (gd.parentElement || gd).getBoundingClientRect();
+    const offsetLeft = gdRect.left - hostRect.left;
+    const offsetTop = gdRect.top - hostRect.top;
+    el.style.left = `${offsetLeft + left}px`;
+    el.style.top = `${offsetTop + ya._offset}px`;
+    el.style.width = `${Math.max(1, right - left)}px`;
+    el.style.height = `${ya._length}px`;
+    el.style.display = 'block';
+    const lo = Number(xa.p2l(left - loPx));
+    const hi = Number(xa.p2l(right - loPx));
+    if (badge && Number.isFinite(lo) && Number.isFinite(hi)) {
+      const a = Math.min(lo, hi);
+      const b = Math.max(lo, hi);
+      const touchLeft = left <= loPx + 1;
+      const touchRight = right >= hiPx - 1;
+      if (touchLeft && !touchRight) badge.textContent = `Cut start → ${b.toFixed(2)}°`;
+      else if (touchRight && !touchLeft) badge.textContent = `Cut end → ${a.toFixed(2)}°`;
+      else badge.textContent = `Exclude ${a.toFixed(2)}–${b.toFixed(2)}°`;
+
+      // Clamp badge inside plot horizontal borders so edge cuts never clip the label.
+      const center = (left + right) / 2;
+      const halfW = Math.min(90, Math.max(48, (badge.offsetWidth || 120) / 2));
+      if (center - halfW < loPx + 4) {
+        badge.style.left = '4px';
+        badge.style.right = 'auto';
+        badge.style.transform = 'none';
+      } else if (center + halfW > hiPx - 4) {
+        badge.style.left = 'auto';
+        badge.style.right = '4px';
+        badge.style.transform = 'none';
+      } else {
+        badge.style.left = '50%';
+        badge.style.right = 'auto';
+        badge.style.transform = 'translateX(-50%)';
+      }
+    }
+  };
+
+  const onMove = event => {
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = gd.getBoundingClientRect();
+    const px = clampPx(event.clientX - rect.left, drag.xa);
+    drag.curX = px;
+    if (Math.abs(px - drag.startX) >= CLICK_SLOP_PX) drag.moved = true;
+    updateOverlay(drag.startX, px);
+  };
+
+  const onUp = event => {
+    if (!drag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('mouseup', onUp, true);
+    const { xa, startX, curX, moved } = drag;
+    drag = null;
+    hideOverlay();
+    if (!moved) {
+      const clickX = Number(xa.p2l(startX - xa._offset));
+      const list = excludedRef.current || [];
+      const hitIdx = list.findIndex(item => Array.isArray(item) && clickX >= Number(item[0]) && clickX <= Number(item[1]));
+      if (hitIdx >= 0) onExclusionClickRef.current?.(hitIdx);
+      return;
+    }
+    const a = Number(xa.p2l(startX - xa._offset));
+    const b = Number(xa.p2l(curX - xa._offset));
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      const lo = Number(Math.min(a, b).toFixed(2));
+      const hi = Number(Math.max(a, b).toFixed(2));
+      if (hi - lo >= 0.05) onSelectRef.current?.([lo, hi]);
+    }
+  };
+
+  const onDown = event => {
+    if (modeRef.current !== 'exclude' || event.button !== 0 || event.shiftKey) return;
+    const hit = mainPanel(event.clientX, event.clientY);
+    if (!hit) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = clampPx(hit.px, hit.xa);
+    drag = { xa: hit.xa, ya: hit.ya, startX, curX: startX, moved: false };
+    updateOverlay(startX, startX);
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+  };
+
+  const onHover = event => {
+    const layer = gd.querySelector('.nsewdrag');
+    if (!layer || drag) return;
+    if (modeRef.current === 'exclude') {
+      const hit = mainPanel(event.clientX, event.clientY);
+      if (hit) {
+        const hoverX = Number(hit.xa.p2l(hit.px - hit.xa._offset));
+        const list = excludedRef.current || [];
+        const onBand = list.some(item => Array.isArray(item) && hoverX >= Number(item[0]) && hoverX <= Number(item[1]));
+        if (onBand) {
+          layer.style.cursor = 'pointer';
+          layer.setAttribute('title', 'Click to remove exclusion');
+        } else {
+          layer.style.cursor = 'col-resize';
+          layer.removeAttribute('title');
+        }
+        return;
+      }
+    }
+    if (layer.style.cursor === 'col-resize' || layer.style.cursor === 'pointer') {
+      layer.style.cursor = '';
+      if (layer.getAttribute('title') === 'Click to remove exclusion') layer.removeAttribute('title');
+    }
+  };
+
+  gd.addEventListener('mousedown', onDown, true);
+  gd.addEventListener('mousemove', onHover);
+  return () => {
+    drag = null;
+    hideOverlay();
+    overlay?.remove();
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('mouseup', onUp, true);
+    gd.removeEventListener('mousedown', onDown, true);
+    gd.removeEventListener('mousemove', onHover);
+  };
+}
+
 export default function RefinementPlotly({
-  onInitialized, onClick, onRelayout, xBounds = null, anchorEdit = null, annotate = null, wheelNeedsCtrl = false, onCursor = null, onNavigate = null, layout, ...props
+  onInitialized, onClick, onRelayout, xBounds = null, anchorEdit = null, annotate = null, wheelNeedsCtrl = false, onCursor = null, onNavigate = null,
+  rangeSelectMode = null, onRangeSelect = null, onExclusionClick = null, excludedRanges = null, layout, ...props
 }) {
   const detach = React.useRef(null);
   const graph = React.useRef(null);
@@ -642,6 +819,14 @@ export default function RefinementPlotly({
   editRef.current = anchorEdit;
   const annotateRef = React.useRef(annotate);
   annotateRef.current = annotate;
+  const rangeModeRef = React.useRef(rangeSelectMode);
+  rangeModeRef.current = rangeSelectMode;
+  const onRangeSelectRef = React.useRef(onRangeSelect);
+  onRangeSelectRef.current = onRangeSelect;
+  const onExclusionClickRef = React.useRef(onExclusionClick);
+  onExclusionClickRef.current = onExclusionClick;
+  const excludedRef = React.useRef(excludedRanges);
+  excludedRef.current = excludedRanges;
   const safeLayout = React.useMemo(() => cloneLayoutAxes(layout), [layout]);
   const uiRevision = layout?.uirevision;
   const xRangeProp = layout?.xaxis?.range;
@@ -683,7 +868,11 @@ export default function RefinementPlotly({
     const detachCursor = attachCursor(gd, cursorRef);
     const detachEditing = attachAnchorEditing(gd, editRef);
     const detachAnnotating = attachAnnotating(gd, annotateRef);
-    const onAfterPlot = () => drawSnugOverbars(gd);
+    const detachRangeSelect = attachRangeSelect(gd, rangeModeRef, onRangeSelectRef, onExclusionClickRef, excludedRef);
+    const onAfterPlot = () => {
+      drawSnugOverbars(gd);
+      alignLegendMarkers(gd);
+    };
     gd.on?.('plotly_afterplot', onAfterPlot);
     onAfterPlot();
     // Keep Plotly fitted to its parent on container resizes (drawer toggle, tab switch, narrow screens), and
@@ -713,7 +902,7 @@ export default function RefinementPlotly({
       if (raf !== null) window.cancelAnimationFrame(raf);
       observer?.disconnect();
       gd.removeListener?.('plotly_afterplot', onAfterPlot);
-      detachNavigation(); detachCursor(); detachEditing(); detachAnnotating();
+      detachNavigation(); detachCursor(); detachEditing(); detachAnnotating(); detachRangeSelect();
     };
     if (onInitialized) onInitialized(figure, gd);
   }} />;

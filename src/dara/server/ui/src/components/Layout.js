@@ -163,18 +163,28 @@ const skipToContent = event => {
 function Header({ current }) {
   return (
     <HeaderAntd>
-      <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between' }}>
+      <div className='dara-header-inner'>
         <a className='dara-skip-link' href='#main' onClick={skipToContent}>Skip to content</a>
-        <GuardedLink className='page-title' to='/' aria-label='DARA, new analysis'>
-          {/* Mark: a reference stick pattern on its baseline, the line list every phase card carries. */}
-          <svg className='page-title-mark' viewBox='0 0 24 24' width='22' height='22' aria-hidden='true'>
-            <path d='M5 19V12M9 19V5M13 19V14M17 19V8M21 19V15' fill='none' stroke='var(--dara-shell-mark)' strokeWidth='2' strokeLinecap='square' />
-            <path d='M2 21H23' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='square' />
+        <GuardedLink className='page-title' to='/' aria-label='AUTRIX, new analysis'>
+          {/* Mark: crisp XRD diffraction sticks layered over two interlocking translucent gears. */}
+          <svg className='page-title-mark' viewBox='0 0 28 28' width='28' height='28' shapeRendering='geometricPrecision' aria-hidden='true'>
+            <g fill='#e8f3ee' fillOpacity='0.28' fillRule='evenodd'>
+              <path d='M16.07,13.60L17.80,14.74L17.48,15.76L15.37,15.80L14.98,16.40L13.99,17.43L14.40,19.46L13.45,19.96L11.93,18.49L11.23,18.64L9.80,18.67L8.66,20.40L7.64,20.08L7.60,17.97L7.00,17.58L5.97,16.59L3.94,17.00L3.44,16.05L4.91,14.53L4.76,13.83L4.73,12.40L3.00,11.26L3.32,10.24L5.43,10.20L5.82,9.60L6.81,8.57L6.40,6.54L7.35,6.04L8.87,7.51L9.57,7.36L11.00,7.33L12.14,5.60L13.16,5.92L13.20,8.03L13.80,8.42L14.83,9.41L16.86,9.00L17.36,9.95L15.89,11.47L16.04,12.17ZM12.95,13.00A2.55,2.55 0 1,0 7.85,13.00A2.55,2.55 0 1,0 12.95,13.00Z' />
+              <path d='M23.53,9.59L24.44,10.87L23.87,11.64L22.32,11.16L21.79,11.49L20.61,11.86L19.96,13.30L19.00,13.18L18.64,11.60L18.10,11.31L17.18,10.48L15.61,10.63L15.24,9.74L16.43,8.64L16.40,8.02L16.67,6.81L15.76,5.53L16.33,4.76L17.88,5.24L18.41,4.91L19.59,4.54L20.24,3.10L21.20,3.22L21.56,4.80L22.10,5.09L23.02,5.92L24.59,5.77L24.96,6.66L23.77,7.76L23.80,8.38ZM21.65,8.20A1.55,1.55 0 1,0 18.55,8.20A1.55,1.55 0 1,0 21.65,8.20Z' />
+            </g>
+            <path
+              d='M5.5 21.8V14.5M10.2 21.8V5.5M14.8 21.8V15.8M19.4 21.8V9.2M23.5 21.8V16.8'
+              fill='none'
+              stroke='var(--dara-brass-bg)'
+              strokeWidth='2.15'
+              strokeLinecap='square'
+            />
+            <path d='M2.5 23.8H25.5' fill='none' stroke='currentColor' strokeWidth='1.65' strokeLinecap='square' />
           </svg>
-          <span className='page-title-text'>DARA</span>
-          <span className='page-title-sub'>XRD phase analysis</span>
+          <span className='page-title-text'>AUTRIX</span>
+          <span className='page-title-sub'>Automated Rietveld &amp; Identification for XRD</span>
         </GuardedLink>
-        <nav aria-label='Main'><HeaderMenu current={current}></HeaderMenu></nav>
+        <HeaderMenu current={current} />
       </div>
     </HeaderAntd>
   )
@@ -203,76 +213,187 @@ const LayoutContainer = styled(LayoutAntd)`
   min-height: 100vh;
 
   .ant-layout-header {
-    padding: 0 clamp(16px, 2vw, 48px);
-    height: 48px;
-    line-height: 48px;
+    padding: 0 clamp(16px, 2vw, 36px);
+    height: 54px;
+    line-height: 54px;
     background: var(--dara-shell);
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.16);
   }
 
-  .ant-layout-header .ant-menu-horizontal {
-    line-height: 48px;
+  .dara-header-inner {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+    height: 54px;
+  }
+
+  .dara-header-dock {
+    justify-self: center;
+    display: flex;
+    align-items: center;
+    height: 54px;
+  }
+
+  .dara-header-utils {
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    height: 54px;
+  }
+
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    line-height: 36px;
+    border-bottom: none;
     background: transparent;
-    color: var(--dara-shell-text-dim);
   }
 
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item a,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu .ant-menu-submenu-title {
-    color: var(--dara-shell-text-dim);
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    line-height: 36px;
+    padding: 0 18px;
+    border-radius: 8px;
+    margin: 0 !important;
+    top: 0;
+    transition: background-color 0.14s ease, color 0.14s ease;
   }
 
-  /* Hovered, focused, open and selected items: shell text and the ochre mark, never antd's blue. */
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item:hover a,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item:has(:focus-visible) a,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item-selected a,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:hover .ant-menu-submenu-title,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:has(:focus-visible) .ant-menu-submenu-title,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-open .ant-menu-submenu-title,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-selected .ant-menu-submenu-title {
-    color: var(--dara-shell-text);
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item a {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(247, 248, 245, 0.78);
+    white-space: nowrap;
   }
 
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update:focus-visible .dara-update-tag {
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item:hover,
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item:has(:focus-visible) {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item:hover a,
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item:has(:focus-visible) a {
+    color: #ffffff;
+  }
+
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item-selected {
+    background: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  }
+
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item-selected a {
+    color: #ffffff;
+  }
+
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item::after {
+    left: 18px;
+    right: 18px;
+    bottom: 0;
+    border-bottom-width: 2.5px;
+    border-bottom-color: transparent !important;
+    border-radius: 2px;
+  }
+
+  .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item-selected::after {
+    border-bottom-color: var(--dara-brass-bg) !important;
+  }
+
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 34px;
+    border-bottom: none;
+    background: transparent;
+  }
+
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal > .ant-menu-item,
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal > .ant-menu-submenu {
+    margin: 0 !important;
+    top: 0;
+    padding: 0 !important;
+  }
+
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal > .ant-menu-item::after,
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal > .ant-menu-submenu::after {
+    border-bottom-color: transparent !important;
+  }
+
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal > .ant-menu-item.dara-nav-update:focus-visible .dara-update-tag {
     color: var(--dara-shell-text);
     border-color: var(--dara-shell-text);
   }
 
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu::after {
-    border-bottom-width: 3px;
+  .ant-layout-header .dara-nav-utils.ant-menu-horizontal > .ant-menu-submenu.dara-nav-help {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    line-height: 1;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
-  /* rc-menu keeps an item "active" after the focus has left it: that alone draws no mark. */
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item-active::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-active::after {
-    border-bottom-color: transparent;
+  .ant-layout-header .dara-nav-help > .ant-menu-submenu-title {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    line-height: 1 !important;
+    padding: 0 !important;
+    margin: 0;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: rgba(247, 248, 245, 0.86);
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
 
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item-selected::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item:hover::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item:has(:focus-visible)::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:hover::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu:has(:focus-visible)::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-open::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu-selected::after {
-    border-bottom-color: var(--dara-shell-mark);
+  .ant-layout-header .dara-nav-help > .ant-menu-submenu-title .ant-menu-title-content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    line-height: 1;
   }
 
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update:hover::after,
-  .ant-layout-header .ant-menu-horizontal > .ant-menu-item.dara-nav-update.ant-menu-item-selected::after {
-    border-bottom-color: transparent;
+  .ant-layout-header .dara-nav-help:hover > .ant-menu-submenu-title,
+  .ant-layout-header .dara-nav-help.ant-menu-submenu-open > .ant-menu-submenu-title,
+  .ant-layout-header .dara-nav-help:has(:focus-visible) > .ant-menu-submenu-title {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
   }
 
   .dara-nav-help-title {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    line-height: 1;
+  }
+
+  .dara-nav-help-title svg {
+    display: block;
   }
 
   .page-title {
+    justify-self: start;
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    height: 48px;
+    height: 54px;
+    min-width: 0;
     color: var(--dara-shell-text);
   }
 
@@ -284,18 +405,21 @@ const LayoutContainer = styled(LayoutAntd)`
     font-size: 17px;
     font-weight: 700;
     line-height: 1;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.12em;
+    flex: none;
   }
 
   /* Descriptor set off by a hairline, in the shell's own dim tint. */
   .page-title-sub {
     padding-left: 12px;
-    border-left: 1px solid rgba(247, 248, 245, 0.28);
-    font-size: var(--dara-font-12);
-    line-height: 16px;
-    letter-spacing: 0.02em;
+    border-left: 1px solid rgba(247, 248, 245, 0.26);
+    font-size: 11.5px;
+    line-height: 15px;
+    letter-spacing: 0.015em;
     color: var(--dara-shell-text-dim);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .page-title:hover {
@@ -363,18 +487,30 @@ const LayoutContainer = styled(LayoutAntd)`
     }
   }
 
-  @media (max-width: 568px) {
+  @media (max-width: 1280px) {
+    .dara-header-inner {
+      grid-template-columns: auto 1fr auto;
+    }
+  }
+
+  @media (max-width: 980px) {
     .page-title-sub {
       display: none;
     }
+  }
 
+  @media (max-width: 568px) {
     .page-title {
-      margin-right: 8px;
+      margin-right: 4px;
     }
 
-    .ant-layout-header .ant-menu-horizontal > .ant-menu-item,
-    .ant-layout-header .ant-menu-horizontal > .ant-menu-submenu {
-      padding: 0 8px;
+    .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item {
+      padding: 0 10px;
+    }
+
+    .ant-layout-header .dara-nav-dock.ant-menu-horizontal > .ant-menu-item a {
+      font-size: 13px;
+      gap: 5px;
     }
   }
 `;
@@ -504,10 +640,10 @@ function Layout({ children, hasSider, title, current }) {
         <Helmet htmlAttributes={{ lang: 'en' }}>
           <meta charSet="utf-8" />
           <meta httpEquiv="X-UA-Compatible" content="chrome=1" />
-          {/* Short: the desktop window title shows the start ("Results | DARA", "Task 41 | DARA"). */}
-          <title>{title ? `${title} | DARA` : 'DARA | XRD phase analysis'}</title>
+          {/* Short: the desktop window title shows the start ("Results | AUTRIX", "Task 41 | AUTRIX"). */}
+          <title>{title ? `${title} | AUTRIX` : 'AUTRIX | Automated Rietveld & Identification for XRD'}</title>
           <link rel="icon" href={favicon} />
-          <meta name="keywords" content="DARA, XRD, Rietveld refinement, phase identification" />
+          <meta name="keywords" content="AUTRIX, XRD, Rietveld refinement, phase identification" />
           <meta name="subject" content="XRD phase identification and Rietveld refinement" />
         </Helmet>
 

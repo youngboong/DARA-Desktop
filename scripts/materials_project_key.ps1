@@ -11,7 +11,7 @@ function Show-MaterialsProjectKeyDialog {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = "DARA - Materials Project API key"
+    $form.Text = "AUTRIX - Materials Project API key"
     $form.ClientSize = New-Object System.Drawing.Size(530, 225)
     $form.StartPosition = "CenterScreen"
     $form.FormBorderStyle = "FixedDialog"
@@ -19,7 +19,7 @@ function Show-MaterialsProjectKeyDialog {
     $form.MinimizeBox = $false
 
     $label = New-Object System.Windows.Forms.Label
-    $label.Text = "Paste your Materials Project API key (optional).`nSaved for your Windows account and used automatically next time.`nSkip to use DARA without Materials Project."
+    $label.Text = "Paste your Materials Project API key (optional).`nSaved for your Windows account and used automatically next time.`nSkip to use AUTRIX without Materials Project."
     $label.SetBounds(20, 15, 490, 65)
     $form.Controls.Add($label)
 
@@ -81,9 +81,11 @@ function Initialize-MaterialsProjectKey {
         return $false
     }
 
-    $settingsDir = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "DARA"
+    $settingsDir = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "AUTRIX"
+    $legacyDir = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "DARA"
     $skipMarker = Join-Path $settingsDir "mp-api-setup-skipped"
-    if (-not $Force -and (Test-Path -LiteralPath $skipMarker)) { return $false }
+    $legacySkipMarker = Join-Path $legacyDir "mp-api-setup-skipped"
+    if (-not $Force -and ((Test-Path -LiteralPath $skipMarker) -or (Test-Path -LiteralPath $legacySkipMarker))) { return $false }
 
     $enteredKey = Show-MaterialsProjectKeyDialog
     if (-not [string]::IsNullOrWhiteSpace($enteredKey)) {

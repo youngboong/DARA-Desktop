@@ -1,7 +1,8 @@
 import React from 'react';
 import Loadable from 'react-loadable';
 import { Alert, Button, Modal, Radio, Select, Space, Spin, Table, Tag, Tooltip } from 'antd';
-import { InfoCircleOutlined, SwapOutlined } from '@ant-design/icons';
+import { SwapOutlined } from '@ant-design/icons';
+import { CrispInfoIcon } from './CrispIcons';
 import { FormulaText } from './ChemicalFormula';
 import usePlotView, { NAVIGATION_CONFIG, NAVIGATION_DRAGMODE, NAVIGATION_HELP } from './usePlotView';
 import { addDSpacingHover, viewChangeFromRelayout } from './plotNavigation.mjs';
@@ -202,7 +203,7 @@ export default function FitCompare({ taskId, a, b, open, onClose, onAdoptB, adop
               {`${Number(region.two_theta).toFixed(3)}°`}</Button>)}
           </> : null}
           <Button size="small" onClick={resetView}>Reset zoom</Button>
-          <Tooltip trigger={['hover', 'focus']} title={NAVIGATION_HELP}><InfoCircleOutlined tabIndex={0} aria-label="Plot navigation help" style={{ color: 'var(--dara-text-hint)' }} /></Tooltip>
+          <Tooltip trigger={['hover', 'focus']} title={NAVIGATION_HELP}><CrispInfoIcon tabIndex={0} aria-label="Plot navigation help" style={{ color: 'var(--dara-text-hint)' }} /></Tooltip>
         </Space>
       </div>
       <div className="dara-compare-plot">

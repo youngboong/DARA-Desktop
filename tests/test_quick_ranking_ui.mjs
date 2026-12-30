@@ -233,10 +233,10 @@ assert.equal(pollDelay(10), 200);
 // a failure in one sentence: what could not be done and what to do (never [object Object], Failed to fetch, a bare HTTP code or reason phrase)
 assert.equal(statusFailureText(0, undefined, 'The residual'), NO_ANSWER);
 assert.equal(statusFailureText(404, 'Unknown or expired search-match; start it again.', 'The residual'), EXPIRED);
-assert.equal(statusFailureText(500, undefined, 'The residual'), 'The residual failed on the server. Try again; if it fails again, restart DARA.');
-assert.equal(statusFailureText(500, { code: 7 }, 'The residual'), 'The residual failed on the server. Try again; if it fails again, restart DARA.');
-assert.equal(statusFailureText(500, 'Internal Server Error', 'The search-match'), 'The search-match failed on the server. Try again; if it fails again, restart DARA.');
-assert.equal(statusFailureText(502, 'Bad Gateway', 'The search-match'), 'The search-match failed on the server. Try again; if it fails again, restart DARA.');
+assert.equal(statusFailureText(500, undefined, 'The residual'), 'The residual failed on the server. Try again; if it fails again, restart AUTRIX.');
+assert.equal(statusFailureText(500, { code: 7 }, 'The residual'), 'The residual failed on the server. Try again; if it fails again, restart AUTRIX.');
+assert.equal(statusFailureText(500, 'Internal Server Error', 'The search-match'), 'The search-match failed on the server. Try again; if it fails again, restart AUTRIX.');
+assert.equal(statusFailureText(502, 'Bad Gateway', 'The search-match'), 'The search-match failed on the server. Try again; if it fails again, restart AUTRIX.');
 assert.equal(statusFailureText(400, { message: 'CuO contains Cu: add it to the elements.' }, 'The search-match'), 'CuO contains Cu: add it to the elements.');
 assert.equal(statusFailureText(422, [{ loc: ['body', 'selected'], msg: 'List should have at most 12 items' }], 'The residual'),
   'The residual was refused (selected: List should have at most 12 items).');
@@ -260,7 +260,7 @@ assert.deepEqual(explainedRows({}), []);
 // a selected phase a new ranking could not bring back is named
 assert.deepEqual(notRestoredText([{ source: 'cod:1514113', formula: 'MnO2', reason: 'missing' }]),
   ['Not restored: MnO2 (COD 1514113) is not among the structures on this computer.']);
-assert.deepEqual(notRestoredText([{ source: 'cod:1', formula: null, reason: 'failed' }]), ['Not restored: COD 1. The DARA server did not answer; use Run again.']);
+assert.deepEqual(notRestoredText([{ source: 'cod:1', formula: null, reason: 'failed' }]), ['Not restored: COD 1. The AUTRIX server did not answer; use Run again.']);
 assert.deepEqual(notRestoredText(), []);
 // the analysed range: what lies outside it is shaded and a click there says so
 const analysed = analysedRange([['two_theta_min', '25'], ['two_theta_max', '70'], ['excluded_ranges', '[[44, 42]]']]);

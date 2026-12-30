@@ -10,7 +10,7 @@ function NoFoundPage() {
     <Layout hasSider={false} title="Page not found">
       <div className="dara-empty" role="alert">
         <h1>Page not found</h1>
-        {path ? <p><code>{path}</code> does not exist in DARA.</p> : null}
+        {path ? <p><code>{path}</code> does not exist in AUTRIX.</p> : null}
         <div className="dara-empty-actions">
           <Button type="primary" href="/results/">Results</Button>
           <Button href="/">New analysis</Button>

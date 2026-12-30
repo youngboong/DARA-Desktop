@@ -133,7 +133,7 @@ def test_headings_present_in_order(plain):
     client, _, _ = plain
     html = client.get("/api/task/9/report?best=true").text
     assert re.search(r'<h1>XRD phase analysis — <span class="fn">Sample\.xy</span></h1>', html)
-    assert re.search(r"Task 9, \d{4}-\d{2}-\d{2}, DARA ", html)
+    assert re.search(r"Task 9, \d{4}-\d{2}-\d{2}, AUTRIX ", html)
     # numbered section headings; the notes section is omitted without notes
     assert _headings(html, 2) == [
         "1. Summary", "2. Experimental and methods", "3. Results", "4. Assessment",
@@ -155,7 +155,7 @@ def test_methods_paragraph_and_references(plain):
     client, _, _ = plain
     html = client.get("/api/task/9/report?best=true").text
     methods = html.split("<h2>2. Experimental and methods</h2>")[1].split("<table")[0]
-    for token in ("BGMN 4.2.23", "DARA", "Aeris-fds-Pixcel1d-Medipix3", "λ = 1.540598 Å", "Cu Kα"):
+    for token in ("BGMN 4.2.23", "AUTRIX", "DARA", "Aeris-fds-Pixcel1d-Medipix3", "λ = 1.540598 Å", "Cu Kα"):
         assert token in methods
     assert "zero-point error was fixed at zero" in methods
     # plain words: the methods name the program (BGMN), not its variables (T22)

@@ -48,7 +48,7 @@ test('no user in the address means the remembered user; an empty one means all u
 test('one select says whose tasks are listed; old links keep their meaning', () => {
   const mine = parseResultsView('', 'ann');
   const options = whoseOptions(['Ann', 'bob', 'Carol'], 'ann', mine);
-  assert.deepEqual(options.map(item => item.text), ['Mine (ann)', 'All users', 'bob', 'Carol']);
+  assert.deepEqual(options.map(item => item.text), ['ann', 'All users', 'bob', 'Carol']);
   assert.equal(whoseValue(mine, 'ann'), 'mine');
   assert.equal(whoseValue(parseResultsView('?user=', 'ann'), 'ann'), 'all');
   // A user of the list is matched as the whole name, like Mine: the count beside the name is the list's total.
@@ -403,7 +403,7 @@ test('a failed load, delete or export says what failed and what to do, never a s
   for (const response of [answer(500), answer(502, { detail: [{ msg: 'field required' }] })]) {
     assert.equal((await responseError(response, fallback)).message, fallback);
   }
-  assert.match(errorText(new TypeError('Failed to fetch')), /^The DARA server did not answer\./);
+  assert.match(errorText(new TypeError('Failed to fetch')), /^The AUTRIX server did not answer\./);
   assert.equal(errorText(new Error('Request failed (HTTP 500).')), 'The server reported an error. Try again.');
   assert.equal(errorText(new Error('Task not found')), 'Task not found');
 });

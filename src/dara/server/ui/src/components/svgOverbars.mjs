@@ -92,3 +92,48 @@ export function drawSnugOverbars(gd) {
     if (tspan.style) tspan.style.textDecoration = 'none';
   });
 }
+
+function parseTranslate(tf) {
+  const m = /translate\(\s*([+-]?[\d.eE+-]+)(?:[\s,]+([+-]?[\d.eE+-]+))?\s*\)/.exec(String(tf || ''));
+  if (!m) return [0, 0];
+  const tx = parseFloat(m[1]);
+  const ty = m[2] === undefined ? 0 : parseFloat(m[2]);
+  return [Number.isFinite(tx) ? tx : 0, Number.isFinite(ty) ? ty : 0];
+}
+
+/**
+ * Vertically centers marker-only Plotly legend symbols (such as unexplained/mismatch triangles)
+ * against their text labels. Line+marker traces are untouched. Idempotent across redraws.
+ */
+export function alignLegendMarkers(gd) {
+  if (!gd?.querySelectorAll) return;
+  const rows = gd.querySelectorAll('g.legend g.traces');
+  rows.forEach(row => {
+    if (row.querySelector?.('g.legendlines path.js-line')) return;
+    const text = row.querySelector?.('text.legendtext');
+    const pt = row.querySelector?.('g.legendpoints path.scatterpts');
+    if (!text || !pt) return;
+    if (typeof text.getBBox !== 'function' || typeof pt.getBBox !== 'function') return;
+    let tb;
+    let pb;
+    try {
+      tb = text.getBBox();
+      pb = pt.getBBox();
+    } catch {
+      return;
+    }
+    if (!Number.isFinite(tb?.y) || !Number.isFinite(tb?.height) || tb.height <= 0) return;
+    if (!Number.isFinite(pb?.y) || !Number.isFinite(pb?.height) || pb.height <= 0) return;
+    let baseTf = pt.getAttribute('data-dara-base-tf');
+    if (baseTf === null) {
+      baseTf = pt.getAttribute('transform') || '';
+      pt.setAttribute('data-dara-base-tf', baseTf);
+    }
+    const [tx, ty] = parseTranslate(baseTf);
+    const textMid = tb.y + tb.height * 0.46;
+    const ptMid = ty + pb.y + pb.height * 0.5;
+    const dy = textMid - ptMid;
+    if (!Number.isFinite(dy) || Math.abs(dy) <= 0.25 || Math.abs(dy) >= 12) return;
+    pt.setAttribute('transform', `translate(${tx},${(ty + dy).toFixed(2)})`);
+  });
+}

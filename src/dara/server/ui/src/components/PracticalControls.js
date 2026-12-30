@@ -1,8 +1,9 @@
 import React from 'react';
-import { runAfterSuccess } from './submitHelpers.mjs';
+import { normalizeNewControls, runAfterSuccess } from './submitHelpers.mjs';
 import { stateLabel } from './resultsList.mjs';
 import { Alert, Button, Checkbox, Form, Input, InputNumber, message, Modal, Progress, Radio, Select, Space, Tag, Tooltip } from 'antd';
-import { QuestionCircleOutlined, UploadOutlined } from '@ant-design/icons';
+import { UploadOutlined } from '@ant-design/icons';
+import { CrispQuestionIcon } from './CrispIcons';
 import { API } from './QuickRefineProgress';
 import { HelpButton } from './ConfidenceViews';
 import { errorText } from './exportTable';
@@ -19,125 +20,52 @@ export const DEFAULT_CONTROLS = { lattice: 'inherit', lattice_percent: 2, orient
 // "Keep": the settings saved with the task or fit, else the defaults of src/dara/refinement_controls.py
 // (lattice refined within bounds, spherical harmonics order 4, K1, K2 and B1 refined).
 
-export function RefinementControlsEditor({ value = DEFAULT_CONTROLS, onChange, bare = false }) {
+export function RefinementControlsEditor({ value = DEFAULT_CONTROLS, onChange, bare = false, hasSaved = false }) {
   const update = patch => onChange({ ...value, ...patch });
   // ``bare``: no frame, selects fill a responsive grid (used inside a card of the submit form).
   const width = fallback => (bare ? '100%' : fallback);
   const Fields = bare ? 'div' : Space;
   const fieldsProps = bare ? { className: 'dara-field-row' } : { wrap: true, align: 'start' };
-  // A new analysis (the submit form) has no saved setting yet: name what each default does in plain words.
-  const keepLattice = bare ? 'Default (refine within limits)' : 'Keep the saved setting';
-  const keepOrientation = bare ? 'Default (harmonics, order 4)' : 'Keep the saved setting';
-  const keepPeakWidth = bare ? 'Default (refine size and strain)' : 'Keep the saved setting';
+  const showKeep = !bare || hasSaved;
+  const shown = showKeep ? value : normalizeNewControls(value);
+  const latticeOptions = showKeep
+    ? [{ value: 'inherit', label: 'Keep the saved setting' }, { value: 'fixed', label: 'Fixed to reference CIF' }, { value: 'refine', label: 'Refine within bounds' }]
+    : [{ value: 'inherit', label: 'Default (±2 %)' }, { value: 'fixed', label: 'Fixed to reference CIF' }, { value: 'refine', label: 'Custom bounds (±%)' }];
+  const orientationOptions = showKeep
+    ? [{ value: 'inherit', label: 'Keep the saved setting' }, { value: 'isotropic', label: 'None (random powder)' }, { value: 'SPHAR2', label: 'Spherical harmonics, order 2' }, { value: 'SPHAR4', label: 'Spherical harmonics, order 4' }]
+    : [{ value: 'inherit', label: 'Spherical harmonics, order 4 (default)' }, { value: 'SPHAR2', label: 'Spherical harmonics, order 2' }, { value: 'isotropic', label: 'None (random powder)' }];
+  const peakWidthOptions = showKeep
+    ? [{ value: 'inherit', label: 'Keep the saved setting' }, { value: 'refine', label: 'Refine size and strain' }, { value: 'instrument_only', label: 'Instrument only' }]
+    : [{ value: 'inherit', label: 'Refine size and strain (default)' }, { value: 'instrument_only', label: 'Instrument only' }];
   return <section aria-label="Final refinement controls" style={bare ? undefined : { padding: 12, border: '1px solid var(--dara-border)', borderRadius: 'var(--dara-radius)', marginBottom: 16 }}>
     {bare ? <div className="dara-subhead">Final refinement controls</div> : <h4>Final refinement controls</h4>}
     <Fields {...fieldsProps}>
       <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span>Lattice tolerance</span>
-        <Select aria-label="Lattice tolerance" value={value.lattice} style={{ width: width(200) }} onChange={lattice => update({ lattice })}
-          options={[{value:'inherit',label:keepLattice}, {value:'fixed',label:'Fixed to reference CIF'}, {value:'refine',label:'Refine within bounds'}]} />
+        <Select aria-label="Lattice tolerance" value={shown.lattice} style={{ width: width(200) }} onChange={lattice => update({ lattice })}
+          options={latticeOptions} />
       </label>
-      {value.lattice === 'refine' ? (
+      {shown.lattice === 'refine' ? (
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span>Allowed lattice change (±%)</span>
-          <InputNumber aria-label="Allowed lattice change (±%)" min={0.01} max={10} step={0.5} value={value.lattice_percent} onChange={lattice_percent => update({ lattice_percent })} style={bare ? { width: '100%' } : undefined} />
+          <InputNumber aria-label="Allowed lattice change (±%)" min={0.01} max={10} step={0.5} value={shown.lattice_percent} onChange={lattice_percent => update({ lattice_percent })} style={bare ? { width: '100%' } : undefined} />
         </label>
       ) : null}
       <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span>Preferred orientation</span>
-        <Select aria-label="Preferred orientation" value={value.orientation} style={{ width: width(220) }} onChange={orientation => update({ orientation })}
-          options={[{value:'inherit',label:keepOrientation}, {value:'isotropic',label:'None (random powder)'}, {value:'SPHAR2',label:'Spherical harmonics, order 2'}, {value:'SPHAR4',label:'Spherical harmonics, order 4'}]} />
+        <Select aria-label="Preferred orientation" value={shown.orientation} style={{ width: width(240) }} onChange={orientation => update({ orientation })}
+          options={orientationOptions} />
       </label>
       <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span>Peak broadening</span>
-        <Select aria-label="Peak broadening" value={value.peak_width} style={{ width: width(220) }} onChange={peak_width => update({ peak_width })}
-          options={[{value:'inherit',label:keepPeakWidth}, {value:'refine',label:'Refine size and strain'}, {value:'instrument_only',label:'Instrument only'}]} />
+        <Select aria-label="Peak broadening" value={shown.peak_width} style={{ width: width(240) }} onChange={peak_width => update({ peak_width })}
+          options={peakWidthOptions} />
       </label>
     </Fields>
   </section>;
 }
 
-// The stage can hold a raw job state (e.g. FIZZLED) when no progress file was written; never show the code.
-const STAGE_DISPLAY = { 'Final candidate refinement': 'Final fit refinement' };
-const stageText = data => {
-  if (data.status === 'READY') return 'Waiting in queue';
-  const stage = stateLabel(data.stage);
-  return stage === stateLabel(data.status) ? '' : (STAGE_DISPLAY[stage] || stage);
-};
-const etaText = seconds => (seconds < 60 ? ', <1 min remaining' : `, ~${Math.round(seconds / 60)} min remaining`);
-// What each counted stage of the worker (report_progress) counts; another stage counts steps.
-const COUNTED = {
-  'Screening reference phases': ['reference', 'references', 'screened'],
-  'Final candidate refinement': ['fit', 'fits', 'refined'],
-  'Checking listed phases': ['listed phase', 'listed phases', 'checked'],
-  'Refining user-selected phases': ['refinement', 'refinements', 'finished'],
-};
-const counted = data => {
-  const [one, many, verb] = COUNTED[data.stage] || ['step', 'steps', 'done'];
-  return { noun: data.total === 1 ? one : many, verb };
-};
-
-export function TaskProgress({ taskId, onStatusChange, queuePosition = null }) {
-  const [data, setData] = React.useState(null);
-  const [error, setError] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  React.useEffect(() => {
-    let active = true; let timer;
-    const controller = new AbortController();
-    const poll = async () => {
-      try {
-        const response = await fetch(`${API}/task/${taskId}/progress`, { signal: controller.signal });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'DARA could not read the progress of this analysis. Reload the page if this stays.');
-        if (!active) return;
-        setData(body); setError(''); onStatusChange?.(body.status);
-        // Queued: checked every second, so the start shows without a long wait.
-        if (['READY','RUNNING','CANCELLING'].includes(body.status)) timer = setTimeout(poll, body.status === 'READY' ? 1000 : 3000);
-      } catch (e) {
-        if (active) {
-          setError(e instanceof TypeError ? 'The DARA server did not answer. Check that the app is still running; progress updates resume by themselves.' : e.message);
-          timer = setTimeout(poll, 5000);
-        }
-      }
-    };
-    poll(); return () => { active = false; controller.abort(); clearTimeout(timer); };
-  }, [taskId, onStatusChange]);
-  // A queued task has not started: it is taken off the queue, nothing is computed or lost.
-  const queued = data?.status === 'READY';
-  const cancel = () => Modal.confirm({ title: queued ? 'Remove from queue?' : 'Stop analysis?',
-    content: queued ? 'Task will be marked cancelled and can be rerun.'
-      : 'Terminates active run. Completed fit checkpoints remain downloadable.',
-    okText: queued ? 'Remove from queue' : 'Stop analysis', cancelText: 'Cancel', okButtonProps: { danger: true }, autoFocusButton: 'cancel', async onOk() {
-      setBusy(true);
-      try {
-        const response = await fetch(`${API}/task/${taskId}/cancel`, { method: 'POST' });
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'The analysis could not be stopped. Try again.');
-        setData(previous => ({...previous, status: body.status})); onStatusChange?.(body.status);
-      } catch (e) { message.error(errorText(e)); }
-      finally { setBusy(false); }
-    }});
-  // A failed update keeps the last progress on screen, with the reason under it.
-  const warning = error ? <Alert type="warning" showIcon message={error} style={data ? { marginTop: 8 } : undefined} /> : null;
-  if (!data) return warning;
-  if (data.status === 'COMPLETED') return null;
-  // A failed task: the failure panel says what happened; its last stage is stale. Only saved checkpoints are offered.
-  // A cancelled task with nothing done: the status row below says it; a card would only repeat it.
-  if (data.status === 'CANCELLED' && !(data.total > 0) && !(data.completed_candidates > 0)) return null;
-  if (data.status === 'FIZZLED') {
-    return data.completed_candidates > 0 ? <p><Button href={`${API}/task/${taskId}/checkpoints`} download>Download completed fits ({data.completed_candidates})</Button></p> : null;
-  }
-  return <section aria-label="Analysis progress" className="dara-panel" style={{ padding: 16, border: '1px solid var(--dara-border)', borderRadius: 'var(--dara-radius)', marginBottom: 16 }}>
-    <Space wrap><Tag>{stateLabel(data.status)}</Tag>{stageText(data) ? <strong>{stageText(data)}</strong> : null}
-      {queued && Number.isFinite(Number(queuePosition)) && queuePosition > 0 ? <span>{`Queue position ${queuePosition}`}</span> : null}
-      {['READY','RUNNING','CANCELLING'].includes(data.status) ? <Button danger loading={busy} disabled={data.status === 'CANCELLING'} onClick={cancel}>{data.status === 'CANCELLING' ? 'Stopping…' : queued ? 'Remove from queue' : 'Stop analysis'}</Button> : null}
-      {data.completed_candidates > 0 ? <Button href={`${API}/task/${taskId}/checkpoints`} download>Download completed fits ({data.completed_candidates})</Button> : null}
-    </Space>
-    {data.total > 0 && ['FIZZLED','CANCELLED'].includes(data.status) ? <p>{`${data.status === 'CANCELLED' ? 'Cancelled' : 'Failed'} after ${data.completed} of ${data.total} ${counted(data).noun}.`}</p> : null}
-    {data.total > 0 && !['FIZZLED','CANCELLED'].includes(data.status) ? <><Progress percent={Math.round(100 * data.completed / data.total)} status={data.status === 'RUNNING' ? 'active' : 'normal'} showInfo={false} /><p>{`${data.completed} / ${data.total} ${counted(data).noun} ${counted(data).verb}`}{data.status === 'RUNNING' && Number.isFinite(data.eta_s) ? etaText(data.eta_s) : ''}.</p></> : null}
-    {warning}
-  </section>;
-}
+export { TaskProgress } from './LiveFitProgress';
 
 const SETUP_DEFAULTS = { verified:false, radiation:'Cu', radius:240, focus_length:12, focus_width:0.04, divergence:'fixed', divergence_angle:0.5,
   irradiated_length:10, divergence_distance:170, soller_primary:2.5, soller_secondary:2.5, bruker_soller:false, sample_diameter:25,
@@ -239,12 +167,12 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
           setError('Calibration job lost (server restarted). Start again.');
           return;
         }
-        if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'DARA could not read the calibration status.');
+        if (!response.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'AUTRIX could not read the calibration status.');
         setStatusError('');
         setJob(body);
         if (body.status === 'done') done.current(body.result, body.fwhm_curve);
       } catch (e) {
-        setStatusError(e instanceof TypeError ? 'The DARA server did not answer. Check that the app is still running; the status updates resume by themselves.' : e.message);
+        setStatusError(e instanceof TypeError ? 'The AUTRIX server did not answer. Check that the app is still running; the status updates resume by themselves.' : e.message);
         setTick(value => value + 1);
       }
     }, 5000);
@@ -268,9 +196,11 @@ export function CalibrateProfile({ profile, enabled, wavelength = 'Cu', onCalibr
   const fit = result?.calibration;
   const button = <Button size={size} disabled={!enabled && !job} onClick={() => setOpen(true)}>{running ? 'Calibrating…' : 'Calibrate profile…'}</Button>;
   return <>{enabled || job ? button : <Tooltip title="Calibration needs a laboratory Bragg-Brentano profile."><span>{button}</span></Tooltip>}
-    <Modal title={<>Calibrate instrument profile <HelpButton label="How the calibration works" text={`Refines detector width and axial Soller slits of "${profile}" against a line-profile standard.`} icon={<QuestionCircleOutlined aria-hidden="true" />} /></>} open={open} width={560} centered onCancel={() => setOpen(false)}
-      onOk={result || job?.status === 'failed' ? () => { setJob(null); setOpen(false); } : start}
-      okText={result || job?.status === 'failed' ? 'Close' : 'Start calibration'} okButtonProps={{ disabled: running }} confirmLoading={starting} cancelButtonProps={{ style: running || result ? { display: 'none' } : undefined }}>
+    <Modal title={<>Calibrate instrument profile <HelpButton label="How the calibration works" text={`Refines detector width and axial Soller slits of "${profile}" against a line-profile standard.`} icon={<CrispQuestionIcon aria-hidden="true" />} /></>} open={open} width={560} centered onCancel={() => setOpen(false)}
+      onOk={running ? () => setOpen(false) : (result || job?.status === 'failed') ? () => { setJob(null); setOpen(false); } : start}
+      okText={running ? 'Run in background' : (result || job?.status === 'failed') ? 'Close' : 'Start calibration'}
+      okButtonProps={{ disabled: false }} confirmLoading={starting}
+      cancelButtonProps={{ style: (running || result || job?.status === 'failed') ? { display: 'none' } : undefined }}>
       {!job ? <p>Calibrates <strong>{profile}</strong> and saves a new calibrated profile; original is unchanged.</p> : null}
       {!job ? <Space wrap align="start">
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

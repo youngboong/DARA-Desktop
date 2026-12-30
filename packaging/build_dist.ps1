@@ -1,19 +1,19 @@
 <#
-    Build DARA Desktop for Windows:
-      dist\DARA\                    runnable in place (DARA.exe + bundled CPython + DARA sources)
-      dist\DARA-Setup-<version>.exe per-user installer (Inno Setup 6)
+    Build AUTRIX Desktop for Windows:
+      dist\AUTRIX\                    runnable in place (AUTRIX.exe + bundled CPython + sources)
+      dist\AUTRIX-Setup-<version>.exe per-user installer (Inno Setup 6)
 
     Usage (from a clean checkout, no admin rights, internet needed on the first build):
       powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_dist.ps1
 
     Reuses the pinned uv / CPython setup of scripts\start_dara_web.ps1 (tools\ folder). Downloaded
     build tools (WebView2 SDK, Inno Setup) go to packaging\.build\. BGMN is never bundled: its licence
-    forbids redistribution, so DARA.exe downloads it on first start (scripts\ensure_bgmn.py).
+    forbids redistribution, so AUTRIX.exe downloads it on first start (scripts\ensure_bgmn.py).
 #>
 param(
-    [switch]$SkipInstaller,  # stop after dist\DARA (faster when only testing the app)
-    [switch]$ReuseRuntime,   # keep dist\DARA\python as it is (same dependencies): restage sources, DARA.exe, installer
-    [switch]$TestAppId       # update tests only: DARA-UpdateTest with its own AppId, folder and mutexes (DARA.iss)
+    [switch]$SkipInstaller,  # stop after dist\AUTRIX (faster when only testing the app)
+    [switch]$ReuseRuntime,   # keep dist\AUTRIX\python as it is (same dependencies): restage sources, AUTRIX.exe, installer
+    [switch]$TestAppId       # update tests only: AUTRIX-UpdateTest with its own AppId, folder and mutexes (AUTRIX.iss)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,7 +46,8 @@ $RsyncFiles = @('rsync.exe', 'msys-2.0.dll', 'msys-crypto-4.dll', 'msys-iconv-2.
 
 $Root     = Split-Path -Parent $PSScriptRoot
 $Dist     = Join-Path $Root 'dist'
-$App      = Join-Path $Dist 'DARA'
+$App      = Join-Path $Dist 'AUTRIX'
+$LegacyApp = Join-Path $Dist 'DARA'
 $BuildDir = Join-Path $PSScriptRoot '.build'
 $Started  = Get-Date
 
@@ -94,9 +95,9 @@ function Install-BundledRsync {
     if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force }
     [void](New-Item -ItemType Directory -Force -Path $Destination)
     $readme = @(
-        'rsync for DARA Desktop',
+        'rsync for AUTRIX Desktop',
         '',
-        'DARA runs rsync.exe as a separate program to download COD crystal structures',
+        'AUTRIX runs rsync.exe as a separate program to download COD crystal structures',
         '(rsync://www.crystallography.net/cif/) for the structure library, and falls back to HTTP',
         'when rsync cannot connect. The files in this folder are unmodified binaries of the MSYS2',
         'project (https://www.msys2.org/) for x86_64. rsync and the MSYS2 runtime are licensed under',
@@ -180,14 +181,20 @@ function Get-InstallerDefines {
 
 $version = ([regex]::Match((Get-Content -LiteralPath (Join-Path $Root 'pyproject.toml') -Raw), '(?m)^version\s*=\s*"([^"]+)"')).Groups[1].Value
 if (-not $version) { throw 'Could not read the version from pyproject.toml.' }
-Write-Phase "Building DARA Desktop $version"
+Write-Phase "Building AUTRIX Desktop $version"
 $env:PYTHONIOENCODING = 'utf-8'
 Set-DaraEnvironment -RepoRoot $Root
 
 # ---- 1. Bundled CPython with every dependency --------------------------------------------------
 $appPython = Join-Path $App 'python\python.exe'
+$legacyPython = Join-Path $LegacyApp 'python\python.exe'
 if ($ReuseRuntime -and (Test-Path -LiteralPath $appPython)) {
     Write-Phase "Reusing the bundled CPython in $App\python"
+} elseif ($ReuseRuntime -and (Test-Path -LiteralPath $legacyPython)) {
+    Write-Phase "Copying existing bundled CPython from $LegacyApp\python to $App\python"
+    [void](New-Item -ItemType Directory -Force -Path $App)
+    & robocopy.exe (Join-Path $LegacyApp 'python') (Join-Path $App 'python') /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE." }
 } else {
     Write-Phase "Preparing uv $UvVersion and CPython $PythonVersion"
     if ([int](@(Install-Uv -RepoRoot $Root)[-1]) -ne 0) { throw 'uv could not be prepared.' }
@@ -202,7 +209,7 @@ if ($ReuseRuntime -and (Test-Path -LiteralPath $appPython)) {
     Write-Phase "Copying CPython to $App\python"
     if (Test-Path -LiteralPath $App) {
         try { Remove-Item -LiteralPath $App -Recurse -Force }
-        catch { throw "Could not remove $App. Close DARA.exe if it runs from there. $($_.Exception.Message)" }
+        catch { throw "Could not remove $App. Close AUTRIX.exe if it runs from there. $($_.Exception.Message)" }
     }
     [void](New-Item -ItemType Directory -Force -Path $App)
     $baseDir = Split-Path -Parent $basePython
@@ -210,7 +217,7 @@ if ($ReuseRuntime -and (Test-Path -LiteralPath $appPython)) {
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE." }
     Remove-Item -LiteralPath (Join-Path $App 'python\Lib\EXTERNALLY-MANAGED') -Force -ErrorAction SilentlyContinue
 
-    Write-Phase 'Installing the DARA dependencies into the bundled CPython'
+    Write-Phase 'Installing the AUTRIX dependencies into the bundled CPython'
     $constraints = Join-Path $Root 'scripts\constraints-py312-win.txt'
     # -r pyproject.toml installs the dependencies only; dara itself is found through dara-src.pth.
     $install = Invoke-Native -FilePath $script:UvExe -Arguments @('--no-config', 'pip', 'install', '--python', $appPython,
@@ -218,9 +225,9 @@ if ($ReuseRuntime -and (Test-Path -LiteralPath $appPython)) {
     if ($install.ExitCode -ne 0) { $install.Lines | Select-Object -Last 30 | Write-Host; throw 'Dependency installation failed.' }
 }
 
-Write-Phase 'Copying the DARA sources'
+Write-Phase 'Copying the AUTRIX sources'
 $stage = Invoke-Native -FilePath $appPython -Arguments @('-I', '-X', 'utf8', (Join-Path $PSScriptRoot 'stage_app.py'), '--repo', $Root, '--app', $App)
-if ($stage.ExitCode -ne 0) { throw 'Staging the DARA sources failed.' }
+if ($stage.ExitCode -ne 0) { throw 'Staging the AUTRIX sources failed.' }
 $check = Invoke-Native -FilePath $appPython -Arguments @('-I', '-c',
     'import dara, ray, pymatgen, fastapi, uvicorn, mp_api, psutil, docx; print(dara.__file__)') -Quiet
 $expected = (Join-Path $App 'src\dara\__init__.py')
@@ -231,8 +238,8 @@ if ($check.ExitCode -ne 0 -or ($check.Lines | Select-Object -Last 1) -ne $expect
 Write-Phase 'Bundling rsync (MSYS2) for the COD download'
 Install-BundledRsync -Destination (Join-Path $App 'tools\rsync')
 
-# ---- 2. DARA.exe (C# WinForms + WebView2, compiled with the csc.exe that ships with Windows) ----
-Write-Phase "Building DARA.exe (WebView2 SDK $WebView2Version)"
+# ---- 2. AUTRIX.exe (C# WinForms + WebView2, compiled with the csc.exe that ships with Windows) ----
+Write-Phase "Building AUTRIX.exe (WebView2 SDK $WebView2Version)"
 $nupkg = Join-Path $BuildDir "downloads\microsoft.web.webview2.$WebView2Version.nupkg"
 Get-VerifiedDownload -Url "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$WebView2Version/microsoft.web.webview2.$WebView2Version.nupkg" -Path $nupkg -Sha256 $WebView2Sha256
 $sdk = Join-Path $BuildDir "webview2-$WebView2Version"
@@ -252,20 +259,20 @@ foreach ($file in $sdkFiles) {
 $assemblyInfo = Join-Path $BuildDir 'AssemblyInfo.cs'
 $numeric = ($version -replace '[^0-9.].*$', '')
 [System.IO.File]::WriteAllText($assemblyInfo, @"
-[assembly: System.Reflection.AssemblyTitle("DARA")]
-[assembly: System.Reflection.AssemblyProduct("DARA")]
-[assembly: System.Reflection.AssemblyDescription("Data-driven automated Rietveld analysis")]
+[assembly: System.Reflection.AssemblyTitle("AUTRIX")]
+[assembly: System.Reflection.AssemblyProduct("AUTRIX")]
+[assembly: System.Reflection.AssemblyDescription("Automated Rietveld & Identification for XRD")]
 [assembly: System.Reflection.AssemblyVersion("$numeric")]
 [assembly: System.Reflection.AssemblyFileVersion("$numeric")]
 [assembly: System.Reflection.AssemblyInformationalVersion("$version")]
 "@)
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$(Join-Path $App 'DARA.exe')" `
-    "/win32icon:$(Join-Path $Root 'logo\dara.ico')" "/win32manifest:$(Join-Path $PSScriptRoot 'launcher\app-manifest.xml')" `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$($sdkFiles[0])" "/r:$($sdkFiles[1])" @(if ($TestAppId) { '/define:DARA_TEST_BUILD' }) `
-    (Join-Path $PSScriptRoot 'launcher\DaraLauncher.cs') $assemblyInfo
-if ($LASTEXITCODE -ne 0) { throw 'csc failed to build DARA.exe.' }
-Write-Host ("dist\DARA: {0} MB" -f (Get-FolderMB $App))
+& $csc /nologo /target:winexe /platform:x64 /optimize+ "/out:$(Join-Path $App 'AUTRIX.exe')" `
+    "/win32icon:$(Join-Path $Root 'logo\autrix.ico')" "/win32manifest:$(Join-Path $PSScriptRoot 'launcher\app-manifest.xml')" `
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll "/r:$($sdkFiles[0])" "/r:$($sdkFiles[1])" @(if ($TestAppId) { '/define:AUTRIX_TEST_BUILD' }) `
+    (Join-Path $PSScriptRoot 'launcher\AutrixLauncher.cs') $assemblyInfo
+if ($LASTEXITCODE -ne 0) { throw 'csc failed to build AUTRIX.exe.' }
+Write-Host ("dist\AUTRIX: {0} MB" -f (Get-FolderMB $App))
 if ($SkipInstaller) { Write-Phase 'Done (installer skipped)'; exit 0 }
 
 # ---- 3. Installer ------------------------------------------------------------------------------
@@ -283,8 +290,8 @@ if (-not (Test-Path -LiteralPath $iscc)) {
 }
 
 Write-Phase 'Building the installer'
-& $iscc /Q "/DAppVersion=$version" "/DSourceDir=$App" "/DOutputDir=$Dist" "/DRepoRoot=$Root" @(Get-InstallerDefines) @(if ($TestAppId) { '/DTestBuild' }) (Join-Path $PSScriptRoot 'DARA.iss')
+& $iscc /Q "/DAppVersion=$version" "/DSourceDir=$App" "/DOutputDir=$Dist" "/DRepoRoot=$Root" @(Get-InstallerDefines) @(if ($TestAppId) { '/DTestBuild' }) (Join-Path $PSScriptRoot 'AUTRIX.iss')
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed to build the installer.' }
-$setup = Join-Path $Dist "DARA-Setup-$version.exe"
+$setup = Join-Path $Dist "AUTRIX-Setup-$version.exe"
 Write-Host ("{0}: {1:N1} MB" -f $setup, ((Get-Item -LiteralPath $setup).Length / 1MB))
 Write-Phase 'Done'

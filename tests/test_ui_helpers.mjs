@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  cautionSortValue, cautionTagColor, cautionTooltip, cautionsBesideBanner, countCautions, sortCautions,
+  cautionBadgeStyle, cautionSortValue, cautionTagColor, cautionTooltip, cautionsBesideBanner, countCautions, sortCautions,
 } from '../src/dara/server/ui/src/components/fitCautions.mjs';
 import {
   adoptedLabel, adoptedRwp, formatFixed, phasesLabel, phasesTooltip, stateLabel, tasksQuery,
@@ -34,6 +34,16 @@ assert.equal(countCautions(undefined), null);
 assert.equal(cautionTagColor(cautions), 'orange');
 assert.equal(cautionTagColor([cautions[0]]), 'default');
 assert.equal(cautionTagColor(undefined), 'default');
+assert.equal(cautionBadgeStyle(undefined), null);
+assert.equal(cautionBadgeStyle([]).background, '#f0f2ee');
+const greenChannel = style => Number(/rgb\(\d+,\s*(\d+),\s*\d+\)/.exec(style.background)[1]);
+const infoOne = cautionBadgeStyle([{ level: 'info' }]);
+const warnTwo = cautionBadgeStyle([{ level: 'warning' }, { level: 'warning' }]);
+const warnFour = cautionBadgeStyle(Array.from({ length: 4 }, () => ({ level: 'warning' })));
+const warnSix = cautionBadgeStyle(Array.from({ length: 6 }, () => ({ level: 'warning' })));
+assert.ok(greenChannel(infoOne) > greenChannel(warnTwo));
+assert.ok(greenChannel(warnTwo) > greenChannel(warnFour));
+assert.ok(greenChannel(warnFour) > greenChannel(warnSix));
 assert.equal(cautionTooltip(cautions), 'poor\nlattice\ndw\nmissing');
 assert.ok(cautionSortValue(cautions) > cautionSortValue([cautions[0]]));
 assert.ok(cautionSortValue([cautions[0]]) > cautionSortValue([]));

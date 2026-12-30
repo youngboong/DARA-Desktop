@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1007,7 +1008,7 @@ async def interactive_series_figure(series_id: str, body: SeriesFigureInteractiv
     is_preview = body.format == "preview"
     use_png_preview = is_preview and body.preview_format == "png"
     render_fmt = "png" if use_png_preview else ("svg" if is_preview else body.format)
-    render_dpi = (220 if body.width_mm < 120 else 170) if use_png_preview else body.dpi
+    render_dpi = (300 if body.width_mm < 120 else 240) if use_png_preview else body.dpi
     content, meta_out, filename = await _render_series_figure(
         series_id, render_fmt,
         tasks=body.tasks, phases=body.phases, normalize=body.normalize,
@@ -1030,3 +1031,169 @@ async def interactive_series_figure(series_id: str, body: SeriesFigureInteractiv
         media_type=_FIGURE_MEDIA[render_fmt],
         headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-Type-Options": "nosniff"},
     )
+
+
+# --------------------------------------------------------------------------- series fit recipe propagation
+_RECIPE_LOCK = threading.Lock()
+_RECIPE_JOBS: "OrderedDict[str, dict]" = OrderedDict()
+
+
+class ApplySeriesRecipeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_task_id: int = Field(ge=1)
+    selection: str = "adopted"
+    target_task_ids: list[int] | None = None
+    include_controls: bool = True
+    include_background: bool = True
+    include_range: bool = True
+    auto_adopt: bool = False
+
+
+def _extract_source_recipe(source_record: dict, source_doc, selection: str, req: ApplySeriesRecipeRequest):
+    """Extract ``(phase_cifs, controls, background, label)`` from a completed source task fit."""
+    from dara.refinement_controls import RefinementControls
+    from dara.server import quick_refine, versions
+    from dara.server.quick_refine import QuickBackground
+
+    review = source_record.get("review") or {}
+    raw_sel = review.get("selection") or "best" if selection == "adopted" else selection
+    parsed = versions.parse_selection(raw_sel)
+    base_version = (
+        versions.load_version(source_record["uuid"], parsed[1])
+        if isinstance(parsed, tuple)
+        else None
+    )
+    refs = versions.version_reference_map(source_doc, base_version or {})
+    stems = quick_refine.base_phase_stems(source_doc, parsed, base_version, refs)
+    if not stems:
+        raise HTTPException(409, "Source fit has no phases to propagate.")
+    phase_cifs = [(stem, str(refs[stem])) for stem in stems if stem in refs]
+    if not phase_cifs:
+        raise HTTPException(409, "Source fit reference CIFs are missing.")
+
+    controls = None
+    if req.include_controls:
+        raw_controls = (base_version or {}).get("controls")
+        if isinstance(raw_controls, dict):
+            try:
+                controls = RefinementControls.model_validate(raw_controls)
+            except Exception:  # noqa: BLE001
+                controls = None
+
+    ref_params = (
+        (base_version or {}).get("refinement_params")
+        if base_version is not None
+        else (getattr(source_doc, "search_kwargs", None) or {}).get("refinement_params")
+    ) or {}
+    bg_fields: dict = {}
+    if req.include_background:
+        bg_meta = (base_version or {}).get("background") or {}
+        if isinstance(bg_meta, dict) and bg_meta.get("mode") == "manual" and bg_meta.get("anchors"):
+            bg_fields["anchors"] = bg_meta["anchors"]
+        elif ref_params.get("background_degree") is not None:
+            bg_fields["degree"] = int(ref_params["background_degree"])
+    if req.include_range:
+        if ref_params.get("wmin") is not None:
+            bg_fields["wmin"] = float(ref_params["wmin"])
+        if ref_params.get("wmax") is not None:
+            bg_fields["wmax"] = float(ref_params["wmax"])
+        if "excluded_ranges" in ref_params:
+            bg_fields["excluded_ranges"] = list(ref_params.get("excluded_ranges") or [])
+            bg_fields["replace_excluded_ranges"] = True
+    background = QuickBackground.model_validate(bg_fields) if bg_fields else None
+    sel_tag = f"v{parsed[1]}" if isinstance(parsed, tuple) else (f"C{parsed + 1}" if isinstance(parsed, int) else "best")
+    label = f"Recipe from Task {source_record['index']} ({sel_tag})"
+    return phase_cifs, controls, background, label
+
+
+@router.post("/series/{series_id}/apply-recipe", status_code=202)
+async def apply_series_recipe(series_id: str, body: ApplySeriesRecipeRequest):
+    """Apply a source task's phases, controls, background, and 2theta range to series peers."""
+    from dara.server import quick_refine
+    from dara.server.identification_router import is_identification
+
+    records = _query_series(_DETAIL_PROPERTIES, series_id)
+    if not records:
+        raise HTTPException(404, "Series not found")
+    by_id = {int(rec["index"]): rec for rec in records}
+    source_record = by_id.get(int(body.source_task_id))
+    if source_record is None:
+        raise HTTPException(404, f"Source task {body.source_task_id} does not belong to series {series_id}.")
+    if source_record.get("status") != "COMPLETED" or is_identification(source_record):
+        raise HTTPException(409, "Source task must be a completed refinement.")
+
+    source_doc = await quick_refine.load_document(source_record["uuid"])
+    phase_cifs, controls, background, label = _extract_source_recipe(source_record, source_doc, body.selection, body)
+
+    wanted = set(int(i) for i in body.target_task_ids) if body.target_task_ids else None
+    targets = [
+        int(rec["index"])
+        for rec in sorted(records, key=lambda r: int(r["index"]))
+        if int(rec["index"]) != int(body.source_task_id)
+        and rec.get("status") == "COMPLETED"
+        and not is_identification(rec)
+        and (wanted is None or int(rec["index"]) in wanted)
+    ][:MAX_SERIES_FILES]
+    if not targets:
+        raise HTTPException(409, "No eligible completed target tasks found in this series.")
+
+    job_id = f"r-{uuid4().hex[:12]}"
+    tracker = {
+        "job_id": job_id,
+        "series_id": series_id,
+        "source_task_id": int(body.source_task_id),
+        "status": "running",
+        "completed": 0,
+        "total": len(targets),
+        "results": [{"task_id": tid, "status": "queued", "version": None, "rwp": None, "error": None} for tid in targets],
+    }
+    with _RECIPE_LOCK:
+        _RECIPE_JOBS[job_id] = tracker
+        while len(_RECIPE_JOBS) > 50:
+            _RECIPE_JOBS.popitem(last=False)
+
+    async def _run_recipe_batch():
+        sem = asyncio.Semaphore(2)
+
+        async def _one(slot_idx: int, tid: int):
+            async with sem:
+                with _RECIPE_LOCK:
+                    tracker["results"][slot_idx]["status"] = "running"
+                try:
+                    outcome = await quick_refine.apply_recipe_to_task(
+                        tid,
+                        phase_cifs=phase_cifs,
+                        controls=controls,
+                        background=background,
+                        label=label,
+                        auto_adopt=body.auto_adopt,
+                    )
+                    with _RECIPE_LOCK:
+                        tracker["results"][slot_idx].update(outcome)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Series recipe failed for task %s", tid, exc_info=True)
+                    with _RECIPE_LOCK:
+                        tracker["results"][slot_idx].update(status="failed", error=str(exc)[:300])
+                finally:
+                    with _RECIPE_LOCK:
+                        tracker["completed"] += 1
+
+        await asyncio.gather(*(_one(i, tid) for i, tid in enumerate(targets)))
+        with _RECIPE_LOCK:
+            any_ok = any(r["status"] == "done" for r in tracker["results"])
+            tracker["status"] = "done" if any_ok else "failed"
+
+    asyncio.create_task(_run_recipe_batch())
+    with _RECIPE_LOCK:
+        return json.loads(json.dumps(tracker))
+
+
+@router.get("/series/{series_id}/apply-recipe/{job_id}")
+async def get_series_recipe_status(series_id: str, job_id: str):
+    """Status snapshot for a running or finished series recipe job."""
+    with _RECIPE_LOCK:
+        tracker = _RECIPE_JOBS.get(job_id)
+        if tracker is None or tracker["series_id"] != series_id:
+            raise HTTPException(404, "Recipe job not found")
+        return json.loads(json.dumps(tracker))

@@ -118,13 +118,13 @@ def readme_text(
     """English README of one bundle (``missing``: ``[(phase, reason)]`` without any CIF)."""
     program = _PROGRAM_NAMES[fmt]
     lines = [
-        f"DARA export for {program}",
+        f"AUTRIX export for {program}",
         "=" * 40,
         "",
-        "This archive contains the DARA refinement model as starting values for another",
-        "Rietveld program. DARA itself used BGMN (instrument profile "
+        "This archive contains the AUTRIX refinement model as starting values for another",
+        "Rietveld program. AUTRIX itself used BGMN (instrument profile "
         f"\"{(getattr(document, 'search_kwargs', None) or {}).get('instrument_profile', 'not recorded')}\").",
-        f"DARA fit of the exported model: {_fit_summary(refinement)}.",
+        f"AUTRIX fit of the exported model: {_fit_summary(refinement)}.",
         "",
         "Common files",
         "  pattern.xy           Measured pattern, two columns (2theta in degrees, intensity).",
@@ -139,32 +139,32 @@ def readme_text(
         + (
             "refined as listed in _refine_special_details."
             if structure_refined
-            else "those of the reference (DARA does not refine them)."
+            else "those of the reference (AUTRIX does not refine them)."
         ),
         "                       Each file states what was refined in _refine_special_details.",
         "  reference_cifs/*.cif Only present when a refined structure could not be written:",
         "                       the unrefined reference CIF of that phase.",
         "  peak_list.csv        Reflections: hkl, 2theta, d, intensity, FWHM (BGMN peak list).",
-        "  dara_refinement.lst  Raw BGMN listing of the DARA refinement.",
+        "  dara_refinement.lst  Raw BGMN listing of the refinement.",
         "",
     ]
     if fmt == "profex":
         try:
             rwp = f"{float(refinement.lst_data.rwp):.2f}"
         except Exception:
-            rwp = "the DARA value"
+            rwp = "the AUTRIX value"
         lines += [
             "Profex / BGMN files",
             "  *.str     BGMN phase files; the lattice parameters start at the refined values",
-            "            with the same relative bounds as in the DARA final refinement.",
+            "            with the same relative bounds as in the AUTRIX final refinement.",
             "  *.sav     BGMN control file (instrument profile, phases, EPS2 start value).",
-            "  *.geq, *.ger  Instrument profile files copied from DARA.",
+            "  *.geq, *.ger  Instrument profile files copied from AUTRIX.",
             "",
             "Open the .sav control file in Profex (Doebelin & Kleeberg, 2015) or run",
             "`bgmn pattern.sav`. The starting model uses the refined lattice parameters and",
-            "scale factors of the DARA final model, but B1 and k1 start at 0 and the SPHAR4",
+            "scale factors of the AUTRIX final model, but B1 and k1 start at 0 and the SPHAR4",
             "preferred-orientation coefficients are not transferred. The Rwp of the first",
-            f"cycle will therefore differ from the DARA value ({rwp}%) until they are refined.",
+            f"cycle will therefore differ from the AUTRIX value ({rwp}%) until they are refined.",
             "",
             "Reference",
             _reference_lines("profex", "bgmn"),
@@ -180,7 +180,7 @@ def readme_text(
             "start at a nominal value and are refined by TOPAS. Instrument parameters of",
             "your diffractometer must be added.",
             "",
-            "Isotropic B = 1.0 \u00c5\u00b2 for every site, as in the DARA/BGMN refinement "
+            "Isotropic B = 1.0 \u00c5\u00b2 for every site, as in the AUTRIX/BGMN refinement "
             "(BGMN TDS = 0.01 nm\u00b2); sites of a phase with a refined B use that value.",
         ]
     else:
@@ -188,7 +188,7 @@ def readme_text(
             f"Import into {program}",
             "  1. Import pattern.xy as a two-column 2theta/intensity powder histogram.",
             "  2. Add each file in refined_cifs/ (and reference_cifs/, if present) as a phase.",
-            "  3. Select the instrument parameters of your diffractometer; DARA's BGMN",
+            "  3. Select the instrument parameters of your diffractometer; AUTRIX's BGMN",
             "     instrument profile is not converted.",
             "",
             "No project file is written; scale factors, profile and background parameters",

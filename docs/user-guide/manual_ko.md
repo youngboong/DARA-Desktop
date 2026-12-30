@@ -1,13 +1,13 @@
-# DARA 한글 사용 설명서
+# AUTRIX 한글 사용 설명서
 
-분말 XRD 상 동정과 Rietveld 정밀화를 자동으로 처리하는 웹 프로그램
+분말 XRD 상 동정과 Rietveld 정밀화를 자동으로 처리하는 데스크톱 프로그램 (Automated Rietveld & Identification for XRD)
 
-> 기준 버전: DARA Desktop 1.3.23 (2026-12-22). 저장소 [youngboong/DARA-Desktop](https://github.com/youngboong/DARA-Desktop).
+> 기준 버전: AUTRIX Desktop 1.3.30. 저장소 [youngboong/DARA-Desktop](https://github.com/youngboong/DARA-Desktop).
 > 화면 문구는 앱의 영어 표기를 그대로 적는다. 예: Submit, Results, High confidence.
 
 | 장 | 내용 |
 | --- | --- |
-| 01 시작하기 | DARA 소개, 설치형 앱(DARA-Setup) 설치, 오프라인 라이브러리, START.cmd, MP 키 입력 창, 종료 |
+| 01 시작하기 | AUTRIX 소개, 설치형 앱(AUTRIX-Setup) 설치, 오프라인 라이브러리, START.cmd, MP 키 입력 창, 종료 |
 | 02 분석 제출 | 필수 순서(패턴 → 모드 → 원소/화학식 → 장비/파장 → 실행), 주기율표, 검색-매칭, 선택 설정 |
 | 03 결과 확인 | 결과 목록, 종합 판정, 상별 판정, 미설명 피크, 피팅 목록과 채택 |
 | 04 보고서와 내보내기 | Download 메뉴, Interactive Figure 편집, 보고서(PDF + Word, HTML), CSV, 외부 프로그램용 파일 |
@@ -22,7 +22,7 @@
 
 ## 01 시작하기
 
-DARA는 분말 X선 회절(XRD) 패턴에서 결정상 후보를 자동으로 찾고(검색-매칭) BGMN 엔진으로 Rietveld 정밀화까지 마치는 웹 프로그램이다. Ceder 그룹이 공개한 원본(Chemistry of Materials, 2026)에 설치, 입력 형식, 결과 검토, 보고서 기능을 더한 맞춤판이다. 자동 결과는 판정 근거와 함께 나오므로 어디를 검토할지 좁힐 수 있다. 결과를 확정하는 일은 사용자 몫이다.
+AUTRIX는 분말 X선 회절(XRD) 패턴에서 결정상 후보를 자동으로 찾고(검색-매칭) BGMN 엔진으로 Rietveld 정밀화까지 마치는 데스크톱 프로그램이다. Ceder 그룹이 공개한 DARA 원본(Chemistry of Materials, 2026)을 기반으로 설치, 입력 형식, 결과 검토, 보고서, 자율실험 CLI 기능을 확장했다. 자동 결과는 판정 근거와 함께 나오므로 어디를 검토할지 좁힐 수 있다. 결과를 확정하는 일은 사용자 몫이다.
 
 - 패턴 한 개나 여러 개(배치, 시리즈)를 올려 검색-매칭으로 상 후보를 몇 초 만에 보거나 Rietveld 분석으로 상 동정과 정량을 한 번에 끝낸다.
 - Rietveld 결과마다 종합 판정(High confidence / Check recommended / Expert review recommended)과 상별 판정이 붙는다.

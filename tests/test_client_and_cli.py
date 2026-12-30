@@ -935,7 +935,7 @@ def test_cli_offline_profiles_fallback_and_clean_errors(
     # Remote server URL does NOT fall back to local disk and emits a clean error.
     assert cli.main(["profiles", "--server", "http://192.168.1.50:8898"]) == 1
     captured = capsys.readouterr()
-    assert "Error: Cannot connect to DARA server at http://192.168.1.50:8898" in captured.err
+    assert "Error: Cannot connect to AUTRIX server at http://192.168.1.50:8898" in captured.err
     assert "urllib3" not in captured.err
 
     # Loopback health command gives actionable guidance without raw urllib3 text.

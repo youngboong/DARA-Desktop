@@ -147,7 +147,7 @@ def test_topas_input(client):
     names = _members(response.content)
     assert "dara_model.inp" in names and "pattern.xy" in names
     text = _read(response.content, "dara_model.inp")
-    assert "' DARA starting model for TOPAS - review before use" in text
+    assert "' AUTRIX starting model for TOPAS - review before use" in text
     assert 'xdd "pattern.xy"' in text
     assert "CuKa5(0.0001)" in text
     assert "bkg @ 0 0 0 0 0 0" in text
@@ -388,7 +388,7 @@ def test_dotted_cif_name_is_found_and_no_phase_is_dropped(tmp_path):
     assert refined == [f"{PHASE}.cif"]
     assert references == [f"{DOTTED}.cif"]
     reference_text = (tmp_path / "reference_cifs" / f"{DOTTED}.cif").read_text()
-    assert reference_text.startswith("# NOT REFINED by DARA: ") and "data_reference" in reference_text
+    assert reference_text.startswith("# NOT REFINED by AUTRIX: ") and "data_reference" in reference_text
     readme = (tmp_path / "README.txt").read_text(encoding="utf-8")
     listed = readme.split("Phases not exported")[1].strip().splitlines()[1:]
     assert [line.split(":")[0].strip() for line in listed] == [LOST]

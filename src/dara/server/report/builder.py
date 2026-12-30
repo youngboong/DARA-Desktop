@@ -317,8 +317,8 @@ def _methods_paragraph(
     para1 = [
         f"The powder X-ray diffraction pattern ({escape(filename)}) was {recorded}. ",
         f"Data from {tmin}° to {tmax}° 2θ ({points} points) were analysed{excluded}. ",
-        f"Phases were identified and quantified by automated Rietveld refinement with DARA "
-        f"{escape(_dara_version())} {citations.cite('dara')}, which uses "
+        f"Phases were identified and quantified by automated Rietveld refinement with AUTRIX "
+        f"{escape(_dara_version())} (based on DARA {citations.cite('dara')}), which uses "
         f"{escape('BGMN ' + bgmn_version if bgmn_version else 'BGMN')} {citations.cite('bgmn')} "
         f"with the fundamental-parameters profile “{escape(str(profile))}”{radius}. ",
     ]
@@ -1171,7 +1171,7 @@ def _build_report_html(
     parts = [
         '<header class="masthead">',
         f'<h1>XRD phase analysis — <span class="fn">{H.wbr_after_underscores(str(name))}</span></h1>',
-        f'<p class="byline">Task {task_id}, {today}, DARA {escape(_dara_version())}</p>',
+        f'<p class="byline">Task {task_id}, {today}, AUTRIX {escape(_dara_version())}</p>',
     ]
     shown = _result_shown(selection, selection_label, is_final, adopted, document)
     if shown:
@@ -1411,7 +1411,7 @@ def _build_report_html(
     parts.append(
         numbering.h2("References") + citations.render_html().replace("<ol>", '<ol class="refs">', 1)
     )
-    return H.page(f"DARA report — {name}", H.formulas_in_text("".join(parts)))
+    return H.page(f"AUTRIX report — {name}", H.formulas_in_text("".join(parts)))
 
 
 # ---------------------------------------------------------------------------
@@ -1535,7 +1535,7 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     parts = [
         '<header class="masthead">',
         f'<h1>XRD phase identification — <span class="fn">{H.wbr_after_underscores(str(name))}</span></h1>',
-        f'<p class="byline">Task {task_id}, {today}, DARA {escape(_dara_version())}</p>',
+        f'<p class="byline">Task {task_id}, {today}, AUTRIX {escape(_dara_version())}</p>',
         "</header>",
     ]
 
@@ -1577,7 +1577,7 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     para1 = [
         f"The powder X-ray diffraction pattern ({escape(str(name))}) was {recorded}. ",
         f"Data from {tmin}° to {tmax}° 2θ ({points} points) were analysed{_excluded_clause(excluded_ranges)}. ",
-        f"Phases were identified by search-match with DARA {escape(_dara_version())} {dara_ref} "
+        f"Phases were identified by search-match with AUTRIX {escape(_dara_version())} (based on DARA {dara_ref}) "
         "without refinement: for each accepted reference structure a lattice scale, a 2θ shift and an "
         "intensity scale were fitted to the background-subtracted pattern; no structure was refined. ",
     ]
@@ -1703,4 +1703,4 @@ def _build_identification_html(task_id, task, document, review, *, observed, sch
     parts.append(
         numbering.h2("References") + citations.render_html().replace("<ol>", '<ol class="refs">', 1)
     )
-    return H.page(f"DARA report — {name}", H.formulas_in_text("".join(parts)))
+    return H.page(f"AUTRIX report — {name}", H.formulas_in_text("".join(parts)))

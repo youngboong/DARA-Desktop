@@ -886,9 +886,9 @@ def _save(figure, fmt: str, dpi: int) -> bytes:
     if fmt == "png":
         figure.savefig(buffer, format="png", dpi=dpi, metadata={"Software": None})
     elif fmt == "pdf":
-        figure.savefig(buffer, format="pdf", metadata={"Creator": "DARA", "Producer": None, "CreationDate": None})
+        figure.savefig(buffer, format="pdf", metadata={"Creator": "AUTRIX", "Producer": None, "CreationDate": None})
     else:
-        figure.savefig(buffer, format="svg", metadata={"Date": None, "Creator": "DARA"})
+        figure.savefig(buffer, format="svg", metadata={"Date": None, "Creator": "AUTRIX"})
     return buffer.getvalue()
 
 

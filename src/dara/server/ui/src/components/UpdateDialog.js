@@ -91,7 +91,7 @@ export default function UpdateDialog({
     actions.push(<Button key="retry" type="primary" onClick={() => check(autoInstall)}>Retry</Button>);
   }
   return (
-    <Modal title="Update DARA" open={open} onCancel={onClose} afterClose={afterClose} wrapClassName="dara-update-dialog"
+    <Modal title="Update AUTRIX" open={open} onCancel={onClose} afterClose={afterClose} wrapClassName="dara-update-dialog"
       footer={[<Button key="close" onClick={onClose}>{busy ? 'Hide' : 'Close'}</Button>, ...actions]}
       width={560} maskClosable={!busy}>
       <Space direction="vertical" size={12} style={{ width: '100%' }}>

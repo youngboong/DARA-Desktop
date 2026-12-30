@@ -525,6 +525,21 @@ export default function FigureExportDialog({
   const zoomText = hasZoom ? (rangeLabel === 'Current zoom' ? `Current zoom (${span})` : `${rangeLabel} (${span})`) : rangeLabel;
   // Focus leaves the dialog before it is hidden (aria-hidden on a focused element is refused by the browser).
   const close = () => { document.activeElement?.blur?.(); onClose(); };
+  const dirtyEdits = isInteractive && hasFigureEdits(edits);
+  const handleClose = () => {
+    if (isInteractive && hasFigureEdits(editsRef.current)) {
+      Modal.confirm({
+        title: 'Discard figure edits?',
+        content: 'Label positions, custom text boxes, and phase name changes in this figure will be lost.',
+        okText: 'Discard',
+        okButtonProps: { danger: true },
+        cancelText: 'Keep editing',
+        onOk: () => close(),
+      });
+      return;
+    }
+    close();
+  };
 
   const activeAutoHklIds = new Set((meta?.hkl_items || []).map(item => item.id));
   const colorPalette = Array.from(new Set(['#000000', ...(meta?.phases || []).map(p => p.color).filter(Boolean)]));
@@ -775,15 +790,22 @@ export default function FigureExportDialog({
           { value: 'zoom', label: zoomText, disabled: !hasZoom },
           { value: 'custom', label: 'Custom' },
         ]} />
-      {effectiveRange === 'custom' ? <Space size={8} wrap>
-        <InputNumber size="small" aria-label="Custom 2θ min" placeholder="Min" step={0.5} style={{ width: 108 }}
-          min={hasFull ? Number(fullRange[0]) : undefined} max={hasFull ? Number(fullRange[1]) : undefined}
-          value={customMin} onChange={setCustomMin} addonAfter="°" />
-        <span>–</span>
-        <InputNumber size="small" aria-label="Custom 2θ max" placeholder="Max" step={0.5} style={{ width: 108 }}
-          min={hasFull ? Number(fullRange[0]) : undefined} max={hasFull ? Number(fullRange[1]) : undefined}
-          value={customMax} onChange={setCustomMax} addonAfter="°" />
-      </Space> : null}
+      {effectiveRange === 'custom' ? <>
+        <Space size={8} wrap>
+          <InputNumber size="small" aria-label="Custom 2θ min" placeholder="Min" step={0.5} style={{ width: 108 }}
+            min={hasFull ? Number(fullRange[0]) : undefined} max={hasFull ? Number(fullRange[1]) : undefined}
+            value={customMin} onChange={setCustomMin} addonAfter="°" />
+          <span>–</span>
+          <InputNumber size="small" aria-label="Custom 2θ max" placeholder="Max" step={0.5} style={{ width: 108 }}
+            min={hasFull ? Number(fullRange[0]) : undefined} max={hasFull ? Number(fullRange[1]) : undefined}
+            value={customMax} onChange={setCustomMax} addonAfter="°" />
+        </Space>
+        {!customRange ? (
+          <div style={{ color: 'var(--dara-fail)', fontSize: 'var(--dara-font-12)', marginTop: 4 }} role="alert">
+            Enter valid 2θ min and max (max must exceed min).
+          </div>
+        ) : null}
+      </> : null}
     </>}
     <div className="dara-figure-choice">
       <span className="dara-figure-choice-label">Width</span>
@@ -975,10 +997,10 @@ export default function FigureExportDialog({
     ? { width: `min(100%, calc((100vh - 300px) * ${previewState.aspect}))` }
     : undefined;
 
-  return <Modal title={title} open={open} onCancel={close} width={isInteractive ? 1060 : 960}
+  return <Modal title={title} open={open} onCancel={handleClose} maskClosable={!dirtyEdits} width={isInteractive ? 1060 : 960}
     style={{ maxWidth: '94vw' }} centered destroyOnClose
     footer={[
-      <Button key="close" onClick={close}>Close</Button>,
+      <Button key="close" onClick={handleClose}>Close</Button>,
       isInteractive ? <Button key="download" type="primary" icon={<DownloadOutlined aria-hidden="true" />}
         loading={downloading} disabled={effectiveRange === 'custom' && !customRange}
         onClick={handleInteractiveDownload}>

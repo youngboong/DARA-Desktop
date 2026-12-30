@@ -1,6 +1,7 @@
 import React from 'react';
 import { Alert, Button, Form, Input, message, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip } from 'antd';
-import { DeleteOutlined, QuestionCircleOutlined, SearchOutlined, UploadOutlined, WarningOutlined } from '@ant-design/icons';
+import { DeleteOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
+import { CrispQuestionIcon, CrispWarningIcon } from './CrispIcons';
 import { libraryOptionText, mpKeyTag, responseDetailText, uploadLibraryCifs, validationText } from './libraryHelpers.mjs';
 import { HelpButton } from './ConfidenceViews';
 import UploadButton from './UploadButton';
@@ -31,7 +32,7 @@ export function useReferenceLibrary() {
 function WarningMark({ validation }) {
   if (!validation?.length) return null;
   return <Tooltip title={<div style={{ whiteSpace: 'pre-line' }}>{validationText(validation)}</div>}>
-    <WarningOutlined style={{ color: 'var(--dara-review)', marginLeft: 6 }} aria-label="Validation warnings" />
+    <CrispWarningIcon style={{ color: 'var(--dara-review)', marginLeft: 6 }} aria-label="Validation warnings" />
   </Tooltip>;
 }
 
@@ -136,7 +137,7 @@ function LibraryManager({ library, open, onClose, onAdded, onDeleted = null }) {
   </Modal>;
 }
 
-const LIBRARY_HELP = 'Reference structures stored in DARA; they are used together with the databases above.';
+const LIBRARY_HELP = 'Reference structures stored in AUTRIX; they are used together with the databases above.';
 
 /** Form item that picks library CIFs; renders nothing when the library API is absent. */
 export function ReferenceLibraryField({ library, onAdded = null }) {
@@ -192,7 +193,7 @@ export function ReferenceLibraryField({ library, onAdded = null }) {
     {/* The help is a named button that the keyboard reaches, as the other fields' help on the Submit form. */}
     <Form.Item label="Reference library CIFs" tooltip={{ title: null,
       icon: <HelpButton label="Help: Reference library CIFs" text={LIBRARY_HELP} id="dara-help-reference-library-cifs"
-        icon={<QuestionCircleOutlined aria-hidden="true" />} /> }}>
+        icon={<CrispQuestionIcon aria-hidden="true" />} /> }}>
       <div style={{ display: 'flex', gap: 8, width: '100%' }}>
         <Form.Item name="library_cif_ids" noStyle>
           <Select mode="multiple" allowClear style={{ flex: '1 1 0', minWidth: 0 }} placeholder="Select library CIFs" aria-label="Reference library CIFs"

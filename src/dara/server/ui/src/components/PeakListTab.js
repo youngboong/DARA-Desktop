@@ -83,7 +83,10 @@ function StickyBar({ active, onHeight, children }) {
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(report);
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      onHeight(0);
+    };
   }, [active, onHeight]);
   if (!active) return children;
   return <div ref={ref} style={{
@@ -277,33 +280,33 @@ function ObservedPeaks({ taskId, query, onResponse, active, onFocusTwoTheta = nu
     return true;
   });
   const columns = [
-    { title: '#', dataIndex: 'number', className: 'dara-num', sorter: byNumber('number') },
-    { title: '2θ (°)', dataIndex: 'two_theta_deg', className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
-    { title: <Tooltip title={body.wavelength ? `Bragg's law, Kα1 of ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
-    { title: <Tooltip title="Integrated intensity from the peak search"><span>Intensity</span></Tooltip>, dataIndex: 'intensity', className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },
-    { title: <Tooltip title="Intensity relative to the strongest observed peak"><span>Rel. I (%)</span></Tooltip>, key: 'rel', className: 'dara-num',
+    { title: '#', dataIndex: 'number', width: 46, className: 'dara-num', sorter: byNumber('number') },
+    { title: '2θ (°)', dataIndex: 'two_theta_deg', width: 84, className: 'dara-num', sorter: byNumber('two_theta_deg'), render: twoThetaCell(onFocusTwoTheta) },
+    { title: <Tooltip title={body.wavelength ? `Bragg's law, Kα1 of ${body.wavelength}` : null}><span>d (Å)</span></Tooltip>, dataIndex: 'd_angstrom', width: 84, className: 'dara-num', sorter: byNumber('d_angstrom'), render: fixed(4) },
+    { title: <Tooltip title="Integrated intensity from the peak search"><span>Intensity</span></Tooltip>, dataIndex: 'intensity', width: 94, className: 'dara-num', sorter: byNumber('intensity'), render: fixed(1) },
+    { title: <Tooltip title="Intensity relative to the strongest observed peak"><span>Rel. I (%)</span></Tooltip>, key: 'rel', width: 88, className: 'dara-num',
       sorter: (a, b) => (relIntensity(a) ?? -Infinity) - (relIntensity(b) ?? -Infinity), render: (_, row) => fixed(1)(relIntensity(row)) },
     // The verdict counts unexplained peaks by their height against the strongest peak (servers that send it).
     ...(anyValue(rows, 'rel_height_percent') ? [{ title: <Tooltip title="Height relative to the strongest peak, the measure the verdict uses"><span>Height (%)</span></Tooltip>,
-      dataIndex: 'rel_height_percent', className: 'dara-num', sorter: byNumber('rel_height_percent'), render: fixed(1) }] : []),
+      dataIndex: 'rel_height_percent', width: 92, className: 'dara-num', sorter: byNumber('rel_height_percent'), render: fixed(1) }] : []),
     { title: <Tooltip title="Pseudo-Voigt Kα1 FWHM (instrument + sample)"><span>FWHM (°)</span></Tooltip>, dataIndex: 'fwhm_deg',
-      className: 'dara-num', sorter: byNumber('fwhm_deg'),
+      width: 112, className: 'dara-num', sorter: byNumber('fwhm_deg'),
       render: fwhmCell },
     ...(anyValue(rows, 'fit_note') ? [noteColumn('fit_note')] : []),
     { title: 'Phase', key: 'phase', sorter: (a, b) => Number(Boolean(a.phase)) - Number(Boolean(b.phase)) || String(a.phase_label).localeCompare(String(b.phase_label)),
       render: (_, row) => (row.phase ? <ChemicalFormula formula={phaseText(row, labelOf)} />
         : <span style={{ color: 'var(--dara-review)' }}>{row.unexplained_class ? `Unexplained (${row.unexplained_class})` : 'Unassigned'}</span>) },
-    { title: <Tooltip title="Nearest reflection within max(0.1°, calc FWHM) in database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl', render: hklCell },
-    { title: <Tooltip title="Observed − calculated 2θ"><span>Δ2θ (°)</span></Tooltip>, dataIndex: 'delta_two_theta_deg', className: 'dara-num',
+    { title: <Tooltip title="Nearest reflection within max(0.1°, calc FWHM) in database setting"><span>hkl</span></Tooltip>, dataIndex: 'hkl', width: 86, render: hklCell },
+    { title: <Tooltip title="Observed − calculated 2θ"><span>Δ2θ (°)</span></Tooltip>, dataIndex: 'delta_two_theta_deg', width: 86, className: 'dara-num',
       sorter: (a, b) => Math.abs(a.delta_two_theta_deg ?? 1e9) - Math.abs(b.delta_two_theta_deg ?? 1e9), render: fixed(3) },
-    // The plot's peak click without the mouse: select this peak for the reference search (Shift adds it).
-    ...(onPeakClick ? [{ title: <span className="dara-sr-only">Actions</span>, key: 'search', width: 40, render: (_, row) => {
+    // The plot's peak click without the mouse: select this peak for the reference search (Ctrl adds it).
+    ...(onPeakClick ? [{ title: <span className="dara-sr-only">Actions</span>, key: 'search', width: 44, render: (_, row) => {
       const peak = Number(row.two_theta_deg);
       if (!Number.isFinite(peak)) return null;
       const selected = selectedPeaks.some(value => Math.abs(value - peak) < 1e-9);
-      return <span className="dara-row-actions"><Tooltip title="Search references (Shift+click: several peaks)">
+      return <span className="dara-row-actions"><Tooltip title="Search references (Ctrl+click: several peaks)">
         <Button type="text" size="small" icon={<SearchOutlined aria-hidden="true" />} aria-pressed={selected}
-          aria-label={`Search references at ${fixed(3)(peak)}°`} onClick={event => onPeakClick(peak, event.shiftKey)} />
+          aria-label={`Search references at ${fixed(3)(peak)}°`} onClick={event => onPeakClick(peak, Boolean(event.ctrlKey || event.metaKey || event.shiftKey))} />
       </Tooltip></span>;
     } }] : []),
   ];
@@ -319,8 +322,8 @@ function ObservedPeaks({ taskId, query, onResponse, active, onFocusTwoTheta = nu
   return <>
     <StickyBar active={Boolean(header)} onHeight={onBarHeight}>{header}{filterToolbar}</StickyBar>
     <div className="dara-fit-table">
-      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} tableLayout="auto"
-        scroll={inWorkspace ? undefined : { x: 'max-content' }}
+      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} tableLayout="fixed"
+        scroll={inWorkspace ? { x: 960 } : { x: 960 }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
   </>;
@@ -372,8 +375,8 @@ function SizeStrain({ taskId, query, onResponse, active, reload, identification 
       <Button size="small" icon={<DownloadOutlined aria-hidden="true" />} href={`${API}/task/${taskId}/observed-peaks.csv?${query}`}>Download CSV</Button>
     </div>
     <div className="dara-fit-table" style={{ marginBottom: 16 }}>
-      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} tableLayout="auto"
-        scroll={inWorkspace ? undefined : { x: 'max-content' }}
+      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} tableLayout="fixed"
+        scroll={inWorkspace ? { x: 960 } : { x: 960 }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
     <h2 className="dara-section-label" style={{ fontSize: 'var(--dara-font-14)' }}><Tooltip title={WH_HELP}><span>Williamson–Hall per phase</span></Tooltip></h2>
@@ -543,8 +546,8 @@ function CalculatedReflections({ taskId, sel, active, widths = true, onFocusTwoT
   return <>
     <StickyBar active={Boolean(header)} onHeight={onBarHeight}>{header}{filterToolbar}</StickyBar>
     <div className="dara-fit-table">
-      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} tableLayout="auto"
-        scroll={inWorkspace ? undefined : { x: 'max-content' }}
+      <Table size="small" rowKey="key" loading={loading} dataSource={shown} columns={columns} tableLayout="fixed"
+        scroll={inWorkspace ? { x: 960 } : { x: 960 }}
         pagination={{ pageSize: 50, showSizeChanger: false, hideOnSinglePage: true }} />
     </div>
   </>;

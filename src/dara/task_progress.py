@@ -20,7 +20,7 @@ def progress_directory():
     return Path(value)
 
 
-def report_progress(stage, completed=None, total=None):
+def _write_progress(stage, completed=None, total=None, *, detail=None, live_fits=None):
     directory = progress_directory()
     if directory is None:
         return
@@ -36,6 +36,10 @@ def report_progress(stage, completed=None, total=None):
         pass
     data = {"stage": stage, "completed": completed, "total": total,
             "updated_at": now, "stage_started_at": started}
+    if detail is not None:
+        data["detail"] = str(detail)
+    if live_fits is not None:
+        data["live_fits"] = list(live_fits)
     temporary = directory / "progress.tmp"
     # Progress is best effort: on Windows the rename fails while the server is reading
     # progress.json, and that must never fail the analysis itself.
@@ -46,6 +50,15 @@ def report_progress(stage, completed=None, total=None):
             return
         except OSError:
             time.sleep(0.05 * (attempt + 1))
+
+
+def report_progress(stage, completed=None, total=None):
+    _write_progress(stage, completed, total)
+
+
+def report_progress_detail(stage, completed=None, total=None, *, detail=None, live_fits=None):
+    """Write progress metadata including optional detail text and live candidate fit statuses."""
+    _write_progress(stage, completed, total, detail=detail, live_fits=live_fits)
 
 
 def checkpoint_candidate(index, refinement, working_dir):

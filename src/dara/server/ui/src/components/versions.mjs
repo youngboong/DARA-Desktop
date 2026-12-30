@@ -62,7 +62,7 @@ export function isMissingEndpoint(status, detail) {
   return !text || text === 'Not Found' || /^Request failed \(HTTP \d+\)\.?$/.test(text);
 }
 
-export const SERVER_DOWN = 'The DARA server did not answer. Check that the app is still running, then try again.';
+export const SERVER_DOWN = 'The AUTRIX server did not answer. Check that the app is still running, then try again.';
 /** Read when the server answered with an error and no sentence of its own (the HTTP code stays in the browser's log). */
 export const SERVER_ERROR = 'The server reported an error. Try again.';
 /** Bare HTTP reason phrases returned in JSON `detail` carry no explanation: fall back to the caller's sentence. */

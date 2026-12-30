@@ -1,4 +1,4 @@
-"""Pure-Python HTTP client SDK, recipe loader, and CSV formatter for DARA automation."""
+"""Pure-Python HTTP client SDK, recipe loader, and CSV formatter for AUTRIX automation."""
 
 from __future__ import annotations
 
@@ -332,7 +332,7 @@ def _build_resilient_session(base_url: str) -> requests.Session:
 
 
 class DaraClient:
-    """HTTP client for headless DARA server automation."""
+    """HTTP client for headless AUTRIX server automation."""
 
     def __init__(
         self,
@@ -342,11 +342,19 @@ class DaraClient:
         session: requests.Session | None = None,
         api_token: str | None = None,
     ) -> None:
-        url = base_url if base_url is not None else os.environ.get("DARA_SERVER_URL", "http://127.0.0.1:8000")
+        url = (
+            base_url
+            if base_url is not None
+            else os.environ.get("AUTRIX_SERVER_URL") or os.environ.get("DARA_SERVER_URL") or "http://127.0.0.1:8000"
+        )
         self.base_url = url.rstrip("/")
         self.timeout = timeout
         self.session = session if session is not None else _build_resilient_session(self.base_url)
-        token = (api_token if api_token is not None else os.environ.get("DARA_API_TOKEN") or "").strip()
+        token = (
+            api_token
+            if api_token is not None
+            else os.environ.get("AUTRIX_API_TOKEN") or os.environ.get("DARA_API_TOKEN") or ""
+        ).strip()
         if token and hasattr(self.session, "headers"):
             self.session.headers["Authorization"] = f"Bearer {token}"
 

@@ -210,7 +210,7 @@ export function whoseValue(view, remembered = '') {
  */
 export function whoseOptions(users = [], remembered = '', view = null) {
   const options = [
-    ...(remembered ? [{ value: 'mine', text: `Mine (${remembered})`, user: remembered, exact: true }] : []),
+    ...(remembered ? [{ value: 'mine', text: remembered, user: remembered, exact: true }] : []),
     { value: 'all', text: 'All users', user: '', exact: false },
     ...users.filter(name => !sameUser(name, remembered))
       .map(name => ({ value: `user:${name.trim().toLowerCase()}`, text: name, user: name, exact: true })),

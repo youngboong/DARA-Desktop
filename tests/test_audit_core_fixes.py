@@ -608,7 +608,7 @@ def test_identification_allows_none_model(monkeypatch):
 
 
 def test_dara_launcher_source_is_csharp5_and_has_fixes():
-    text = Path("packaging/launcher/DaraLauncher.cs").read_text(encoding="utf-8")
+    text = Path("packaging/launcher/AutrixLauncher.cs").read_text(encoding="utf-8")
     assert "void PostZoomFactor(bool sync)" in text
     assert r'\"zoom-query\"' in text
     assert "webViewReady.IsFaulted || webViewReady.IsCanceled" in text

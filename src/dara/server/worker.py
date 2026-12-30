@@ -1,10 +1,11 @@
+import json
 import logging
 import os
+import queue
 import subprocess
 import sys
 import threading
 import time
-import sys
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,8 +88,318 @@ def _should_stop(stop_event) -> bool:
     return (stop_event is not None and stop_event.is_set()) or _server_gone()
 
 
+def _job_weight(record: dict) -> str:
+    """Classify queued task as ``'light'`` (concurrent-safe) or ``'heavy'`` (exclusive)."""
+    job = record.get("job") or {}
+    meta = job.get("metadata") or {}
+    settings = meta.get("submission_settings") or {}
+    mode = str(settings.get("analysis_mode") or "").lower()
+    if mode == "identification":
+        return "light"
+    cls = str(job.get("@class") or job.get("function", {}).get("@callable") or "")
+    if "RefinementMaker" in cls:
+        return "light"
+    kwargs = job.get("function_kwargs") or {}
+    if not mode:
+        mode = str(kwargs.get("analysis_mode") or "").lower()
+    if mode == "known_mixture":
+        if kwargs.get("fixed_phase_cifs") or len(kwargs.get("precursors") or ()) <= 4:
+            return "light"
+    return "heavy"
+
+
+def _max_parallel_light_jobs() -> int:
+    override = (os.environ.get("DARA_MAX_CONCURRENT_JOBS") or "").strip()
+    if override.isdigit() and int(override) > 0:
+        return min(4, int(override))
+    try:
+        from dara.hardware import effective_cpu_budget
+
+        return min(3, max(1, effective_cpu_budget() // 4))
+    except Exception:  # noqa: BLE001
+        return 1
+
+
+def _ready_job_records() -> list[dict]:
+    """Lightweight READY task metadata ordered by ``submitted_time``."""
+    with get_worker_store() as worker_store:
+        return list(
+            worker_store.query(
+                criteria={"status": "READY"},
+                properties=[
+                    "uuid", "index", "status", "submitted_time",
+                    "job.metadata.submission_settings.analysis_mode",
+                    "job.metadata.series",
+                    "job.function_kwargs.analysis_mode",
+                    "job.function_kwargs.fixed_phase_cifs",
+                    "job.function_kwargs.precursors",
+                    "job.@class",
+                ],
+                sort={"submitted_time": 1},
+            )
+        )
+
+
+def _series_prev_pending(record: dict, blocked_uuids: set[str]) -> bool:
+    series = ((record.get("job") or {}).get("metadata") or {}).get("series") or {}
+    if not series.get("sequential"):
+        return False
+    prev_uuid = series.get("prev_uuid")
+    return bool(prev_uuid and prev_uuid in blocked_uuids)
+
+
+class _WarmWorker:
+    """One persistent Python subprocess that keeps scientific imports and ``spg.json`` warm."""
+
+    def __init__(self, env: dict):
+        self.env = dict(env)
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "dara.server.warm_worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            env=self.env,
+        )
+        self.lines: "queue.Queue[str | None]" = queue.Queue()
+        self.alive = True
+        self.retired = False
+        self.handled = 0
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+
+    def _read_loop(self) -> None:
+        try:
+            for line in self.proc.stdout:
+                self.lines.put(line)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self.lines.put(None)
+
+    def wait_ready(self, timeout: float = 45.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                self.alive = False
+                return False
+            remaining = max(0.05, deadline - time.monotonic())
+            try:
+                line = self.lines.get(timeout=min(0.25, remaining))
+            except queue.Empty:
+                continue
+            if line is None:
+                self.alive = False
+                return False
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("ready"):
+                return True
+        self.alive = False
+        return False
+
+    def send(self, payload: dict) -> bool:
+        if not self.alive or self.proc.poll() is not None:
+            self.alive = False
+            return False
+        try:
+            self.proc.stdin.write(json.dumps(payload) + "\n")
+            self.proc.stdin.flush()
+            return True
+        except OSError:
+            self.alive = False
+            return False
+
+    def poll_done(self, timeout: float = 0.25) -> dict | None:
+        try:
+            line = self.lines.get(timeout=timeout)
+        except queue.Empty:
+            if self.proc.poll() is not None:
+                self.alive = False
+                return {"done": True, "ok": False, "exited": True, "returncode": self.proc.poll()}
+            return None
+        if line is None:
+            self.alive = False
+            return {"done": True, "ok": False, "exited": True, "returncode": self.proc.poll()}
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return None
+        if msg.get("done"):
+            self.handled = int(msg.get("handled") or (self.handled + 1))
+            return msg
+        return None
+
+    def close(self, kill: bool = False) -> None:
+        self.retired = True
+        self.alive = False
+        if self.proc.poll() is not None:
+            return
+        if not kill:
+            try:
+                self.proc.stdin.write('{"shutdown": true}\n')
+                self.proc.stdin.flush()
+                self.proc.wait(timeout=3)
+                return
+            except Exception:  # noqa: BLE001
+                pass
+        _terminate_tree(self.proc)
+
+
+class _WarmWorkerPool:
+    """Small pool keeping 1 warm worker idle and spawning up to ``max_workers`` on demand."""
+
+    def __init__(self, max_workers: int, max_jobs_per_worker: int = 25):
+        self.max_workers = max(1, int(max_workers))
+        self.max_jobs_per_worker = max_jobs_per_worker
+        self._lock = threading.Lock()
+        self._idle: list[_WarmWorker] = []
+
+    def _base_env(self) -> dict:
+        from dara.server.mp_router import sync_worker_mp_key
+
+        env = os.environ.copy()
+        sync_worker_mp_key(env)
+        return env
+
+    def acquire(self) -> _WarmWorker | None:
+        with self._lock:
+            while self._idle:
+                worker = self._idle.pop()
+                if worker.alive and worker.proc.poll() is None and worker.handled < self.max_jobs_per_worker:
+                    return worker
+                worker.close(kill=True)
+        try:
+            worker = _WarmWorker(self._base_env())
+            if worker.wait_ready():
+                return worker
+            worker.close(kill=True)
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not start warm worker; falling back to cold subprocess.", exc_info=True)
+        return None
+
+    def release(self, worker: _WarmWorker | None) -> None:
+        if worker is None:
+            return
+        if not worker.alive or worker.retired or worker.proc.poll() is not None or worker.handled >= self.max_jobs_per_worker:
+            worker.close(kill=not worker.alive)
+            return
+        with self._lock:
+            if len(self._idle) < self.max_workers:
+                self._idle.append(worker)
+                return
+        worker.close(kill=False)
+
+    def warm_one(self) -> None:
+        with self._lock:
+            if self._idle:
+                return
+        worker = self.acquire()
+        if worker is not None:
+            self.release(worker)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            workers = list(self._idle)
+            self._idle.clear()
+        for worker in workers:
+            worker.close(kill=False)
+
+
+def _run_job_warm(uuid: str, pool: _WarmWorkerPool, stop_event=None, single_bgmn_threads: int | None = None) -> None:
+    """Supervise one job on a persistent warm worker (falling back to ``run_job`` if unavailable)."""
+    from dara.server import task_index
+    from dara.server.mp_router import sync_worker_mp_key
+    from dara.server.task_control_router import task_directory
+
+    with get_worker_store() as store:
+        record = store.query_one({"uuid": uuid})
+        if not record or record["status"] != "READY":
+            return
+        record.update(status="RUNNING", start_time=datetime.now(timezone.utc))
+        store.update(record)
+        task_index.upsert_task_record(record)
+    directory = task_directory(uuid)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    worker = pool.acquire()
+    if worker is None:
+        # Warm worker unavailable: revert to READY briefly and delegate to cold run_job.
+        with get_worker_store() as store:
+            record = store.query_one({"uuid": uuid})
+            if record and record["status"] == "RUNNING":
+                record["status"] = "READY"
+                store.update(record)
+        run_job(uuid, stop_event)
+        return
+
+    mp_env: dict = {}
+    sync_worker_mp_key(mp_env)
+    cmd = {
+        "uuid": uuid,
+        "progress_dir": str(directory),
+        "mp_api_key": mp_env.get("MP_API_KEY"),
+        "clear_mp_api_key": "MP_API_KEY" not in mp_env,
+        "single_bgmn_threads": single_bgmn_threads,
+        "max_jobs": pool.max_jobs_per_worker,
+    }
+    cancelled = False
+    killed = False
+    exited_rc = None
+    try:
+        if not worker.send(cmd):
+            exited_rc = worker.proc.poll()
+        else:
+            while True:
+                msg = worker.poll_done(timeout=0.25)
+                if msg is not None:
+                    if msg.get("exited"):
+                        exited_rc = msg.get("returncode")
+                    break
+                with get_worker_store() as store:
+                    record = store.query_one({"uuid": uuid}, properties=["status"])
+                status = (record or {}).get("status")
+                if status in {"CANCELLING", "CANCELLED"} or (directory / "cancel.requested").exists() or _should_stop(stop_event):
+                    cancelled = True
+                    killed = True
+                    worker.close(kill=True)
+                    with get_worker_store() as store:
+                        rec = store.query_one({"uuid": uuid})
+                        if rec and rec["status"] != "COMPLETED":
+                            rec.update(status="CANCELLED", end_time=datetime.now(timezone.utc))
+                            store.update(rec)
+                            task_index.upsert_task_record(rec)
+                    return
+    except Exception:
+        killed = True
+        worker.close(kill=True)
+        logger.exception("Warm job supervisor failed for %s", uuid)
+    finally:
+        if killed or not worker.alive:
+            pool.release(None)
+            worker.close(kill=True)
+        else:
+            pool.release(worker)
+        with get_worker_store() as store:
+            rec = store.query_one({"uuid": uuid})
+            if rec and rec["status"] in {"RUNNING", "CANCELLING"}:
+                rec.update(
+                    status="FIZZLED",
+                    end_time=datetime.now(timezone.utc),
+                    error=_exit_message(directory, exited_rc),
+                )
+                store.update(rec)
+                task_index.upsert_task_record(rec)
+        if not cancelled:
+            _maybe_schedule_auto_retry(uuid, directory, stop_event)
+
+
 def worker_process(stop_event=None, settings=None, wake_event=None):
-    """Start the job worker process."""
+    """Start the job worker process with persistent warm workers and adaptive concurrency."""
     logger.info("Starting worker process for job execution...")
     if settings:
         for key, value in settings.items():
@@ -100,21 +411,99 @@ def worker_process(stop_event=None, settings=None, wake_event=None):
     with get_worker_store() as worker_store:  # a store older than the counter: its numbers count as issued
         _record_issued(worker_store, _issued_index(worker_store))
 
-    while not _should_stop(stop_event):
-        # Read again for every job: a member set READY again by an automatic retry runs before
-        # the next member of its series, which is seeded from it.
-        pending = get_all_pending_jobs(sort_by_submitted_time=True)
-        if pending:
-            logger.debug(f"Job {pending[0]} has started...")
-            run_job(pending[0], stop_event)
-            continue
-        if wake_event is not None:
-            wake_event.wait(1.0)
-            wake_event.clear()
-        elif stop_event is not None:
-            stop_event.wait(0.5)
-        else:
-            time.sleep(0.5)
+    use_warm = os.environ.get("DARA_WARM_WORKER", "on").strip().lower() != "off"
+    if not use_warm:
+        while not _should_stop(stop_event):
+            pending = get_all_pending_jobs(sort_by_submitted_time=True)
+            if pending:
+                logger.debug(f"Job {pending[0]} has started...")
+                run_job(pending[0], stop_event)
+                continue
+            if wake_event is not None:
+                wake_event.wait(1.0)
+                wake_event.clear()
+            elif stop_event is not None:
+                stop_event.wait(0.5)
+            else:
+                time.sleep(0.5)
+        return
+
+    max_light = _max_parallel_light_jobs()
+    pool = _WarmWorkerPool(max_workers=max_light)
+    threading.Thread(target=pool.warm_one, name="dara-warm-boot", daemon=True).start()
+    active: dict[str, tuple[str, threading.Thread]] = {}
+    active_lock = threading.Lock()
+    done_event = threading.Event()
+
+    def _launch(uid: str, weight: str, single_threads: int | None) -> None:
+        def _runner():
+            try:
+                _run_job_warm(uid, pool, stop_event, single_bgmn_threads=single_threads)
+            finally:
+                with active_lock:
+                    active.pop(uid, None)
+                done_event.set()
+
+        t = threading.Thread(target=_runner, name=f"dara-job-{uid[:8]}", daemon=True)
+        with active_lock:
+            active[uid] = (weight, t)
+        t.start()
+
+    try:
+        while not _should_stop(stop_event):
+            try:
+                pending = _ready_job_records()
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not read pending queue", exc_info=True)
+                pending = []
+            with active_lock:
+                active_uuids = set(active.keys())
+                has_heavy = any(w == "heavy" for w, _ in active.values())
+                light_count = sum(1 for w, _ in active.values() if w == "light")
+            pending_uuids = {rec["uuid"] for rec in pending}
+            blocked = active_uuids | pending_uuids
+            launched = False
+            for rec in pending:
+                uid = rec["uuid"]
+                if uid in active_uuids:
+                    continue
+                if _series_prev_pending(rec, blocked - {uid}):
+                    continue
+                weight = _job_weight(rec)
+                if weight == "heavy":
+                    if not active_uuids:
+                        _launch(uid, weight, None)
+                        launched = True
+                        break
+                    continue
+                # Light job: run up to max_light concurrently when no heavy job owns the CPU.
+                if not has_heavy and light_count < max_light:
+                    light_count += 1
+                    try:
+                        from dara.hardware import effective_cpu_budget
+
+                        slots = max(1, min(max_light, light_count + 1 if light_count < max_light else light_count))
+                        per_job_threads = max(2, effective_cpu_budget() // slots) if max_light > 1 else None
+                    except Exception:  # noqa: BLE001
+                        per_job_threads = None
+                    _launch(uid, weight, per_job_threads)
+                    active_uuids.add(uid)
+                    launched = True
+            if launched:
+                continue
+            if wake_event is not None:
+                wake_event.wait(0.4)
+                wake_event.clear()
+                done_event.clear()
+            else:
+                done_event.wait(0.4)
+                done_event.clear()
+    finally:
+        with active_lock:
+            threads = [t for _, t in active.values()]
+        for t in threads:
+            t.join(timeout=5.0)
+        pool.shutdown()
 
 
 def _terminate_tree(process):
@@ -207,6 +596,9 @@ def _maybe_schedule_auto_retry(uuid: str, directory: Path | None = None, stop_ev
         record["error"] = None
         record["end_time"] = None
         store.update(record)
+    from dara.server import task_index
+
+    task_index.upsert_task_record(record)
     logger.warning(
         "Auto-retrying job %s (attempt %d/%d) after transient failure (%s).",
         uuid, new_retries, MAX_AUTO_RETRIES, failure["code"],
@@ -616,6 +1008,9 @@ def execute_job(uuid):
             if ((job.get("job") or {}).get("metadata") or {}).get("submission_settings", {}).get("auto_adopt_high"):
                 _maybe_auto_adopt(job, _extract_output_document(uuid, result))
             worker_store.update(job)
+            from dara.server import task_index
+
+            task_index.upsert_task_record(job)
             return result
         except Exception:
             job = worker_store.query_one(criteria={"uuid": uuid})
@@ -623,6 +1018,9 @@ def execute_job(uuid):
             job["error"] = format_exc()
             job["end_time"] = datetime.now(tz=timezone.utc)
             worker_store.update(job)
+            from dara.server import task_index
+
+            task_index.upsert_task_record(job)
         except KeyboardInterrupt:
             job["status"] = "FIZZLED"
             job["error"] = format_exc()
@@ -669,7 +1067,11 @@ def add_task_record(record: dict) -> int:
     with _TASK_RECORD_LOCK, get_worker_store() as worker_store:
         next_index = _issued_index(worker_store) + 1
         _record_issued(worker_store, next_index)  # before the record: a failed write skips a number at worst
-        worker_store.update({**record, **extra, "index": next_index})
+        stored = {**record, **extra, "index": next_index}
+        worker_store.update(stored)
+    from dara.server import task_index
+
+    task_index.upsert_task_record(stored)
     if record.get("status") == "READY":
         notify_worker()
     return next_index  # never issued twice: the counter remembers the numbers of deleted tasks
@@ -713,6 +1115,9 @@ def mark_running_jobs_as_fizzled(identification: bool = False):
             job["error"] = ("The server stopped before the identification finished." if identification
                             else "Unexpected shutdown of the worker process.")
             worker_store.update(job)
+            from dara.server import task_index
+
+            task_index.upsert_task_record(job)
             logger.warning(
                 f"Job {job['uuid']} marked as fizzled due to previous shutdown."
             )

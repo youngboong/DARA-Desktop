@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, Input, Space, Tag, Tooltip, Typography } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import { UploadOutlined, EyeOutlined } from '@ant-design/icons';
 import { API, requestJson } from './QuickRefineProgress';
 import ChemicalFormula, { SpaceGroupSymbol } from './ChemicalFormula';
 import UploadButton from './UploadButton';
@@ -132,41 +132,61 @@ export default function ReferenceSearch({
       size="small" icon={<UploadOutlined aria-hidden="true" />}>Upload CIF and add…</UploadButton>
     {error ? <Alert type="error" showIcon style={{ marginTop: 8 }} message={error} /> : null}
     {items && !items.length ? <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>{`No matches for "${query}". Upload a CIF to add it.`}</Text> : null}
-    {items?.length ? <div style={{ marginTop: 8 }}>
+    {items?.length ? <ul className="dara-cand-list" style={{ marginTop: 8 }}>
       {items.map(item => {
         const key = `search|${item.source}`;
         const previewing = previewRef === key;
         const existing = existingOf?.(item.ref);
         const staged = isStaged(item.ref);
-        return <div key={item.source} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid var(--dara-border)' }}>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <strong><ChemicalFormula formula={item.formula || item.ref} /></strong>
-            <Text type="secondary">
-              {', '}
-              {item.spacegroup_symbol ? (
-                <Tooltip title={item.spacegroup_number ? `Space group No. ${item.spacegroup_number}` : null}>
-                  <span><SpaceGroupSymbol symbol={item.spacegroup_symbol} /></span>
-                </Tooltip>
-              ) : item.spacegroup_number ? `SG ${item.spacegroup_number}` : 'SG ?'}
-              {`, ${item.database} ${item.database_id || ''}`}
-            </Text>
-            {item.e_hull != null ? <Text type="secondary">{`, E_hull ${Number(item.e_hull).toFixed(3)} eV/atom`}</Text> : null}
-            {(item.source.startsWith('cod:') || item.source.startsWith('mp:')) && !item.cached ? <Tag style={{ marginLeft: 6 }}>download</Tag> : null}
-          </span>
-          <Space size="small" style={{ flexShrink: 0 }}>
-            {onPreview && taskId ? <Button size="small" loading={loadingTicks === item.source} onClick={() => preview(item)}>
-              {previewing ? 'Hide ticks' : 'Preview ticks'}
-            </Button> : null}
-            {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} /> : <>
-              {onStage ? <Button size="small" loading={adding === `stage:${item.source}`}
-                disabled={busy || (adding && adding !== `stage:${item.source}`)} onClick={() => stage(item)}>
-                {staged ? 'Staged' : 'Stage'}
-              </Button> : null}
-              <Button size="small" loading={adding === item.source} disabled={busy || (adding && adding !== item.source)} onClick={() => add(item)}>Add</Button>
-            </>}
-          </Space>
-        </div>;
+        const needsDownload = (item.source.startsWith('cod:') || item.source.startsWith('mp:')) && !item.cached;
+        const sgNode = item.spacegroup_symbol ? (
+          <Tooltip title={item.spacegroup_number ? `Space group No. ${item.spacegroup_number}` : null}>
+            <span className="dara-cand-sg">{'('}<SpaceGroupSymbol symbol={item.spacegroup_symbol} />{')'}</span>
+          </Tooltip>
+        ) : item.spacegroup_number ? (
+          <span className="dara-cand-sg">{`(No. ${item.spacegroup_number})`}</span>
+        ) : null;
+        const srcLabel = `${item.database || ''}${item.database_id ? ` ${item.database_id}` : ''}`.trim();
+        const metricText = item.e_hull != null
+          ? `E_hull ${Number(item.e_hull).toFixed(3)} eV/atom`
+          : (srcLabel || 'Reference structure');
+        return <li key={item.source} className={`dara-cand-row${previewing ? ' is-previewing' : ''}`}>
+          <div className="dara-cand-line1">
+            <span className="dara-cand-name">
+              <Tooltip title={item.ref} placement="topLeft">
+                <strong><ChemicalFormula formula={item.formula || item.ref} /></strong>
+              </Tooltip>
+              {sgNode}
+            </span>
+            <span className="dara-cand-meta">
+              {srcLabel ? <span className="dara-cand-src">{srcLabel}</span> : null}
+              {needsDownload ? <Tag className="dara-cand-pill">download</Tag> : null}
+            </span>
+          </div>
+          <div className="dara-cand-line2">
+            <span className="dara-cand-metrics" title={metricText}>{metricText}</span>
+            <span className="dara-cand-actions">
+              {onPreview && taskId ? (
+                <Button size="small" className="dara-cand-ticks" aria-pressed={previewing} icon={<EyeOutlined aria-hidden="true" />}
+                  loading={loadingTicks === item.source} aria-label={previewing ? 'Hide ticks' : 'Preview ticks'}
+                  onClick={() => preview(item)}>
+                  {previewing ? 'Hide' : 'Ticks'}
+                </Button>
+              ) : null}
+              {existing ? <ExistingMark existing={existing} onOpenVersion={onOpenVersion} /> : <>
+                {onStage ? (
+                  <Button size="small" className="dara-ws-toggle" aria-pressed={staged} loading={adding === `stage:${item.source}`}
+                    disabled={busy || (adding && adding !== `stage:${item.source}`)} onClick={() => stage(item)}>
+                    {staged ? 'Staged' : 'Stage'}
+                  </Button>
+                ) : null}
+                <Button size="small" type="primary" loading={adding === item.source}
+                  disabled={busy || (adding && adding !== item.source)} onClick={() => add(item)}>Add</Button>
+              </>}
+            </span>
+          </div>
+        </li>;
       })}
-    </div> : null}
+    </ul> : null}
   </div>;
 }

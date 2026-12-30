@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert, Button, Progress, Space, Tooltip, message } from 'antd';
-import { CloseCircleFilled } from '@ant-design/icons';
+import { CrispCloseIcon } from './CrispIcons';
 import { SERVER_ERROR, failureText, isMissingEndpoint, progressLabel, progressView } from './versions.mjs';
 
 export const API = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8001/api';
@@ -240,7 +240,7 @@ function ProgressLine({ job, now, onCancel, onDismiss }) {
     const title = job.label ? `Re-refinement failed: ${job.label}` : 'Re-refinement failed';
     const reason = job.error || 'The server did not report a reason.';
     return <div className="dara-ws-status is-failed" role="alert">
-      <CloseCircleFilled aria-hidden="true" className="dara-ws-status-icon" />
+      <CrispCloseIcon aria-hidden="true" className="dara-ws-status-icon" />
       <Tooltip title={`${title}. ${reason}`}>
         <span className="dara-ws-status-text"><strong>{title}.</strong> {reason}</span>
       </Tooltip>

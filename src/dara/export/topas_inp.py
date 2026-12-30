@@ -215,7 +215,7 @@ def topas_input(refinement, document, meta=None, reference_cifs=None) -> str:
     anode, wavelength = _wavelength(search)
     lower, upper = _range(document, refinement)
     lines = [
-        "' DARA starting model for TOPAS - review before use",
+        "' AUTRIX starting model for TOPAS - review before use",
         "' Scale factors, peak shapes and the background are starting values only.",
         'xdd "pattern.xy"',
         "    bkg @ 0 0 0 0 0 0",

@@ -107,7 +107,7 @@ _RULES: list[tuple[str, re.Pattern, str, str]] = [
             re.I,
         ),
         "Parallel worker (Ray) startup failed",
-        "Close other DARA instances or check firewall/antivirus local port rules.",
+        "Close other AUTRIX instances or check firewall/antivirus local port rules.",
     ),
     (
         "memory",

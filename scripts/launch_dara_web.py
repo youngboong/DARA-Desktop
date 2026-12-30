@@ -1,4 +1,4 @@
-"""Open a startup page before importing DARA's scientific dependencies."""
+"""Open a startup page before importing AUTRIX's scientific dependencies."""
 
 import argparse
 import json
@@ -17,17 +17,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from windows_ca_bundle import apply_ca_bundle  # noqa: E402
 
 
-PAGE = """<!doctype html><html><meta charset="utf-8"><title>Starting DARA</title>
+PAGE = """<!doctype html><html><meta charset="utf-8"><title>Starting AUTRIX</title>
 <style>body{font:18px system-ui;max-width:850px;margin:70px auto;padding:24px;
 background:#f7f8f5;color:#1c1f1d}pre{white-space:pre-wrap;overflow-wrap:anywhere;
 background:white;padding:20px;border:1px solid #e4e7e1}h1{color:#24382e}</style>
-<h1 id="title">Starting DARA...</h1>
-<p id="message">Loading the analysis libraries. This page will open DARA automatically.</p>
+<h1 id="title">Starting AUTRIX...</h1>
+<p id="message">Loading the analysis libraries. This page will open AUTRIX automatically.</p>
 <pre id="log"></pre><script>
 async function update(){try{const r=await fetch('/status',{cache:'no-store'});
 const s=await r.json();document.getElementById('log').textContent=s.log;
 if(s.ready){location.replace(s.url);return;}
-if(s.error){document.getElementById('title').textContent='DARA could not start';
+if(s.error){document.getElementById('title').textContent='AUTRIX could not start';
 document.getElementById('message').textContent=s.error;return;}
 }catch(e){document.getElementById('message').textContent=
 'START is no longer responding. Check the START window for details.';}
@@ -94,10 +94,10 @@ def run_server():
     # Keep all heavy imports after the startup page is available. Also select
     # this checkout even when the environment contains the upstream wheel.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    print("Loading DARA and scientific libraries...", flush=True)
+    print("Loading AUTRIX and scientific libraries...", flush=True)
     from dara.cli import main
 
-    print("Starting DARA web server...", flush=True)
+    print("Starting AUTRIX web server...", flush=True)
     sys.argv = ["dara", "server"]
     main()
 
@@ -106,7 +106,7 @@ def launch(port=8898, timeout=180, no_browser=False, command=None):
     """Keep startup failures visible and supervise the owned server process."""
     url = f"http://127.0.0.1:{port}/"
     if server_ready(url):
-        print(f"DARA is already running. Opening another window: {url}", flush=True)
+        print(f"AUTRIX is already running. Opening another window: {url}", flush=True)
         if not no_browser:
             open_browser(url)
         return 0

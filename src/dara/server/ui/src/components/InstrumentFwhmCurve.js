@@ -84,7 +84,7 @@ export function FwhmCurveDialog({ profile, profileLabel = profile, open, onClose
     fetch(curveUrl(profile))
       .then(async response => {
         if (response.status === 404) return null;
-        if (!response.ok) throw new Error(await detail(response, 'DARA could not read the stored curve. Close this dialog and open it again.'));
+        if (!response.ok) throw new Error(await detail(response, 'AUTRIX could not read the stored curve. Close this dialog and open it again.'));
         return response.json();
       })
       .then(curve => { if (current) { setStored(curve); setMeasuring(!curve); } })

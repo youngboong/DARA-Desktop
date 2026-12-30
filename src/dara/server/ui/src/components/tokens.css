@@ -5,17 +5,26 @@
   --dara-shell-text: #f7f8f5;
   --dara-shell-text-dim: rgba(247, 248, 245, 0.78);
   --dara-shell-mark: #c99a2e;
-  --dara-ground: #f7f8f5;
+  --dara-ground: #f6f7f5;
   --dara-mark: #b5482a;
   --dara-text: #1c1f1d;
   --dara-text-secondary: #4a504c;
   --dara-text-hint: #5a605c;
   --dara-border: #e4e7e1;
+  --dara-border-subtle: #eaece7;
   --dara-border-strong: #c9cdc6;
+  --dara-input-border: #cfd4cd;
   /* Interactive form-control boundary & off-switch track (>= 3.1:1 on white, ground and sunken surfaces; WCAG 1.4.11). */
   --dara-control-border: #868c88;
   --dara-surface: #ffffff;
   --dara-surface-sunken: #f2f4f0;
+  --dara-btn-bg: #ffffff;
+  --dara-btn-border: #c3cbc6;
+  --dara-btn-hover: #eef4f8;
+  --dara-btn-hover-border: #8eb0c9;
+  --dara-btn-active: #e0ecf4;
+  --dara-btn-shadow: 0 1px 2px rgba(24, 29, 26, 0.08);
+  --dara-seg-bg: #eaede8;
   /* Data blue for links, primary buttons and focus (5.6:1 on white). */
   --dara-accent: #3f6c8f;
   --dara-accent-hover: #2d5170;
@@ -25,25 +34,39 @@
   --dara-review: #874d00;       --dara-review-bg: #fffbe6;  --dara-review-border: #ffe58f;
   --dara-fail: #a8071a;         --dara-fail-bg: #fff1f0;    --dara-fail-border: #ffa39e;
   --dara-info: #3f6c8f;         --dara-info-bg: #eef3f7;    --dara-info-border: #c3d4e1;
+  --dara-escalate: #ad340e;     --dara-escalate-bg: #fde8df; --dara-escalate-border: #efb49a;
   --dara-neutral: #4a504c; --dara-neutral-bg: #f2f4f0; --dara-neutral-border: #d2d6ce;
   --dara-brass-bg: #dfb54c;
   /* Verdict badge tints (compact status pill inside the crisp white verdict bar). */
   --dara-verdict-high-bg: #edf7e6;
   --dara-verdict-check-bg: #fff8db;
   --dara-verdict-check-border: #f0d078;
-  --dara-verdict-expert-bg: #fff2cc;
+  --dara-verdict-expert-bg: #fde8df;
   --dara-limited: var(--dara-review);
   --dara-failed: var(--dara-fail);
   --dara-space-1: 4px; --dara-space-2: 8px; --dara-space-3: 12px;
   --dara-space-4: 16px; --dara-space-5: 24px; --dara-space-6: 32px;
   --dara-font-12: 12px; --dara-font-13: 13px; --dara-font-14: 14px;
   --dara-font-16: 16px; --dara-font-20: 20px; --dara-font-24: 24px;
-  --dara-radius: 3px;
-  --dara-radius-md: 4px;
-  --dara-shadow-card: 0 1px 2px rgba(28, 31, 29, 0.045);
-  --dara-shadow-popover: 0 4px 14px rgba(28, 31, 29, 0.11), 0 1px 3px rgba(28, 31, 29, 0.06);
+  --dara-radius: 6px;
+  --dara-radius-md: 10px;
+  --dara-radius-pill: 999px;
+  --dara-shadow-card: 0 1px 3px rgba(24, 29, 26, 0.05), 0 0 0 1px rgba(24, 29, 26, 0.04);
+  --dara-shadow-popover: 0 8px 24px rgba(24, 29, 26, 0.12), 0 1px 4px rgba(24, 29, 26, 0.06);
 }
 .dara-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.anticon svg,
+.dara-crisp-icon {
+  shape-rendering: geometricPrecision;
+}
+.dara-crisp-anticon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  vertical-align: -0.2em;
+  flex-shrink: 0;
+}
 
 /* Browser surfaces in the palette. */
 body { background: var(--dara-ground); color: var(--dara-text); }
@@ -63,12 +86,12 @@ body { background: var(--dara-ground); color: var(--dara-text); }
 .ant-input-number-input:focus,
 .ant-input-number-input:focus-visible,
 .ant-input-affix-wrapper input:focus,
-.ant-input-affix-wrapper input:focus-visible,
 .ant-picker-input > input:focus,
 .ant-picker-input > input:focus-visible,
 .ant-checkbox-input:focus-visible,
 .ant-radio-input:focus-visible,
 .ant-mentions > textarea:focus-visible { outline: none !important; box-shadow: none !important; }
+.ant-input-affix-wrapper input:focus-visible { outline: none !important; }
 .ant-select:not(.ant-select-show-search) .ant-select-selection-search-input { caret-color: transparent; cursor: pointer; }
 .ant-input:focus,
 .ant-input:focus-visible,
@@ -90,7 +113,8 @@ body { background: var(--dara-ground); color: var(--dara-text); }
 .ant-table, .ant-descriptions-item-content, .ant-tag { font-variant-numeric: tabular-nums; }
 
 /* Hairline tables: no grey header block, one rule under the head and between rows. */
-.ant-table { background: var(--dara-surface); }
+.ant-table { background: transparent; font-size: var(--dara-font-13); }
+.ant-table-container { background: var(--dara-surface); }
 .ant-table-thead > tr > th {
   background: var(--dara-surface);
   color: var(--dara-text-secondary);
@@ -99,7 +123,7 @@ body { background: var(--dara-ground); color: var(--dara-text); }
   border-bottom: 1px solid var(--dara-border-strong);
 }
 .ant-table-thead > tr > th::before { display: none; }
-.ant-table-tbody > tr > td { border-bottom: 1px solid var(--dara-border); }
+.ant-table-tbody > tr > td { border-bottom: 1px solid var(--dara-border); font-size: var(--dara-font-13); }
 .ant-table-tbody > tr.ant-table-row:hover > td { background: var(--dara-surface-sunken); }
 /* One selection tint, kept under the pointer (antd's is #e6f7ff, and the hover rule above turned it grey). */
 .ant-table-tbody > tr.ant-table-row-selected > td, .ant-table-tbody > tr.ant-table-row-selected:hover > td { background: var(--dara-accent-bg); }
@@ -126,6 +150,9 @@ body { background: var(--dara-ground); color: var(--dara-text); }
   box-shadow: var(--dara-shadow-popover);
   border-radius: var(--dara-radius-md);
 }
+.ant-select-dropdown, .ant-popover-inner, .ant-modal-content {
+  overflow: hidden;
+}
 /* Dialog titles share the 14 px / 600 card-head size across modals and confirmations. */
 .ant-modal-title, .ant-modal-confirm-body .ant-modal-confirm-title { font-size: var(--dara-font-14); font-weight: 600; color: var(--dara-text); }
 .ant-modal-header { padding: 12px 18px; border-bottom: 1px solid var(--dara-border); border-radius: var(--dara-radius-md) var(--dara-radius-md) 0 0; }
@@ -138,21 +165,43 @@ body { background: var(--dara-ground); color: var(--dara-text); }
 .ant-dropdown-menu-item:hover, .ant-dropdown-menu-submenu-title:hover { background: var(--dara-surface-sunken); }
 .ant-dropdown-menu-item-danger:not(.ant-dropdown-menu-item-disabled):hover { background: var(--dara-fail-bg); color: var(--dara-fail); }
 
-/* Single controls take the 3px token radius; compound groups round outer ends only. */
-.ant-btn, .ant-input, .ant-select-selector, .ant-input-number, .ant-tag, .ant-alert { border-radius: var(--dara-radius) !important; }
+/* Single controls take the 6px token radius; segmented radio groups sit in a unified pill tray. */
+.ant-btn, .ant-input, .ant-select-selector, .ant-input-number, .ant-alert { border-radius: var(--dara-radius) !important; }
+.ant-input-affix-wrapper { border-radius: var(--dara-radius) !important; }
+.ant-radio-group:has(.ant-radio-button-wrapper) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--dara-seg-bg);
+  border-radius: calc(var(--dara-radius) + 2px);
+}
+.ant-radio-group.dara-mode-radio:has(.ant-radio-button-wrapper) {
+  display: flex;
+  width: 100%;
+}
 .ant-radio-button-wrapper {
-  border-radius: 0 !important;
-  background: var(--dara-surface);
-  color: var(--dara-text);
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  height: auto;
+  line-height: 22px;
+  padding: 3px 11px;
+  border: 0 !important;
+  border-radius: var(--dara-radius) !important;
+  background: transparent;
+  color: var(--dara-text-secondary);
+  font-weight: 500;
+  box-shadow: none !important;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.ant-radio-group-small .ant-radio-button-wrapper {
+  padding: 1px 9px;
+  line-height: 20px;
+  font-size: var(--dara-font-12);
 }
 .ant-radio-button-wrapper::before { display: none !important; }
-.ant-radio-button-wrapper:first-child { border-radius: var(--dara-radius) 0 0 var(--dara-radius) !important; }
-.ant-radio-button-wrapper:last-child { border-radius: 0 var(--dara-radius) var(--dara-radius) 0 !important; }
-.ant-radio-button-wrapper:first-child:last-child { border-radius: var(--dara-radius) !important; }
 .ant-btn-group > .ant-btn:first-child:not(:last-child) { border-radius: var(--dara-radius) 0 0 var(--dara-radius) !important; }
 .ant-btn-group > .ant-btn:last-child:not(:first-child) { border-radius: 0 var(--dara-radius) var(--dara-radius) 0 !important; }
 .ant-btn-group > .ant-btn:not(:first-child):not(:last-child) { border-radius: 0 !important; }
+.ant-btn-group > .ant-btn + .ant-btn { border-left: 1px solid rgba(28, 31, 29, 0.10) !important; margin-left: 0 !important; }
 .ant-input-number-group > .ant-input-number:first-child { border-radius: var(--dara-radius) 0 0 var(--dara-radius) !important; }
 .ant-input-number-group-addon:last-child {
   border-radius: 0 var(--dara-radius) var(--dara-radius) 0 !important;
@@ -180,41 +229,82 @@ body { background: var(--dara-ground); color: var(--dara-text); }
   white-space: nowrap;
 }
 
-/* Status tags: the app picks a role (statusTone.mjs) and antd renders it as a preset colour class.
-   These rules replace the preset palette so every tag meets 4.5:1 and the words stay on the tag. */
-.ant-tag { padding: 1px 7px; font-size: var(--dara-font-12); line-height: 18px; font-weight: 500; }
-.ant-tag-green { color: var(--dara-ok); background: var(--dara-ok-bg); border-color: var(--dara-ok-border); }
-.ant-tag-gold, .ant-tag-orange, .ant-tag-volcano { color: var(--dara-review); background: var(--dara-review-bg); border-color: var(--dara-review-border); }
-.ant-tag-red { color: var(--dara-fail); background: var(--dara-fail-bg); border-color: var(--dara-fail-border); }
-.ant-tag-blue, .ant-tag-geekblue, .ant-tag-processing { color: var(--dara-info); background: var(--dara-info-bg); border-color: var(--dara-info-border); }
-.ant-tag-purple, .ant-tag-magenta, .ant-tag-grey { color: var(--dara-neutral); background: var(--dara-neutral-bg); border-color: var(--dara-neutral-border); }
-.ant-tag:not([class*="ant-tag-"]), .ant-tag-default { color: var(--dara-neutral); background: var(--dara-neutral-bg); border-color: var(--dara-neutral-border); }
+/* Status tags: borderless soft tinted pills with leading dot on semantic statuses (contrast >= 4.5:1). */
+.ant-tag {
+  border: 0 !important;
+  border-radius: var(--dara-radius-pill) !important;
+  padding: 2px 9px;
+  font-size: var(--dara-font-12);
+  line-height: 18px;
+  font-weight: 500;
+}
+.ant-tag-green { color: var(--dara-ok); background: #eaf6e4; }
+.ant-tag-gold, .ant-tag-orange, .ant-tag-volcano { color: var(--dara-review); background: #fdf3d7; }
+.ant-tag-red { color: var(--dara-fail); background: #fceae8; }
+.ant-tag-blue, .ant-tag-geekblue, .ant-tag-processing { color: var(--dara-info); background: #e8f1f8; }
+.ant-tag-purple, .ant-tag-magenta, .ant-tag-grey { color: var(--dara-neutral); background: var(--dara-neutral-bg); }
+.ant-tag:not([class*="ant-tag-"]), .ant-tag-default { color: var(--dara-neutral); background: var(--dara-neutral-bg); }
+.ant-tag-green:not(.dara-tag-nodot):not(:has(.anticon))::before,
+.ant-tag-gold:not(.dara-tag-nodot):not(:has(.anticon))::before,
+.ant-tag-orange:not(.dara-tag-nodot):not(:has(.anticon))::before,
+.ant-tag-volcano:not(.dara-tag-nodot):not(:has(.anticon))::before,
+.ant-tag-red:not(.dara-tag-nodot):not(:has(.anticon))::before,
+.ant-tag-lime:not(.dara-tag-nodot):not(:has(.anticon))::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: 1px;
+  background: currentColor;
+  opacity: 0.85;
+}
 
 /* Accent: darker blue for links and primary buttons (contrast), scoped to what the app uses. */
 a, .ant-btn-link, .ant-typography a { color: var(--dara-accent); }
 a:hover, .ant-btn-link:hover, .ant-typography a:hover { color: var(--dara-accent-hover); }
-.ant-btn-primary { background: var(--dara-accent); border-color: var(--dara-accent); font-weight: 500; }
+.ant-btn-primary { background: var(--dara-accent); border-color: var(--dara-accent); font-weight: 600; }
 .ant-btn-primary:hover, .ant-btn-primary:focus { background: var(--dara-accent-hover); border-color: var(--dara-accent-hover); }
 .ant-btn-primary:not([disabled]):active { background: #24425c; border-color: #24425c; }
 .ant-btn[disabled], .ant-btn[disabled]:hover, .ant-btn[disabled]:focus,
-.ant-btn-primary[disabled], .ant-btn-primary[disabled]:hover { color: var(--dara-text-hint); background: var(--dara-surface-sunken); border-color: var(--dara-border); opacity: 0.75; }
-.ant-btn-link { background: transparent; }
-.ant-btn-dashed:not([disabled]) { border-color: var(--dara-control-border); color: var(--dara-text); background: var(--dara-surface); }
+.ant-btn-primary[disabled], .ant-btn-primary[disabled]:hover { color: var(--dara-text-hint); background: var(--dara-surface-sunken); border-color: var(--dara-border); box-shadow: none; opacity: 0.72; }
+.ant-btn-link { background: transparent; border-color: transparent; }
+.ant-btn-dashed:not([disabled]) { border-color: var(--dara-border-strong); color: var(--dara-text); background: var(--dara-surface-sunken); }
 .ant-btn-dashed:not([disabled]):hover, .ant-btn-dashed:not([disabled]):focus { background: var(--dara-accent-bg); border-color: var(--dara-accent); color: var(--dara-accent-hover); }
-.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]) { color: var(--dara-fail); border-color: var(--dara-fail-border); background: var(--dara-surface); }
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]) { color: var(--dara-fail); border-color: transparent; background: var(--dara-fail-bg); }
 .ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):hover,
-.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):focus { color: var(--dara-fail); border-color: var(--dara-fail); background: var(--dara-fail-bg); }
-.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):active { background: #ffe1df; border-color: var(--dara-fail); }
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):focus { color: var(--dara-fail); border-color: transparent; background: #fde0dd; }
+.ant-btn-dangerous:not(.ant-btn-primary):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):active { background: #fad0cb; border-color: transparent; }
 .ant-menu-horizontal > .ant-menu-item-selected, .ant-menu-horizontal > .ant-menu-item-selected a, .ant-menu-horizontal > .ant-menu-item:hover a { color: var(--dara-accent); }
 .ant-menu-horizontal > .ant-menu-item-selected::after { border-bottom-color: var(--dara-accent); }
-.ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) { background: var(--dara-accent); border-color: var(--dara-accent); color: #ffffff; font-weight: 500; position: relative; z-index: 1; }
-.ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover { background: var(--dara-accent-hover); border-color: var(--dara-accent-hover); color: #ffffff; }
-/* Outline groups: active tint + weight without pseudo-element stripe. */
+.ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
 .ant-radio-group-outline .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
-.ant-radio-group-outline .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):first-child { background: var(--dara-accent-bg); color: var(--dara-accent-hover); border-color: var(--dara-accent); font-weight: 600; position: relative; z-index: 1; }
-.ant-radio-group-outline .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover { background: var(--dara-accent-bg); color: var(--dara-accent-hover); border-color: var(--dara-accent-hover); }
-.ant-radio-button-wrapper:not(.ant-radio-button-wrapper-disabled):not(.ant-radio-button-wrapper-checked):hover { background: var(--dara-surface-sunken); color: var(--dara-accent-hover); border-color: var(--dara-accent); position: relative; z-index: 1; }
-.ant-radio-button-wrapper-disabled { color: var(--dara-text-hint) !important; background: var(--dara-surface-sunken) !important; border-color: var(--dara-border) !important; opacity: 0.72; }
+.ant-radio-group-outline .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):first-child {
+  background: var(--dara-surface);
+  color: var(--dara-text);
+  font-weight: 600;
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 1px 2px rgba(24, 29, 26, 0.10), 0 0 0 1px rgba(24, 29, 26, 0.04) !important;
+}
+.ant-radio-group-solid .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover,
+.ant-radio-group-outline .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
+  background: var(--dara-surface);
+  color: var(--dara-text);
+}
+.dara-mode-radio .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
+.dara-mode-radio .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
+  color: var(--dara-accent-hover);
+}
+.ant-radio-button-wrapper:not(.ant-radio-button-wrapper-disabled):not(.ant-radio-button-wrapper-checked):hover {
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--dara-text);
+  border-color: transparent;
+  position: relative;
+  z-index: 1;
+}
+.ant-radio-button-wrapper-disabled { color: var(--dara-text-hint) !important; background: transparent !important; border-color: transparent !important; opacity: 0.55; }
 /* Slider: antd's light blue (1.6:1) becomes the accent, one step darker under the pointer; the rail uses the control border below. */
 .ant-slider-track { background-color: var(--dara-accent); }
 .ant-slider:hover .ant-slider-track { background-color: var(--dara-accent-hover); }
@@ -270,27 +360,35 @@ a:hover, .ant-btn-link:hover, .ant-typography a:hover { color: var(--dara-accent
 .dara-failure pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--dara-font-12); }
 
 .ant-spin-dot-item { background-color: var(--dara-accent); }
-/* Interactive form controls: 3:1+ border contrast on white/sunken surfaces (card dividers stay quiet on --dara-border). */
+/* Inputs use a calm hairline border on white; checkboxes/radios/switches/sliders keep WCAG 3:1+ border. */
 .ant-input:not([disabled]):not(:hover):not(:focus):not(.ant-input-status-error),
 .ant-input-affix-wrapper:not(.ant-input-affix-wrapper-disabled):not(:hover):not(.ant-input-affix-wrapper-focused):not(.ant-input-affix-wrapper-status-error),
 .ant-input-number:not(.ant-input-number-disabled):not(:hover):not(.ant-input-number-focused):not(.ant-input-number-status-error),
 .ant-input-number-group-addon,
-.ant-select:not(.ant-select-disabled):not(.ant-select-borderless):not(.ant-select-focused):not(.ant-select-status-error) .ant-select-selector:not(:hover),
+.ant-select:not(.ant-select-disabled):not(.ant-select-borderless):not(.ant-select-focused):not(.ant-select-status-error) .ant-select-selector:not(:hover) {
+  border-color: var(--dara-input-border);
+}
 .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled) .ant-checkbox:not(.ant-checkbox-checked):not(.ant-checkbox-indeterminate) .ant-checkbox-inner,
-.ant-radio-wrapper:not(.ant-radio-wrapper-disabled) .ant-radio:not(.ant-radio-checked) .ant-radio-inner,
-.ant-radio-button-wrapper:not(.ant-radio-button-wrapper-disabled):not(.ant-radio-button-wrapper-checked):not(:hover),
-.ant-btn-default:not(.ant-btn-dangerous):not([disabled]):not(:hover):not(:focus),
-.ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-dashed):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):not(:hover):not(:focus) {
+.ant-radio-wrapper:not(.ant-radio-wrapper-disabled) .ant-radio:not(.ant-radio-checked) .ant-radio-inner {
   border-color: var(--dara-control-border);
+}
+/* Default clickable buttons use a crisp raised white surface with border and subtle shadow so they clearly stand apart from flat read-only chips. */
+.ant-btn-default:not(.ant-btn-dangerous):not([disabled]):not(:hover):not(:focus):not([aria-pressed='true']),
+.ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-dashed):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):not(:hover):not(:focus):not([aria-pressed='true']) {
+  background: var(--dara-btn-bg);
+  border-color: var(--dara-btn-border);
+  color: var(--dara-text);
+  font-weight: 500;
+  box-shadow: var(--dara-btn-shadow);
 }
 .ant-switch:not(.ant-switch-checked):not(.ant-switch-disabled) { background-color: var(--dara-control-border); }
 .ant-switch:not(.ant-switch-checked):not(.ant-switch-disabled):hover { background-color: #6d736f; }
 .ant-slider-rail { background-color: var(--dara-control-border); }
 .ant-slider:hover .ant-slider-rail { background-color: #6d736f; }
 /* Remaining antd default blue: default-button hover, sort carets, upload and info icons. */
-.ant-btn-default:not(.ant-btn-dangerous):not([disabled]):hover, .ant-btn-default:not(.ant-btn-dangerous):not([disabled]):focus, .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):hover,
-.ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):focus { color: var(--dara-accent-hover); background: var(--dara-surface-sunken); border-color: var(--dara-accent); }
-.ant-btn-default:not(.ant-btn-dangerous):not([disabled]):active, .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):active { background: var(--dara-accent-bg); }
+.ant-btn-default:not(.ant-btn-dangerous):not([disabled]):not([aria-pressed='true']):hover, .ant-btn-default:not(.ant-btn-dangerous):not([disabled]):not([aria-pressed='true']):focus, .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):hover:not([aria-pressed='true']),
+.ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):focus:not([aria-pressed='true']) { color: var(--dara-accent-hover); background: var(--dara-btn-hover); border-color: var(--dara-btn-hover-border); box-shadow: 0 1px 3px rgba(63, 108, 143, 0.14); }
+.ant-btn-default:not(.ant-btn-dangerous):not([disabled]):not([aria-pressed='true']):active, .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.ant-btn-link):not(.ant-btn-text):not([disabled]):active:not([aria-pressed='true']) { background: var(--dara-btn-active); border-color: var(--dara-accent); color: var(--dara-accent-hover); box-shadow: inset 0 1px 2px rgba(24, 29, 26, 0.10); }
 .ant-btn-text:not([disabled]):hover { background: var(--dara-surface-sunken); border-color: transparent; }
 .ant-table-column-sorter-up.active, .ant-table-column-sorter-down.active, .ant-table-filter-trigger.active { color: var(--dara-accent); }
 .ant-upload.ant-upload-drag p.ant-upload-drag-icon .anticon, .ant-alert-info .ant-alert-icon { color: var(--dara-accent); }
@@ -300,21 +398,27 @@ a:hover, .ant-btn-link:hover, .ant-typography a:hover { color: var(--dara-accent
 /* Wide key-value tables scroll inside themselves on narrow screens. */
 .ant-descriptions-view { overflow-x: auto; }
 .ant-spin { color: var(--dara-accent); }
-/* Numeric columns: header aligned with the right-aligned figures. */
-.ant-table-thead > tr > th.dara-num, .ant-table-thead > tr > th.dara-num .ant-table-column-title { text-align: right; }
-.ant-table-thead > tr > th.dara-num .ant-table-column-sorters { justify-content: flex-end; gap: 4px; }
-.ant-table-thead > tr > th.dara-num .ant-table-column-title { flex: 0 1 auto; }
-/* Table rows read from the top line; a text column after a right-aligned number gets a gutter. */
-.ant-table-tbody > tr > td { vertical-align: top; }
-.ant-table-tbody > tr > td.dara-num + td:not(.dara-num), .ant-table-thead > tr > th.dara-num + th:not(.dara-num) { padding-left: 24px; }
+/* Numeric columns: left-aligned inside tables with tabular-nums so every column scans down one straight edge. */
+.ant-table .dara-num { text-align: left; }
+.ant-table-thead > tr > th.dara-num, .ant-table-thead > tr > th.dara-num .ant-table-column-title { text-align: left; }
+.ant-table-thead > tr > th .ant-table-column-sorters { justify-content: flex-start; gap: 4px; }
+.ant-table-thead > tr > th .ant-table-column-title { flex: 0 1 auto; }
+/* Short scalar/badge columns: header, sort arrows, and cell values share one center axis. */
+.ant-table th.dara-col-center,
+.ant-table td.dara-col-center,
+.ant-table-thead > tr > th.dara-col-center,
+.ant-table-thead > tr > th.dara-col-center .ant-table-column-title { text-align: center; }
+.ant-table-thead > tr > th.dara-col-center .ant-table-column-sorters { justify-content: center; gap: 4px; }
+.ant-table td.dara-col-center .ant-tag { margin-right: 0; }
+/* Table cells center vertically so short metrics, status pills, and action buttons align with taller rows. */
+.ant-table-tbody > tr > td { vertical-align: middle; }
 .dara-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-/* "Expert review" (role escalate, preset lime): the review amber with a full-strength border and weight,
-   one step above "Check"; red stays for failures. */
-.ant-tag-lime { color: var(--dara-review); background: var(--dara-review-bg); border-color: var(--dara-review); font-weight: 600; }
-/* The "Expert review" banner in the same escalate tone: warning amber, full-strength border and icon, bold title. */
-.ant-alert.dara-alert-escalate { border-color: var(--dara-review); }
-.dara-alert-escalate .ant-alert-icon { color: var(--dara-review); }
-.dara-alert-escalate .ant-alert-message { font-weight: 600; }
+/* "Expert review" (role escalate, preset lime): warm orange-red pill, distinct from yellow "Check". */
+.ant-tag-lime { color: var(--dara-escalate); background: var(--dara-escalate-bg); font-weight: 600; }
+/* The "Expert review" banner in the same orange-red escalate tone. */
+.ant-alert.dara-alert-escalate { border-color: var(--dara-escalate-border); background: var(--dara-escalate-bg); }
+.dara-alert-escalate .ant-alert-icon { color: var(--dara-escalate); }
+.dara-alert-escalate .ant-alert-message { color: var(--dara-escalate); font-weight: 600; }
 /* Progress bars in the accent (antd's blue and green otherwise); a failed one in the failure red. */
 .ant-progress-bg, .ant-progress-success-bg, .ant-progress-status-success .ant-progress-bg { background-color: var(--dara-accent); }
 .ant-progress-status-success .ant-progress-text { color: var(--dara-accent); }
@@ -322,6 +426,7 @@ a:hover, .ant-btn-link:hover, .ant-typography a:hover { color: var(--dara-accent
 .ant-progress-status-exception .ant-progress-text { color: var(--dara-fail); }
 /* Forced-colors (Windows High Contrast): sits after the accent rules so Highlight wins over --dara-accent. */
 @media (forced-colors: active) {
+  .ant-btn, .ant-tag { border: 1px solid ButtonText !important; }
   .ant-table-tbody > tr.ant-table-row:focus-visible > td { outline: 2px solid Highlight; outline-offset: -2px; }
   .ant-switch { border: 1px solid ButtonText; }
   .ant-switch-handle::before { forced-color-adjust: none; background: ButtonText; }

@@ -1,7 +1,7 @@
-"""Copy the DARA sources into the desktop build folder (run by packaging/build_dist.ps1).
+"""Copy the AUTRIX sources into the desktop build folder (run by packaging/build_dist.ps1).
 
 The bundled CPython already has every dependency installed. This script adds what is
-specific to DARA, keeping the repository layout so the existing scripts work unchanged:
+specific to AUTRIX, keeping the repository layout so the existing scripts work unchanged:
 
     <app>/src/dara        the package (no BGMNwin, __pycache__, UI source, *.map, stale UI chunks)
     <app>/bin/xrd.cmd     command-line shortcut invoking bundled python -m dara.cli
@@ -35,12 +35,24 @@ MAP_ENTRY = re.compile(r'(\d+):"([^"]+)"')
 
 
 def live_ui_assets(public: Path) -> tuple[set[str], set[str]]:
-    """Root-level JS/CSS files the current Gatsby build can load: (all referenced, must exist).
+    """Root-level JS/CSS files the current Vite or Gatsby build can load: (all referenced, must exist)."""
+    vite_manifest = public / "vite-manifest.json"
+    if vite_manifest.is_file():
+        manifest = json.loads(vite_manifest.read_text(encoding="utf-8"))
+        live: set[str] = set()
+        required: set[str] = set()
+        for entry in manifest.values():
+            if not isinstance(entry, dict):
+                continue
+            file_rel = entry.get("file")
+            if isinstance(file_rel, str):
+                live.add(file_rel)
+                required.add(file_rel)
+            for css_rel in entry.get("css") or ():
+                live.add(css_rel)
+                required.add(css_rel)
+        return live, required
 
-    Every build leaves its hashed files behind in ui/public; only the ones referenced by
-    webpack.stats.json, chunk-map.json, the HTML pages and the current webpack runtime's
-    chunk table belong to the build that index.html serves.
-    """
     stats = json.loads((public / "webpack.stats.json").read_text(encoding="utf-8"))
     runtime = next(name for name in stats["assetsByChunkName"]["app"] if name.startswith("webpack-runtime-"))
     texts = [
@@ -81,7 +93,9 @@ def make_ignore(src_root: Path, public: Path, live: set[str]):
 
 def check_ui(public_out: Path, required: set[str]) -> None:
     """Self-check: every chunk the current build loads was copied."""
-    assert len(required) > 10, "too few UI chunks found; the UI pruning rules no longer match the build"
+    is_vite = (public_out / "vite-manifest.json").is_file()
+    min_chunks = 1 if is_vite else 11
+    assert len(required) >= min_chunks, "too few UI chunks found; the UI pruning rules no longer match the build"
     missing = sorted(name for name in required if not (public_out / name).is_file())
     assert not missing, f"UI assets referenced by the build are missing: {missing}"
     assert (public_out / "index.html").is_file(), "index.html missing"
@@ -122,13 +136,18 @@ def main(argv=None) -> int:
     xrd_cmd = (
         "@echo off\r\n"
         "setlocal\r\n"
-        'set "DARA_APP=%~dp0.."\r\n'
-        'if not defined SSL_CERT_FILE if exist "%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem" (\r\n'
-        '    set "SSL_CERT_FILE=%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
-        '    set "REQUESTS_CA_BUNDLE=%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
-        '    set "CURL_CA_BUNDLE=%DARA_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        'set "AUTRIX_APP=%~dp0.."\r\n'
+        'if not defined SSL_CERT_FILE if exist "%AUTRIX_APP%\\tools\\certs\\autrix-ca-bundle.pem" (\r\n'
+        '    set "SSL_CERT_FILE=%AUTRIX_APP%\\tools\\certs\\autrix-ca-bundle.pem"\r\n'
+        '    set "REQUESTS_CA_BUNDLE=%AUTRIX_APP%\\tools\\certs\\autrix-ca-bundle.pem"\r\n'
+        '    set "CURL_CA_BUNDLE=%AUTRIX_APP%\\tools\\certs\\autrix-ca-bundle.pem"\r\n'
         ")\r\n"
-        '"%DARA_APP%\\python\\python.exe" -I -X utf8 -m dara.cli %*\r\n'
+        'if not defined SSL_CERT_FILE if exist "%AUTRIX_APP%\\tools\\certs\\dara-ca-bundle.pem" (\r\n'
+        '    set "SSL_CERT_FILE=%AUTRIX_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        '    set "REQUESTS_CA_BUNDLE=%AUTRIX_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        '    set "CURL_CA_BUNDLE=%AUTRIX_APP%\\tools\\certs\\dara-ca-bundle.pem"\r\n'
+        ")\r\n"
+        '"%AUTRIX_APP%\\python\\python.exe" -I -X utf8 -m dara.cli %*\r\n'
         "exit /b %ERRORLEVEL%\r\n"
     )
     (bin_dir / "xrd.cmd").write_bytes(xrd_cmd.encode("ascii"))
@@ -148,7 +167,7 @@ def main(argv=None) -> int:
     dist_info.mkdir(exist_ok=True)
     (dist_info / "METADATA").write_text(
         f"Metadata-Version: 2.1\nName: {project['name']}\nVersion: {project['version']}\n", encoding="utf-8")
-    (dist_info / "INSTALLER").write_text("DARA Desktop build\n", encoding="utf-8")
+    (dist_info / "INSTALLER").write_text("AUTRIX Desktop build\n", encoding="utf-8")
 
     ok = compileall.compile_dir(app / "src", quiet=1, workers=0)
     ok &= compileall.compile_dir(scripts, quiet=1, workers=0)

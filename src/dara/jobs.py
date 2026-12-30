@@ -8,7 +8,7 @@ import re
 import shutil
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from inspect import signature
 from itertools import product
@@ -365,6 +365,29 @@ def _can_use_direct_known_refinement(
                 return False
         entries.append((formula, sg, elements))
     return True
+
+
+def _candidate_phase_labels(result) -> list[str]:
+    """Deduplicated formula labels for one candidate hypothesis's progress card."""
+    from dara.search.prefilter import stem_formula
+
+    labels: list[str] = []
+    for slot in getattr(result, "phases", None) or ():
+        if not slot:
+            continue
+        first = slot[0]
+        stem = Path(getattr(first, "path", first)).stem
+        label = stem_formula(stem) or stem.split("_", 1)[0] or stem
+        if label not in labels:
+            labels.append(label)
+    return labels
+
+
+def _live_fits_best_detail(live_fits: list[dict]) -> str | None:
+    rwps = [entry["rwp"] for entry in live_fits if entry.get("rwp") is not None]
+    if not rwps:
+        return None
+    return f"Best Rwp {min(rwps):.2f} %"
 
 
 def _load_observed_peaks_safe(pattern_path: Path, search_kwargs: dict):
@@ -1153,7 +1176,16 @@ class PhaseSearchMaker(Maker):
         if _can_use_direct_known_refinement(
             analysis_mode, fixed_stems, cif_paths, max_phases_req, self.run_final_refinement, user_formulas
         ):
-            report_progress("Final candidate refinement", 0, 1)
+            from dara.task_progress import report_progress_detail
+
+            direct_phases = [RefinementPhase.make(path) for path in cif_paths]
+            direct_live = [{
+                "index": 1,
+                "phases": _candidate_phase_labels(SimpleNamespace(phases=tuple((p,) for p in direct_phases))),
+                "status": "running",
+                "rwp": None,
+            }]
+            report_progress_detail("Final candidate refinement", 0, 1, live_fits=direct_live)
             refinement_kwargs = {
                 key: value
                 for key, value in search_kwargs.items()
@@ -1197,7 +1229,6 @@ class PhaseSearchMaker(Maker):
                     **extra,
                 )
 
-            direct_phases = [RefinementPhase.make(path) for path in cif_paths]
             try:
                 selected_direct = _direct_prepare(
                     SimpleNamespace(phases=tuple((p,) for p in direct_phases))
@@ -1259,7 +1290,12 @@ class PhaseSearchMaker(Maker):
                                 direct_result = _without_phases(direct_result, set(dropped2))
                             direct_result = _with_refinement(direct_result, direct_refined)
                     checkpoint_candidate(1, direct_result.refinement_result, direct_dir)
-                    report_progress("Final candidate refinement", 1, 1)
+                    direct_live[0]["status"] = "done"
+                    direct_live[0]["rwp"] = round(float(direct_result.refinement_result.lst_data.rwp), 2)
+                    report_progress_detail(
+                        "Final candidate refinement", 1, 1,
+                        detail=_live_fits_best_detail(direct_live), live_fits=direct_live,
+                    )
                     direct_candidates = [(direct_result, float(direct_result.refinement_result.lst_data.rwp), direct_dir)]
                     direct_done = True
                 else:
@@ -1450,8 +1486,6 @@ class PhaseSearchMaker(Maker):
                         candidate_index,
                     )
                     shutil.rmtree(candidate_dir, ignore_errors=True)
-                    with state_lock:
-                        report_progress("Final candidate refinement", candidate_index, len(results))
                     return None
                 if (
                     screening_rwp is not None
@@ -1498,24 +1532,54 @@ class PhaseSearchMaker(Maker):
                             shutil.rmtree(retry_dir, ignore_errors=True)
                 return (candidate_index, result, refined, selected_phases, screening_rwp, candidate_dir)
 
+            from dara.task_progress import report_progress_detail
+
             indexed_results = list(enumerate(zip(results, screening_rwps), start=1))
+            use_parallel = final_parallel > 1 and final_deadline is None
+            live_fits = [
+                {
+                    "index": idx,
+                    "phases": _candidate_phase_labels(res),
+                    "status": "running" if (use_parallel and idx <= final_parallel) else "queued",
+                    "rwp": None,
+                }
+                for idx, (res, _) in indexed_results
+            ]
+            report_progress_detail("Final candidate refinement", 0, len(results), live_fits=live_fits)
             collected: list[tuple] = []
-            if final_parallel > 1 and final_deadline is None:
+            completed_count = 0
+            if use_parallel:
                 with ThreadPoolExecutor(max_workers=final_parallel) as pool:
-                    futures = [
-                        pool.submit(_fit_candidate, idx, res, srwp)
+                    future_map = {
+                        pool.submit(_fit_candidate, idx, res, srwp): idx
                         for idx, (res, srwp) in indexed_results
-                    ]
-                    fitted_items = [item for fut in futures if (item := fut.result()) is not None]
-                prune_threads = adaptive_single_refinement_threads()
-                for idx, result, refined, selected_phases, screening_rwp, candidate_dir in fitted_items:
-                    result, refined, selected_phases = prune(
-                        result, refined, selected_phases, candidate_dir, idx, finished, threads=prune_threads
-                    )
-                    finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
-                    checkpoint_candidate(idx, refined, candidate_dir)
-                    report_progress("Final candidate refinement", idx, len(results))
-                    collected.append((idx, _with_refinement(result, refined), screening_rwp, candidate_dir))
+                    }
+                    for fut in as_completed(future_map):
+                        orig_idx = future_map[fut]
+                        item = fut.result()
+                        completed_count += 1
+                        if item is None:
+                            live_fits[orig_idx - 1]["status"] = "failed"
+                        else:
+                            idx, result, refined, selected_phases, screening_rwp, candidate_dir = item
+                            result, refined, selected_phases = prune(
+                                result, refined, selected_phases, candidate_dir, idx, finished, threads=final_threads
+                            )
+                            finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
+                            checkpoint_candidate(idx, refined, candidate_dir)
+                            live_fits[idx - 1]["status"] = "done"
+                            live_fits[idx - 1]["rwp"] = round(float(refined.lst_data.rwp), 2)
+                            collected.append((idx, _with_refinement(result, refined), screening_rwp, candidate_dir))
+                        next_queued = next((entry for entry in live_fits if entry["status"] == "queued"), None)
+                        if next_queued is not None:
+                            next_queued["status"] = "running"
+                        report_progress_detail(
+                            "Final candidate refinement",
+                            completed_count,
+                            len(results),
+                            detail=_live_fits_best_detail(live_fits),
+                            live_fits=live_fits,
+                        )
             else:
                 for candidate_index, (result, screening_rwp) in indexed_results:
                     if (
@@ -1527,9 +1591,25 @@ class PhaseSearchMaker(Maker):
                         final_refinement_skipped = len(results) - candidate_index + 1
                         final_refinement_attempted = candidate_index - 1
                         break
-                    report_progress("Final candidate refinement", candidate_index - 1, len(results))
+                    live_fits[candidate_index - 1]["status"] = "running"
+                    report_progress_detail(
+                        "Final candidate refinement",
+                        completed_count,
+                        len(results),
+                        detail=_live_fits_best_detail(live_fits),
+                        live_fits=live_fits,
+                    )
                     item = _fit_candidate(candidate_index, result, screening_rwp)
+                    completed_count += 1
                     if item is None:
+                        live_fits[candidate_index - 1]["status"] = "failed"
+                        report_progress_detail(
+                            "Final candidate refinement",
+                            completed_count,
+                            len(results),
+                            detail=_live_fits_best_detail(live_fits),
+                            live_fits=live_fits,
+                        )
                         continue
                     idx, result, refined, selected_phases, screening_rwp, candidate_dir = item
                     result, refined, selected_phases = prune(
@@ -1537,8 +1617,16 @@ class PhaseSearchMaker(Maker):
                     )
                     finished[_phases_key(selected_phases)] = (refined, candidate_dir, selected_phases)
                     checkpoint_candidate(idx, refined, candidate_dir)
-                    report_progress("Final candidate refinement", idx, len(results))
+                    live_fits[idx - 1]["status"] = "done"
+                    live_fits[idx - 1]["rwp"] = round(float(refined.lst_data.rwp), 2)
                     collected.append((idx, _with_refinement(result, refined), screening_rwp, candidate_dir))
+                    report_progress_detail(
+                        "Final candidate refinement",
+                        completed_count,
+                        len(results),
+                        detail=_live_fits_best_detail(live_fits),
+                        live_fits=live_fits,
+                    )
 
             collected.sort(key=lambda item: item[0])
             refined_candidates = [(item[1], item[2], item[3]) for item in collected]

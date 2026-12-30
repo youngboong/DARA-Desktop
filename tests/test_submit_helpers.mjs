@@ -297,7 +297,7 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.equal(readFailure('Could not read pattern: notpattern.txt: no numeric data found.', 'notpattern.txt'), 'No numeric data found.');
   assert.equal(readFailure('Could not read pattern: unsupported format', 'a.raw'), 'Unsupported format');
   assert.equal(readFailure('Failed to fetch', 'a.xy'), 'Failed to fetch');
-  assert.equal(readFailure('The DARA server did not answer.', 'a.xy'), 'The DARA server did not answer.');
+  assert.equal(readFailure('The AUTRIX server did not answer.', 'a.xy'), 'The AUTRIX server did not answer.');
   console.log('server detail text ok');
 }
 
@@ -364,4 +364,21 @@ console.log('element entry, recent sets, file-name tokens and preview ok');
   assert.equal(tabLeavesStops([a], box, true), true);
   assert.equal(tabLeavesStops([], box, false), true);
   console.log('u10a submit helpers ok');
+}
+
+// refinement control normalization and inherited base defaults
+{
+  const { normalizeNewControls, baseControlDefaults } = await import('../src/dara/server/ui/src/components/submitHelpers.mjs');
+  assert.equal(normalizeNewControls(null), null);
+  assert.deepEqual(normalizeNewControls({ lattice: 'inherit', lattice_percent: 2, orientation: 'SPHAR4', peak_width: 'refine' }),
+    { lattice: 'inherit', lattice_percent: 2, orientation: 'inherit', peak_width: 'inherit' });
+  assert.deepEqual(normalizeNewControls({ lattice: 'fixed', lattice_percent: 2, orientation: 'SPHAR2', peak_width: 'instrument_only' }),
+    { lattice: 'fixed', lattice_percent: 2, orientation: 'SPHAR2', peak_width: 'instrument_only' });
+  assert.deepEqual(baseControlDefaults(null),
+    { orientation: 'SPHAR4', peakWidth: 'refine', latticeFixed: false, latticeLabel: 'Default (±2 %)' });
+  assert.deepEqual(baseControlDefaults({ gewicht: '0_0', k1: 'fixed', k2: 'fixed', b1: 'fixed', lattice_range: 'fixed' }),
+    { orientation: 'isotropic', peakWidth: 'instrument_only', latticeFixed: true, latticeLabel: 'Fixed, 0 % (default)' });
+  assert.deepEqual(baseControlDefaults({ gewicht: 'SPHAR2', k1: 'fixed', k2: '0_0^0.001', b1: 'fixed', lattice_range: 0.03 }),
+    { orientation: 'SPHAR2', peakWidth: 'refine', latticeFixed: false, latticeLabel: 'Default (±3 %)' });
+  console.log('refinement control helpers ok');
 }

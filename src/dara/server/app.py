@@ -49,7 +49,7 @@ def _must_revalidate_frontend(path: str, content_type: str) -> bool:
     normalized = path.replace("\\", "/").lstrip("/")
     return (
         content_type.startswith("text/html")
-        or normalized == "chunk-map.json"
+        or normalized in ("chunk-map.json", "vite-manifest.json")
         or normalized.startswith("page-data/")
     )
 

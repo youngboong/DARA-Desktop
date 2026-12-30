@@ -1,16 +1,21 @@
 """Status, cancellation and download of completed refinement checkpoints."""
+import asyncio
 import io
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from dara.server import task_index
 from dara.server.setting import get_dara_server_settings
 from dara.server.utils import get_worker_store
+
+TERMINAL_STATES = frozenset({"COMPLETED", "FIZZLED", "CANCELLED"})
 
 router = APIRouter(prefix="/api")
 
@@ -69,9 +74,7 @@ def _runtime_fields(record, state, now=None) -> dict:
     }
 
 
-@router.get("/task/{task_id}/progress")
-async def progress(task_id: int):
-    record = _record(task_id)
+def _progress_payload(record) -> dict:
     directory = task_directory(record["uuid"])
     try:
         state = json.loads((directory / "progress.json").read_text(encoding="utf-8"))
@@ -80,6 +83,48 @@ async def progress(task_id: int):
     return {**state, "status": record["status"],
             "completed_candidates": len(list(directory.glob("candidate_*.zip"))),
             **_runtime_fields(record, state)}
+
+
+@router.get("/task/{task_id}/progress")
+async def progress(task_id: int):
+    return _progress_payload(_record(task_id))
+
+
+@router.get("/task/{task_id}/progress/stream")
+async def progress_stream(task_id: int, request: Request):
+    """Server-Sent Events stream of live progress JSON until the task finishes."""
+    # Validate existence before opening the stream so missing IDs return 404 immediately.
+    initial_record = _record(task_id)
+
+    async def event_gen():
+        last_sent = None
+        last_ping = time.monotonic()
+        record = initial_record
+        while True:
+            payload = _progress_payload(record)
+            encoded = json.dumps(payload, default=str, sort_keys=True)
+            if encoded != last_sent:
+                yield f"data: {encoded}\n\n"
+                last_sent = encoded
+                last_ping = time.monotonic()
+            elif time.monotonic() - last_ping >= 15.0:
+                yield ": keepalive\n\n"
+                last_ping = time.monotonic()
+            if payload.get("status") in TERMINAL_STATES:
+                break
+            if await request.is_disconnected():
+                break
+            await asyncio.sleep(0.25)
+            try:
+                record = _record(task_id)
+            except HTTPException:
+                break
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
 
 
 @router.post("/task/{task_id}/cancel")
@@ -101,6 +146,7 @@ async def cancel(task_id: int):
         elif record["status"] not in {"CANCELLING", "CANCELLED"}:
             raise HTTPException(409, "This task has already finished.")
         store.update(record)
+    task_index.upsert_task_record(record)
     return {"status": record["status"]}
 
 

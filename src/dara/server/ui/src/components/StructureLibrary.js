@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircleOutlined } from '@ant-design/icons';
+import { CrispCheckIcon } from './CrispIcons';
 import { Alert, Button, Descriptions, Input, Modal, Progress, Space, Spin, Typography } from 'antd';
 import {
   jobOutcome, phaseLabel, progressPercent, progressText, remainingRows,
@@ -15,7 +15,7 @@ function RemainingLines({ remaining }) {
   if (rows === null) {
     return (
       <Typography.Text>
-        <CheckCircleOutlined aria-hidden="true" style={{ color: 'var(--dara-ok)', marginRight: 8 }} />Up to date
+        <CrispCheckIcon aria-hidden="true" style={{ color: 'var(--dara-ok)', marginRight: 8 }} />Up to date
       </Typography.Text>
     );
   }

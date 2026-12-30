@@ -2,19 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import styled from 'styled-components';
 import Layout from '../components/Layout';
 import { Alert, AutoComplete, Button, Checkbox, Form, Input, InputNumber, message, Modal, Popover, Radio, Select, Space, Switch, Table, Tag, Tooltip, Upload } from 'antd';
-import { CloseOutlined, FileOutlined, MinusCircleOutlined, PlusOutlined, QuestionCircleOutlined, RightOutlined, TableOutlined, UploadOutlined, WarningOutlined } from '@ant-design/icons';
+import { CloseOutlined, FileOutlined, PlusOutlined, RightOutlined, TableOutlined, UploadOutlined } from '@ant-design/icons';
+import { CrispMinusIcon, CrispQuestionIcon, CrispWarningIcon } from '../components/CrispIcons';
 import { CalibrateProfile, DEFAULT_CONTROLS, InstrumentManager, RefinementControlsEditor } from '../components/PracticalControls';
 import { qualityAlertItems, wavelengthMismatch } from '../components/dataQuality.mjs';
 import { MpKeyStatus, ReferenceLibraryField, useReferenceLibrary } from '../components/ReferenceLibrary';
 import { MAX_SERIES_FILES, seriesPreviewRows } from '../components/seriesTrends.mjs';
 import { COMMON_STANDARDS } from '../components/InternalStandardCard';
 import { FwhmCurveButton } from '../components/InstrumentFwhmCurve';
+import { intervalProblem } from '../components/backgroundAnchors.mjs';
 import { curveText } from '../components/instrumentCurve.mjs';
 import {
   advancedChanges, batchKept, batchName, batchRowView, checkElements, forgetRemembered, hexId, limiter, previewShape, readRecentElements, readRemembered,
   fileChemistryPlan, newestCalibration, rangeError, rangeSummaryText, rememberElements, runAfterSuccess, setKey, submitLeave, tabLeavesStops, tabStops, writeRemembered,
   clonedChemistry, formulaElements, formulaSymbols, keptRequired, mustRequest, pickerChemistry,
-  detailMessage, formulaError, readFailure,
+  detailMessage, formulaError, normalizeNewControls, readFailure,
 } from '../components/submitHelpers.mjs';
 import UploadButton, { openUploadOnSpace } from '../components/UploadButton';
 import { phaseSetIdFromSearch, phaseSetLabel, withoutPhaseSet } from '../components/knownPhases.mjs';
@@ -53,7 +55,7 @@ const Container = styled.div`
   .dara-card {
     min-width: 0;
     background: var(--dara-surface);
-    border: 1px solid var(--dara-border);
+    border: 1px solid var(--dara-border-subtle);
     border-radius: var(--dara-radius-md, var(--dara-radius));
     box-shadow: var(--dara-shadow-card, none);
     padding: 14px 18px 16px;
@@ -87,7 +89,7 @@ const Container = styled.div`
   .dara-card .ant-upload.ant-upload-drag {
     background: var(--dara-ground);
     border: 1px dashed var(--dara-border-strong);
-    border-radius: 0 !important;
+    border-radius: var(--dara-radius) !important;
     transition: border-color 0.14s ease, background-color 0.14s ease;
   }
   .dara-card .ant-upload.ant-upload-drag:not(.ant-upload-disabled):hover {
@@ -119,11 +121,11 @@ const Container = styled.div`
   .dara-instrument-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
   .dara-instrument-actions .ant-btn {
     height: 26px; padding: 0 10px; font-size: var(--dara-font-12);
-    background: var(--dara-surface-sunken); border-color: var(--dara-border-strong); color: var(--dara-text-secondary);
+    background: var(--dara-btn-bg); border-color: transparent; color: var(--dara-text-secondary);
   }
   .dara-instrument-actions .ant-btn:not([disabled]):hover,
   .dara-instrument-actions .ant-btn:not([disabled]):focus {
-    background: var(--dara-surface); border-color: var(--dara-accent); color: var(--dara-accent-hover);
+    background: var(--dara-btn-hover); border-color: transparent; color: var(--dara-accent-hover);
   }
   .dara-run-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 0 0 12px; font-size: var(--dara-font-13); }
   .dara-run-summary dt { color: var(--dara-text-secondary); }
@@ -168,6 +170,11 @@ const Container = styled.div`
   .dara-excluded-error { color: var(--dara-fail); font-size: var(--dara-font-12); line-height: 1.5; margin-top: 2px; }
   .dara-pattern-preview path { fill: none; stroke: var(--dara-text-secondary); stroke-width: 1; vector-effect: non-scaling-stroke; }
   .dara-pattern-preview rect { fill: var(--dara-surface-sunken); }
+  .dara-pattern-preview rect.dara-preview-drag { fill: rgba(63, 108, 143, 0.22); stroke: var(--dara-accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .dara-pattern-preview rect.dara-preview-drag-exclude { fill: rgba(181, 72, 42, 0.22); stroke: var(--dara-mark); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .dara-pattern-preview-wrap { position: relative; user-select: none; }
+  .dara-pattern-preview-readout { position: absolute; top: 4px; right: 6px; background: #1c1f1d; color: #f7f8f5; font-size: 12px; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 3px; pointer-events: none; }
+  .dara-pattern-preview-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; margin-top: 4px; font-size: var(--dara-font-12); color: var(--dara-text-secondary); }
   .dara-pattern-preview-axis { position: relative; display: flex; justify-content: space-between; color: var(--dara-text-secondary); font-size: var(--dara-font-12); font-variant-numeric: tabular-nums; }
   .dara-pattern-preview-axis .tick { position: absolute; top: 0; transform: translateX(-50%); }
   .dara-pattern-preview-axis .tick::before { content: ''; position: absolute; left: 50%; top: -5px; height: 4px; border-left: 1px solid var(--dara-border-strong); }
@@ -237,13 +244,12 @@ const MODE_LABELS = {
   search_match: 'Search-match', elemental: 'Rietveld phase search', known_mixture: 'Known-phase refinement', reaction: 'Reaction check',
 };
 const DEFAULT_MODE = 'search_match';
-// What each mode gives and roughly how long it takes: one line each, so the fields below keep their place.
-// The durations follow the submission estimate: every Rietveld mode detects peaks, screens and refines.
+// What each mode gives: one line each, so the fields below keep their place.
 const MODE_NOTES = {
-  search_match: 'Ranks database phases against peaks. Seconds, no amounts.',
-  elemental: 'Finds phases and their amounts. Minutes to hours.',
-  known_mixture: 'Refines only the listed phases. Minutes.',
-  reaction: 'Fits phases predicted from the precursors. Minutes.',
+  search_match: 'Ranks database phases against peaks (no wt% amounts).',
+  elemental: 'Finds phases and their wt% amounts.',
+  known_mixture: 'Refines only the listed phases.',
+  reaction: 'Fits phases predicted from the precursors.',
 };
 // One name per field; the formula list changes its name with the mode.
 const FORMULA_LABELS = { search_match: 'Expected formulas', elemental: 'Expected formulas', known_mixture: 'Phases to refine', reaction: 'Precursors' };
@@ -283,7 +289,7 @@ const FieldHelpButton = React.forwardRef(function FieldHelpButton({ label, text,
   return (
     <Tooltip ref={ref} title={text} trigger={['hover', 'focus']} open={open} onOpenChange={setOpen}>
       <button type="button" className={className} aria-label={`Help: ${label}`} aria-describedby={id}>
-        <QuestionCircleOutlined aria-hidden="true" /><span id={id} hidden>{text}</span>
+        <CrispQuestionIcon aria-hidden="true" /><span id={id} hidden>{text}</span>
       </button>
     </Tooltip>
   );
@@ -483,21 +489,89 @@ function EstimateAlert({ estimate, loading, prefilter }) {
   );
 }
 
-/** The scan of the chosen file, as HighScore, Jade and Match! show it on opening; ranges left out are shaded. */
-function PatternPreview({ points, start, end, excluded }) {
+/** The scan of the chosen file, as HighScore, Jade and Match! show it on opening; drag sets 2θ range or excludes. */
+function PatternPreview({ points, start, end, excluded, onRangeChange, onAddExcluded, onRemoveExcluded, onResetRange }) {
+  const svgRef = React.useRef(null);
+  const [drag, setDrag] = React.useState(null);
+  const [dragMode, setDragMode] = React.useState('range');
   const shape = previewShape(points, { width: 600, height: 80, start, end, excluded });
   if (!shape) return null;
-  return <div>
-    <svg className="dara-pattern-preview" viewBox="0 0 600 80" preserveAspectRatio="none" role="img"
+
+  const angleAt = clientX => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width) return shape.lo;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return Number((shape.lo + ratio * (shape.hi - shape.lo)).toFixed(2));
+  };
+  const onPointerDown = event => {
+    if (event.button !== 0 || (!onRangeChange && !onAddExcluded)) return;
+    const exclude = (dragMode === 'exclude' || Boolean(event.shiftKey)) && Boolean(onAddExcluded);
+    if (!exclude && !onRangeChange) return;
+    const a = angleAt(event.clientX);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDrag({ a, b: a, exclude });
+  };
+  const onPointerMove = event => {
+    if (!drag) return;
+    setDrag(prev => (prev ? { ...prev, b: angleAt(event.clientX) } : null));
+  };
+  const onPointerUp = event => {
+    if (!drag) return;
+    const { a, b, exclude } = drag;
+    setDrag(null);
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    if (hi - lo < 0.2) return;
+    if (exclude) onAddExcluded?.([lo, hi]);
+    else onRangeChange?.(lo, hi);
+  };
+  const dragX = drag ? ((Math.min(drag.a, drag.b) - shape.lo) / (shape.hi - shape.lo || 1)) * 600 : 0;
+  const dragW = drag ? ((Math.abs(drag.b - drag.a)) / (shape.hi - shape.lo || 1)) * 600 : 0;
+  const excludedItems = (excluded || [])
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => Array.isArray(r) && r[0] != null && r[1] != null && Number.isFinite(Number(r[0])) && Number.isFinite(Number(r[1])) && Number(r[1]) > Number(r[0]));
+  const hasRange = start != null || end != null || excludedItems.length > 0;
+
+  return <div className="dara-pattern-preview-wrap">
+    <svg ref={svgRef} className="dara-pattern-preview" viewBox="0 0 600 80" preserveAspectRatio="none" shapeRendering="geometricPrecision" role="img"
+      style={{ cursor: onRangeChange || onAddExcluded ? 'crosshair' : 'default' }}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}
       aria-label={`Measured pattern from ${shape.lo.toFixed(1)} to ${shape.hi.toFixed(1)} degrees 2θ`}>
       {shape.shades.map(item => <rect key={item.x} x={item.x} y={0} width={item.width} height={80} />)}
-      <path d={shape.d} />
+      <path d={shape.d} vectorEffect="non-scaling-stroke" />
+      {drag && dragW > 0 ? (
+        <rect className={drag.exclude ? 'dara-preview-drag-exclude' : 'dara-preview-drag'} x={dragX} y={0} width={dragW} height={80} />
+      ) : null}
     </svg>
+    {drag && Math.abs(drag.b - drag.a) >= 0.05 ? (
+      <span className="dara-pattern-preview-readout">
+        {`${drag.exclude ? 'Exclude' : 'Range'} ${Math.min(drag.a, drag.b).toFixed(2)}–${Math.max(drag.a, drag.b).toFixed(2)}°`}
+      </span>
+    ) : null}
     <div className="dara-pattern-preview-axis" aria-hidden="true">
       <span>{`2θ ${shape.lo.toFixed(1)}°`}</span>
       {shape.ticks.map(tick => <span key={tick.value} className="tick" style={{ left: `${(tick.at * 100).toFixed(2)}%` }}>{`${tick.value}°`}</span>)}
       <span>{`${shape.hi.toFixed(1)}°`}</span>
     </div>
+    {(onRangeChange || onAddExcluded) ? (
+      <div className="dara-pattern-preview-bar">
+        <Space size={6} wrap align="center">
+          {onRangeChange && onAddExcluded ? (
+            <Radio.Group size="small" optionType="button" value={dragMode}
+              onChange={e => setDragMode(e.target.value)}
+              options={[{ value: 'range', label: 'Range' }, { value: 'exclude', label: 'Exclude' }]} />
+          ) : null}
+          <span>{dragMode === 'exclude' && onAddExcluded ? 'drag to exclude' : 'drag to set 2θ'}</span>
+          {excludedItems.map(({ r, i }) => (
+            <Tag key={i} closable style={{ marginInlineEnd: 0 }} onClose={e => { e.preventDefault(); onRemoveExcluded?.(i); }}>
+              {`${Number(r[0]).toFixed(1)}–${Number(r[1]).toFixed(1)}°`}
+            </Tag>
+          ))}
+        </Space>
+        {hasRange ? <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 'var(--dara-font-12)' }} onClick={onResetRange}>Reset range</Button> : null}
+      </div>
+    ) : null}
   </div>;
 }
 
@@ -566,7 +640,7 @@ function Submission() {
     form.setFieldsValue(fields);
     setAnalysisMode(saved.fields.analysis_mode ?? DEFAULT_MODE);
     setSynchrotron(sync);
-    if (saved.controls) setRefinementControls(saved.controls);
+    if (saved.controls) setRefinementControls(normalizeNewControls(saved.controls));
     setUsingRemembered(true);
     return true;
   };
@@ -1914,7 +1988,7 @@ function Submission() {
           }}
         >
           <div className="dara-submit-main">
-            <Card name="sample" title="Sample & pattern">
+            <Card name="sample" title="Pattern">
               {loadingClone ? <Alert type="info" showIcon message="Loading saved settings…" /> : null}
               {cloneSource ? (
                 <Alert type="info" showIcon message={`Copied from Task ${cloneSource.source_task_id}: ${cloneSource.filename}`} />
@@ -2041,7 +2115,24 @@ function Submission() {
                       </div>
                       {patternInspection?.preview ? (
                         <div className="dara-pattern-strip-preview">
-                          <PatternPreview points={patternInspection.preview} start={watchedThetaMin} end={watchedThetaMax} excluded={watchedExcluded} />
+                          <PatternPreview
+                            points={patternInspection.preview}
+                            start={watchedThetaMin}
+                            end={watchedThetaMax}
+                            excluded={watchedExcluded}
+                            onRangeChange={(lo, hi) => form.setFieldsValue({ two_theta_min: lo, two_theta_max: hi })}
+                            onAddExcluded={interval => {
+                              const prev = Array.isArray(form.getFieldValue('excluded_ranges')) ? form.getFieldValue('excluded_ranges') : [];
+                              const idx = prev.findIndex(r => !Array.isArray(r) || (r[0] == null && r[1] == null));
+                              const next = idx >= 0 ? prev.map((r, i) => (i === idx ? interval : r)) : [...prev, interval];
+                              form.setFieldsValue({ excluded_ranges: next });
+                            }}
+                            onRemoveExcluded={index => {
+                              const prev = Array.isArray(form.getFieldValue('excluded_ranges')) ? form.getFieldValue('excluded_ranges') : [];
+                              form.setFieldsValue({ excluded_ranges: prev.filter((_, i) => i !== index) });
+                            }}
+                            onResetRange={() => form.setFieldsValue({ two_theta_min: null, two_theta_max: null, excluded_ranges: [] })}
+                          />
                         </div>
                       ) : null}
                     </div>
@@ -2071,7 +2162,7 @@ function Submission() {
                   <ul>
                     {sampleCautions.map(item => (
                       <li key={item.key}>
-                        <WarningOutlined aria-hidden="true" style={{ color: item.tone === 'fail' ? 'var(--dara-fail)' : 'var(--dara-review)', flexShrink: 0 }} />
+                        <CrispWarningIcon aria-hidden="true" style={{ color: item.tone === 'fail' ? 'var(--dara-fail)' : 'var(--dara-review)', flexShrink: 0 }} />
                         <span>{item.text}</span>
                       </li>
                     ))}
@@ -2107,7 +2198,7 @@ function Submission() {
               </div>
             </Card>
 
-            <Card name="chemistry" title="Chemistry">
+            <Card name="chemistry" title="Analysis setup">
               <Form.Item
                 label="Analysis mode"
                 name="analysis_mode"
@@ -2269,7 +2360,7 @@ function Submission() {
               </div>
             </Card>
 
-            <Card name="instrument" title="Instrument & range">
+            <Card name="instrument" title="Instrument">
               <Form.Item
                 label="Instrument profile"
                 tooltip={fieldHelp('Instrument profile', 'fds: fixed divergence slit; ads: automatic divergence slit')}
@@ -2369,14 +2460,19 @@ function Submission() {
                                 <span style={{ lineHeight: '32px' }}>to</span>
                                 <Form.Item name={[field.name, 1]} dependencies={[['excluded_ranges', field.name, 0]]} style={{ marginBottom: 0 }}
                                   rules={[({ getFieldValue }) => ({ validator: (_, value) => {
-                                    // An empty row is ignored; a half-filled or reversed one is an error.
+                                    // An empty row is ignored; a half-filled, reversed, or out-of-range one is an error.
                                     const start = getFieldValue(['excluded_ranges', field.name, 0]);
                                     if (value == null) return start != null ? Promise.reject(new Error('End angle required')) : Promise.resolve();
-                                    return start != null && value <= start ? Promise.reject(new Error('End must exceed start')) : Promise.resolve();
+                                    if (start != null && value <= start) return Promise.reject(new Error('End must exceed start'));
+                                    if (start != null && value != null) {
+                                      const problem = intervalProblem([Number(start), Number(value)], measured ? [measured.min, measured.max] : null);
+                                      if (problem) return Promise.reject(new Error(problem));
+                                    }
+                                    return Promise.resolve();
                                   } })]}>
                                   <InputNumber min={0} max={180} placeholder="End" aria-label="Excluded interval end" style={{ width: 96 }} />
                                 </Form.Item>
-                                <Button type="text" icon={<MinusCircleOutlined aria-hidden="true" />} onClick={() => remove(field.name)} aria-label="Remove excluded interval" />
+                                <Button type="text" icon={<CrispMinusIcon aria-hidden="true" />} onClick={() => remove(field.name)} aria-label="Remove excluded interval" />
                               </Space>
                               {rowErrors.length ? <div className="dara-excluded-error" role="alert">{rowErrors[0]}</div> : null}
                             </div>
@@ -2436,7 +2532,7 @@ function Submission() {
                   tooltip={fieldHelp('Candidate pre-filter', 'Skip references whose strongest peaks are absent.')}>
                   <Switch aria-label="Candidate pre-filter" />
                 </Form.Item>
-                {searchOnly ? null : <RefinementControlsEditor bare value={refinementControls} onChange={setRefinementControls} />}
+                {searchOnly ? null : <RefinementControlsEditor bare hasSaved={Boolean(cloneSource)} value={refinementControls} onChange={setRefinementControls} />}
                 {cloneSource?.additional_cif_count > 0 && !searchOnly ? (
                   <Form.Item label={`Reuse ${cloneSource.additional_cif_count} saved reference CIFs`} name="reuse_additional_cifs" valuePropName="checked">
                     <Switch />

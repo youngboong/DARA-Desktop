@@ -45,13 +45,13 @@ export function updateStateText(status) {
     case 'checking': return 'Checking…';
     case 'downloading': return `Downloading ${status.progress ?? 0} %`;
     case 'verifying': return 'Verifying…';
-    case 'installing': return 'Installing: DARA will close and reopen';
+    case 'installing': return 'Installing: AUTRIX will close and reopen';
     case 'error': return status.error || 'The update failed.';
     default: break;
   }
-  if (status.available) return `DARA ${status.latest} is available (you have ${status.current}).`;
+  if (status.available) return `AUTRIX ${status.latest} is available (you have ${status.current}).`;
   if (status.error) return status.error;
-  return status.current ? `DARA ${status.current} is up to date` : 'The installed version could not be read.';
+  return status.current ? `AUTRIX ${status.current} is up to date` : 'The installed version could not be read.';
 }
 
 /** Release notes (GitHub markdown) as plain lines: marks dropped, link texts kept; still shown as text, never as HTML. */

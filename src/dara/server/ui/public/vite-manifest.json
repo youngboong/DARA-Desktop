@@ -1,0 +1,168 @@
+{
+  "_SeriesRecipeModal-BQHhHD3E.js": {
+    "file": "assets/SeriesRecipeModal-BQHhHD3E.js",
+    "name": "SeriesRecipeModal",
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js"
+    ]
+  },
+  "_antd-BExXNs4L.js": {
+    "file": "assets/antd-BExXNs4L.js",
+    "name": "antd"
+  },
+  "_heatmap-B43drncN.js": {
+    "file": "assets/heatmap-B43drncN.js",
+    "name": "heatmap",
+    "isDynamicEntry": true,
+    "imports": [
+      "_antd-BExXNs4L.js",
+      "_plotly-BlbArWCT.js"
+    ]
+  },
+  "_plotAnnotations-DC4XkaBC.js": {
+    "file": "assets/plotAnnotations-DC4XkaBC.js",
+    "name": "plotAnnotations"
+  },
+  "_plotly-BlbArWCT.js": {
+    "file": "assets/plotly-BlbArWCT.js",
+    "name": "plotly",
+    "isDynamicEntry": true,
+    "imports": [
+      "_antd-BExXNs4L.js"
+    ]
+  },
+  "_sampleNav-CQIaeRa2.js": {
+    "file": "assets/sampleNav-CQIaeRa2.js",
+    "name": "sampleNav"
+  },
+  "_usePlotView-DepBan2m.js": {
+    "file": "assets/usePlotView-DepBan2m.js",
+    "name": "usePlotView",
+    "imports": [
+      "_antd-BExXNs4L.js",
+      "index.html"
+    ]
+  },
+  "index.html": {
+    "file": "assets/index-B8KLKBnv.js",
+    "name": "index",
+    "src": "index.html",
+    "isEntry": true,
+    "imports": [
+      "_antd-BExXNs4L.js",
+      "_plotly-BlbArWCT.js"
+    ],
+    "dynamicImports": [
+      "src/components/RefinementPlotly.js",
+      "src/components/RefinementPlotly.js",
+      "src/pages/results.js",
+      "src/pages/task.js",
+      "src/pages/series.js",
+      "src/pages/compare.js",
+      "src/pages/404.js"
+    ],
+    "css": [
+      "assets/index-Cr3OHlUA.css"
+    ],
+    "assets": [
+      "assets/favicon-DQ_G1xR7.ico"
+    ]
+  },
+  "src/components/RefinementPlotly.js": {
+    "file": "assets/RefinementPlotly-D-6Rcj1D.js",
+    "name": "RefinementPlotly",
+    "src": "src/components/RefinementPlotly.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js",
+      "_plotly-BlbArWCT.js",
+      "_plotAnnotations-DC4XkaBC.js"
+    ]
+  },
+  "src/images/favicon.ico": {
+    "file": "assets/favicon-DQ_G1xR7.ico",
+    "src": "src/images/favicon.ico"
+  },
+  "src/pages/404.js": {
+    "file": "assets/404-V8hR2Ykt.js",
+    "name": "404",
+    "src": "src/pages/404.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js",
+      "_plotly-BlbArWCT.js"
+    ]
+  },
+  "src/pages/compare.js": {
+    "file": "assets/compare-CBRV0DlR.js",
+    "name": "compare",
+    "src": "src/pages/compare.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js",
+      "_usePlotView-DepBan2m.js",
+      "_sampleNav-CQIaeRa2.js",
+      "_plotly-BlbArWCT.js"
+    ],
+    "dynamicImports": [
+      "src/components/RefinementPlotly.js",
+      "_plotly-BlbArWCT.js",
+      "_heatmap-B43drncN.js",
+      "_plotly-BlbArWCT.js"
+    ]
+  },
+  "src/pages/results.js": {
+    "file": "assets/results-BDGDV8am.js",
+    "name": "results",
+    "src": "src/pages/results.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js",
+      "_sampleNav-CQIaeRa2.js",
+      "_plotly-BlbArWCT.js"
+    ]
+  },
+  "src/pages/series.js": {
+    "file": "assets/series-vSSfd7Qc.js",
+    "name": "series",
+    "src": "src/pages/series.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js",
+      "_sampleNav-CQIaeRa2.js",
+      "_SeriesRecipeModal-BQHhHD3E.js",
+      "_plotly-BlbArWCT.js"
+    ],
+    "dynamicImports": [
+      "_plotly-BlbArWCT.js",
+      "_plotly-BlbArWCT.js",
+      "_plotly-BlbArWCT.js"
+    ]
+  },
+  "src/pages/task.js": {
+    "file": "assets/task-DS1toj-v.js",
+    "name": "task",
+    "src": "src/pages/task.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html",
+      "_antd-BExXNs4L.js",
+      "_usePlotView-DepBan2m.js",
+      "_sampleNav-CQIaeRa2.js",
+      "_plotAnnotations-DC4XkaBC.js",
+      "_SeriesRecipeModal-BQHhHD3E.js",
+      "_plotly-BlbArWCT.js"
+    ],
+    "dynamicImports": [
+      "src/components/RefinementPlotly.js",
+      "src/components/RefinementPlotly.js",
+      "src/components/RefinementPlotly.js"
+    ]
+  }
+}

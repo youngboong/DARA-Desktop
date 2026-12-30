@@ -112,6 +112,6 @@ async def watchdog(request_exit: Callable[[], None]) -> None:
         if active_clients(now) or not should_shut_down(now, jobs_active=False):
             continue
         if should_shut_down(now, jobs_active=_jobs_active()):
-            print("All DARA windows are closed and no analysis is running. Stopping the server.", flush=True)
+            print("All AUTRIX windows are closed and no analysis is running. Stopping the server.", flush=True)
             request_exit()
             return

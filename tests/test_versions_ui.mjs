@@ -209,7 +209,7 @@ assert.equal(isMissingEndpoint(500, 'Not Found'), false);
 assert.equal(isMissingEndpoint(200, ''), false);
 
 // --- failureText: what the page says when a request fails (never the raw browser text) --------
-const DOWN = 'The DARA server did not answer. Check that the app is still running, then try again.';
+const DOWN = 'The AUTRIX server did not answer. Check that the app is still running, then try again.';
 assert.equal(failureText(new TypeError('Failed to fetch')), DOWN);
 assert.equal(failureText(new Error('NetworkError when attempting to fetch resource.')), DOWN);
 assert.equal(failureText(new Error('Task not found')), 'Task not found', 'the server\'s own sentence');

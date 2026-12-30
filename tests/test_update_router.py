@@ -12,8 +12,8 @@ from dara.server import presence, update_router as up
 SHA = "ab" * 32
 
 
-def release(version="1.4.0", **asset):
-    name = f"DARA-Setup-{version}.exe"
+def release(version="1.4.0", prefix="AUTRIX", **asset):
+    name = f"{prefix}-Setup-{version}.exe"
     return {"tag_name": f"v{version}", "body": "<b>Notes</b>", "published_at": "2026-11-17T00:00:00Z",
             "assets": [{"name": name, "size": 10, "browser_download_url": f"https://github.com/x/{name}", **asset}]}
 
@@ -46,16 +46,20 @@ def test_digest_field_makes_the_update_available():
 
 def test_sha256_sibling_asset_is_the_fallback():
     data = release()
-    data["assets"].append({"name": "DARA-Setup-1.4.0.exe.sha256", "browser_download_url": "https://github.com/x/s"})
-    result = up.parse_release(data, "1.3.1", fetch_text=lambda url: f"{SHA}  DARA-Setup-1.4.0.exe\n")
+    data["assets"].append({"name": "AUTRIX-Setup-1.4.0.exe.sha256", "browser_download_url": "https://github.com/x/s"})
+    result = up.parse_release(data, "1.3.1", fetch_text=lambda url: f"{SHA}  AUTRIX-Setup-1.4.0.exe\n")
     assert result["available"] and result["sha256"] == SHA
+    # Legacy release asset name fallback keeps older releases installable.
+    legacy = release(prefix="DARA", digest=f"sha256:{SHA}")
+    legacy_result = up.parse_release(legacy, "1.3.1")
+    assert legacy_result["available"] and legacy_result["asset_name"] == "DARA-Setup-1.4.0.exe"
 
 
 def test_missing_hash_is_not_available():
     result = up.parse_release(release(), "1.3.1")
     assert not result["available"] and result["error"] == up.UNVERIFIABLE
     data = release()
-    data["assets"].append({"name": "DARA-Setup-1.4.0.exe.sha256", "browser_download_url": "https://github.com/x/s"})
+    data["assets"].append({"name": "AUTRIX-Setup-1.4.0.exe.sha256", "browser_download_url": "https://github.com/x/s"})
     assert up.parse_release(data, "1.3.1", fetch_text=lambda url: "not a hash")["error"] == up.UNVERIFIABLE
 
 
@@ -125,7 +129,7 @@ def serve():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield payload, f"http://127.0.0.1:{server.server_address[1]}/DARA-Setup-1.4.0.exe"
+    yield payload, f"http://127.0.0.1:{server.server_address[1]}/AUTRIX-Setup-1.4.0.exe"
     server.shutdown()
 
 
@@ -140,7 +144,7 @@ def test_hash_mismatch_deletes_the_download(monkeypatch, tmp_path, serve):
     assert not started and not list((tmp_path / "updates").iterdir())
 
     up._install({"latest": "1.4.0", "url": url, "size": 10, "sha256": hashlib.sha256(b"0123456789").hexdigest()})
-    assert up._job["state"] == "installing" and started == [tmp_path / "updates" / "DARA-Setup-1.4.0.exe"]
+    assert up._job["state"] == "installing" and started == [tmp_path / "updates" / "AUTRIX-Setup-1.4.0.exe"]
     assert started[0].read_bytes() == b"0123456789"
 
 

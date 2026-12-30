@@ -1,6 +1,6 @@
-# DARA XRD 자율 실험(SDL) CLI 매뉴얼
+# AUTRIX XRD 자율 실험(SDL) CLI 매뉴얼
 
-> 기준 버전: DARA Desktop **1.3.29** | 기본 단축어: **`xrd`** | 기본 서버: **`http://127.0.0.1:8898`**  
+> 기준 버전: AUTRIX Desktop **1.3.30** | 기본 단축어: **`xrd`** (또는 `autrix`) | 기본 서버: **`http://127.0.0.1:8898`**  
 > 웹 UI 조작 설명서는 [manual-ko.pdf](../manual-ko.pdf)를 참고하세요.
 
 자율 실험(Self-Driving Lab) 운영에 꼭 필요한 **`xrd` 핵심 명령어 10개**와 자동 판정 규약(`Exit Code`, `summary.json`, `recipe.yaml`)만 정리했습니다.
@@ -9,8 +9,8 @@
 
 ## 01. 초기 준비 (1회 설정)
 
-1. **`xrd` 단축어 확인**: 설치형 앱(`DARA-Setup-1.3.29.exe`)은 `Add the 'xrd' command-line shortcut to PATH`가 기본 체크되어 있습니다. **새 터미널 창**에서 확인하세요.
-2. **서버 기동**: `DARA.exe`를 켜 두거나 별도 터미널에서 `xrd server`를 실행합니다. (`xrd profiles`와 `xrd config`는 서버 없이도 동작합니다.)
+1. **`xrd` 단축어 확인**: 설치형 앱(`AUTRIX-Setup-1.3.30.exe`)은 `Add the 'xrd' command-line shortcut to PATH`가 기본 체크되어 있습니다. **새 터미널 창**에서 확인하세요.
+2. **서버 기동**: `AUTRIX.exe`를 켜 두거나 별도 터미널에서 `xrd server`를 실행합니다. (`xrd profiles`와 `xrd config`는 서버 없이도 동작합니다.)
 3. **장비 기본값 1회 저장**: 긴 프로파일 이름, 파장, `--cod-only`, 사용자 이름을 한 번 저장하면 이후 모든 명령에서 생략됩니다.
 
 ```powershell
@@ -19,7 +19,7 @@ where.exe xrd
 xrd --help
 
 # (미등록 시 1회 수동 등록 후 새 터미널 열기)
-$bin = "$env:LOCALAPPDATA\Programs\DARA\bin"
+$bin = "$env:LOCALAPPDATA\Programs\AUTRIX\bin"
 [Environment]::SetEnvironmentVariable('Path', ([Environment]::GetEnvironmentVariable('Path', 'User').TrimEnd(';') + ';' + $bin), 'User')
 
 # 2) 장비 프로파일 확인 및 기본값 영구 저장 (오프라인 가능)
@@ -27,7 +27,7 @@ xrd profiles
 xrd config set --profile Aeris-fds-Pixcel1d-Medipix3 --wavelength Cu --cod-only --user lab
 xrd config show
 
-# 3) 서버 기동 및 생존 확인 (터미널 A에서 xrd server 실행, 또는 DARA.exe 실행)
+# 3) 서버 기동 및 생존 확인 (터미널 A에서 xrd server 실행, 또는 AUTRIX.exe 실행)
 xrd server
 # 터미널 B:
 xrd health

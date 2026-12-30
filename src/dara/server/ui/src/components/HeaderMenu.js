@@ -1,5 +1,4 @@
 import { Menu, Modal } from 'antd';
-import { DownOutlined } from '@ant-design/icons';
 import styled, { createGlobalStyle } from 'styled-components';
 import { useEffect, useRef, useState } from 'react';
 import { Link, navigate } from 'gatsby';
@@ -15,6 +14,32 @@ const URL = process.env.NODE_ENV === 'production' ? '/api' : 'http://localhost:8
 const StyledMenu = styled(Menu)`
   border-bottom: none;
 `;
+
+const ICON_SUBMIT = (
+  <svg viewBox='0 0 16 16' width='16' height='16' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' strokeLinejoin='round' shapeRendering='geometricPrecision' aria-hidden='true'>
+    <path d='M8 10V2.5M5 5.5 8 2.5l3 3' />
+    <path d='M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2' />
+  </svg>
+);
+const ICON_RESULTS = (
+  <svg viewBox='0 0 16 16' width='16' height='16' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' strokeLinejoin='round' shapeRendering='geometricPrecision' aria-hidden='true'>
+    <path d='M2.5 12.5h11' />
+    <path d='M4.5 10V7M8 10V4.5M11.5 10V6' />
+  </svg>
+);
+const ICON_SERIES = (
+  <svg viewBox='0 0 16 16' width='16' height='16' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' strokeLinejoin='round' shapeRendering='geometricPrecision' aria-hidden='true'>
+    <path d='M2.5 4.5 8 2l5.5 2.5L8 7 2.5 4.5Z' />
+    <path d='M2.5 8 8 10.5 13.5 8' />
+    <path d='M2.5 11.5 8 14l5.5-2.5' />
+  </svg>
+);
+const ICON_GEAR = (
+  <svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' strokeWidth='1.8' strokeLinecap='round' strokeLinejoin='round' shapeRendering='geometricPrecision' aria-hidden='true'>
+    <circle cx='12' cy='12' r='3.2' />
+    <path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' />
+  </svg>
+);
 
 // The Help popup renders in <body>, outside the header's styles: its states take the app's data blue, not antd's.
 const NavPopupStyle = createGlobalStyle`
@@ -208,48 +233,60 @@ function HeaderMenu({ current = '' } = {}) {
     <NavPopupStyle />
     {/* Uncontrolled active item: rc-menu moves it with the arrow keys (Enter or Down opens Settings).
         Each item is its own tab stop (links, Settings, the update tag); the bar itself is not one. */}
-    <StyledMenu mode='horizontal'
-      tabIndex={-1}
-      triggerSubMenuAction='click'
-      // The selected item follows the page (each page mounts the header): a click that the leave
-      // guard stops must not mark another page.
-      selectedKeys={[selected_key]}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-      openKeys={open_keys}
-      onOpenChange={keys => { if (!keep_open.current) set_open_keys(keys); }}
-      inlineCollapsed={false}
-      disabledOverflow
-    >
-      <Menu.Item key='submit'>
-        <GuardedLink to='/'>Submit</GuardedLink>
-      </Menu.Item>
-      <Menu.Item key='results'>
-        <GuardedLink to='/results/'>Results</GuardedLink>
-      </Menu.Item>
-      <Menu.Item key='series'>
-        <GuardedLink to='/series/'>Series</GuardedLink>
-      </Menu.Item>
-      {show_tag ? (
-        <Menu.Item key='update' className='dara-nav-update'
-          title={busy_update ? 'Update in progress — click to view' : `DARA ${update?.latest} is available`}>
-          <span className='dara-update-tag'>{update_pill}</span>
+    <nav className='dara-header-dock' aria-label='Main'>
+      <StyledMenu className='dara-nav-dock' mode='horizontal'
+        tabIndex={-1}
+        // The selected item follows the page (each page mounts the header): a click that the leave
+        // guard stops must not mark another page.
+        selectedKeys={[selected_key]}
+        onClick={handleClick}
+        inlineCollapsed={false}
+        disabledOverflow
+      >
+        <Menu.Item key='submit'>
+          <GuardedLink to='/'>{ICON_SUBMIT}<span>Submit</span></GuardedLink>
         </Menu.Item>
-      ) : null}
-      <Menu.SubMenu key='help' className='dara-nav-help' popupClassName='dara-nav-popup'
-        title={<span className='dara-nav-help-title'>Settings<DownOutlined aria-hidden style={{ fontSize: 10, marginLeft: 4 }} /></span>}
-        onTitleClick={() => set_open_keys(prev => (prev.includes('help') ? [] : ['help']))}>
-        <Menu.Item key='mp-key'>Materials Project API key…</Menu.Item>
-        <Menu.Item key='structure-library'>Structure library…</Menu.Item>
-        {update?.packaged || update?.current ? <Menu.Divider /> : null}
-        {update?.packaged ? (
-          <Menu.Item key='check-update' className={show_tag ? 'dara-nav-update-item' : undefined}>
-            {settingsUpdateLabel(update)}
+        <Menu.Item key='results'>
+          <GuardedLink to='/results/'>{ICON_RESULTS}<span>Results</span></GuardedLink>
+        </Menu.Item>
+        <Menu.Item key='series'>
+          <GuardedLink to='/series/'>{ICON_SERIES}<span>Series</span></GuardedLink>
+        </Menu.Item>
+      </StyledMenu>
+    </nav>
+    <div className='dara-header-utils'>
+      <StyledMenu className='dara-nav-utils' mode='horizontal'
+        tabIndex={-1}
+        triggerSubMenuAction='click'
+        selectedKeys={[]}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        openKeys={open_keys}
+        onOpenChange={keys => { if (!keep_open.current) set_open_keys(keys); }}
+        inlineCollapsed={false}
+        disabledOverflow
+      >
+        {show_tag ? (
+          <Menu.Item key='update' className='dara-nav-update'
+            title={busy_update ? 'Update in progress — click to view' : `AUTRIX ${update?.latest} is available`}>
+            <span className='dara-update-tag'>{update_pill}</span>
           </Menu.Item>
         ) : null}
-        {update?.current ? <Menu.Item key='version' disabled className='dara-version-item'>{`DARA ${update.current}`}</Menu.Item> : null}
-      </Menu.SubMenu>
-    </StyledMenu>
+        <Menu.SubMenu key='help' className='dara-nav-help' popupClassName='dara-nav-popup'
+          title={<span className='dara-nav-help-title' aria-label='Settings' title='Settings'>{ICON_GEAR}</span>}
+          onTitleClick={() => set_open_keys(prev => (prev.includes('help') ? [] : ['help']))}>
+          <Menu.Item key='mp-key'>Materials Project API key…</Menu.Item>
+          <Menu.Item key='structure-library'>Structure library…</Menu.Item>
+          {update?.packaged || update?.current ? <Menu.Divider /> : null}
+          {update?.packaged ? (
+            <Menu.Item key='check-update' className={show_tag ? 'dara-nav-update-item' : undefined}>
+              {settingsUpdateLabel(update)}
+            </Menu.Item>
+          ) : null}
+          {update?.current ? <Menu.Item key='version' disabled className='dara-version-item'>{`AUTRIX ${update.current}`}</Menu.Item> : null}
+        </Menu.SubMenu>
+      </StyledMenu>
+    </div>
     <MpKeyDialog open={mpKeyOpen} onClose={() => setMpKeyOpen(false)} />
     <StructureLibraryModal open={structLibOpen} onClose={() => setStructLibOpen(false)} />
     {update?.packaged ? (

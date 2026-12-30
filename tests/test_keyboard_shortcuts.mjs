@@ -11,7 +11,7 @@ assert.equal(SHORTCUT_HELP.length, 9);
 // An identification page has no fits to switch, no phase legend and no peak selection: its sheet leaves those out.
 const pageKeys = SHORTCUT_HELP.filter(row => !row.workspace).map(row => row.keys);
 assert.deepEqual(pageKeys, ['[ / ]  or  Alt+← / →', 'R', 'F', '+ / -', 'Shift+← / →', '?']);
-assert.deepEqual(MOUSE_HELP.filter(row => row.workspace).map(row => row.keys), ['Shift+click']);
+assert.deepEqual(MOUSE_HELP.filter(row => row.workspace).map(row => row.keys), ['Ctrl+click']);
 // samples of the Results list: [ / ] or Alt+arrows; plain arrows stay with the fits, typing is never taken
 assert.equal(sampleStep({ key: ']' }), 'next');
 assert.equal(sampleStep({ key: '[' }), 'prev');
@@ -62,8 +62,11 @@ assert.deepEqual(actionForKey(key('ArrowLeft', { shiftKey: true }), ctx({ option
 assert.equal(actionForKey(key('+', { ctrlKey: true }), ctx()), null, 'browser zoom stays the browser\'s');
 assert.equal(actionForKey(key('-', { target: { tagName: 'INPUT' } }), ctx()), null, 'a minus typed into a field');
 
-// Escape precedence: help > peaks > close
+// Escape precedence: help > drawer > excludeMode > curveEdit > peaks > close
 assert.deepEqual(actionForKey(key('Escape'), ctx({ helpOpen: true, peakSelectionCount: 2 })), { type: 'close-help' });
+assert.deepEqual(actionForKey(key('Escape'), ctx({ excludeMode: true, peakSelectionCount: 2 })), { type: 'exit-exclude' });
+assert.deepEqual(actionForKey(key('Escape'), ctx({ curveEdit: true, peakSelectionCount: 2 })), { type: 'exit-curve' });
+assert.deepEqual(actionForKey(key('Escape'), ctx({ excludeMode: true, drawerOpen: true })), { type: 'close-drawer' });
 assert.deepEqual(actionForKey(key('Escape'), ctx({ peakSelectionCount: 2 })), { type: 'clear-peaks' });
 assert.deepEqual(actionForKey(key('Escape'), ctx()), { type: 'close' });
 // the Add phase drawer closes before the peaks are cleared or the fit view closes

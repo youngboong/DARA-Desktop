@@ -95,3 +95,55 @@ export function writeParamsOpen(open, storage = browserStorage()) {
     // Storage blocked: the panel keeps its state for this page only.
   }
 }
+
+/**
+ * Fold exclusion intervals touching either pattern edge into explicit wmin/wmax range trims,
+ * keeping only interior intervals in `excluded`. Never collapses the pattern below 0.5 deg.
+ */
+export function foldBoundaryExclusions(ranges = [], bounds = null, currentWmin = null, currentWmax = null) {
+  const valid = (ranges || [])
+    .filter(pair => Array.isArray(pair) && pair.length >= 2)
+    .map(([a, b]) => [Number(a), Number(b)])
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a)
+    .sort((p, q) => p[0] - q[0]);
+  const lo = Array.isArray(bounds) && Number.isFinite(Number(bounds[0])) ? Number(bounds[0]) : null;
+  const hi = Array.isArray(bounds) && Number.isFinite(Number(bounds[1])) ? Number(bounds[1]) : null;
+  if (lo === null || hi === null || hi <= lo) {
+    return { wmin: currentWmin ?? null, wmax: currentWmax ?? null, excluded: valid, trimmed: false };
+  }
+
+  const edgeTol = Math.max(0.25, 0.005 * (hi - lo));
+  const round2 = v => Number(Number(v).toFixed(2));
+  let wmin = currentWmin != null && Number.isFinite(Number(currentWmin)) ? Number(currentWmin) : null;
+  let wmax = currentWmax != null && Number.isFinite(Number(currentWmax)) ? Number(currentWmax) : null;
+  const interior = [];
+
+  for (const [a, b] of valid) {
+    if (a <= lo + edgeTol && b < hi - edgeTol) {
+      wmin = wmin == null ? round2(b) : round2(Math.max(wmin, b));
+    } else if (b >= hi - edgeTol && a > lo + edgeTol) {
+      wmax = wmax == null ? round2(a) : round2(Math.min(wmax, a));
+    } else {
+      interior.push([round2(a), round2(b)]);
+    }
+  }
+
+  const effLo = wmin ?? lo;
+  const effHi = wmax ?? hi;
+  if (effLo >= effHi - 0.5) {
+    return { wmin: currentWmin ?? null, wmax: currentWmax ?? null, excluded: valid, trimmed: false };
+  }
+
+  const clipped = [];
+  for (const [a, b] of interior) {
+    const ca = Math.max(a, effLo);
+    const cb = Math.min(b, effHi);
+    if (cb - ca >= 0.05) clipped.push([round2(ca), round2(cb)]);
+  }
+  return {
+    wmin,
+    wmax,
+    excluded: clipped,
+    trimmed: wmin !== (currentWmin ?? null) || wmax !== (currentWmax ?? null),
+  };
+}

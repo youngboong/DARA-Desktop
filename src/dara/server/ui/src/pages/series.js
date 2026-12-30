@@ -7,8 +7,9 @@ import {
 } from 'antd';
 import {
   DeleteOutlined, DownOutlined, DownloadOutlined, EllipsisOutlined, LineChartOutlined, PlusOutlined, ReloadOutlined,
-  SearchOutlined, StopOutlined,
+  SearchOutlined, SlidersOutlined,
 } from '@ant-design/icons';
+import { CrispStopIcon } from '../components/CrispIcons';
 import Layout from '../components/Layout';
 import { spaClick } from '../components/HeaderMenu';
 import { resultColumns } from '../components/ResultColumns';
@@ -17,6 +18,7 @@ import { postJson } from '../components/QuickRefineProgress';
 import { taskHref } from '../components/sampleNav.mjs';
 import { cancelRowOpen, formatDate, isIdentificationEntry, openRowOnClick } from '../components/resultsList.mjs';
 import FigureExportDialog, { useFigureStyle } from '../components/FigureExportDialog';
+import SeriesRecipeModal from '../components/SeriesRecipeModal';
 import ChemicalFormula from '../components/ChemicalFormula';
 import { clipRange, plotText } from '../components/patternComparison.mjs';
 import { PLOT_AXIS, PLOT_LAYOUT } from '../components/plotTheme.mjs';
@@ -487,7 +489,7 @@ function seriesActionMenu({
 }) {
   return {
     items: [
-      { key: 'stop', icon: <StopOutlined aria-hidden="true" />, label: 'Stop active', disabled: !hasActive },
+      { key: 'stop', icon: <CrispStopIcon aria-hidden="true" />, label: 'Stop active', disabled: !hasActive },
       ...(isIdentification ? [] : [{ key: 'retry', icon: <ReloadOutlined aria-hidden="true" />, label: 'Retry failed', disabled: !hasFailed }]),
       { type: 'divider' },
       {
@@ -520,6 +522,7 @@ function SeriesDetail({ id, onName }) {
   const [figure, setFigure] = React.useState({ tasks: [], phases: [], normalize: false });
   const [figureStyle, setFigureStyle] = useFigureStyle();
   const [figureOpen, setFigureOpen] = React.useState(false);
+  const [recipeOpen, setRecipeOpen] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState([]);
   const completedCount = (data?.items || []).filter(item => item.state === 'COMPLETED').length;
 
@@ -564,11 +567,12 @@ function SeriesDetail({ id, onName }) {
     return () => { active = false; };
   }, [id, completedCount, optionsAttempt]);
 
-  // Polls while tasks are queued or running (paused when the tab is hidden); a failed refresh retries
-  // with a growing delay (10 s, 20 s, 40 s, then every minute) instead of stopping.
+  // Subscribes to /tasks/stream for instant refresh; falls back to polling while active tasks run.
   React.useEffect(() => {
     let active = true;
     let timer = null;
+    let sseTimer = null;
+    let es = null;
     let failures = 0;
     let pendingPoll = false;
     const scheduleNext = delay => {
@@ -583,7 +587,7 @@ function SeriesDetail({ id, onName }) {
       .then(async response => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok) {
-          const failure = new Error(typeof body.detail === 'string' ? body.detail : 'DARA could not read this series.');
+          const failure = new Error(typeof body.detail === 'string' ? body.detail : 'AUTRIX could not read this series.');
           failure.notFound = response.status === 404;
           throw failure;
         }
@@ -595,7 +599,7 @@ function SeriesDetail({ id, onName }) {
         pendingPoll = false;
         setData(body);
         setError(null);
-        if (hasActiveItems(body.items)) scheduleNext(POLL_MS);
+        if (!es && hasActiveItems(body.items)) scheduleNext(POLL_MS);
       })
       .catch(e => {
         if (!active) return;
@@ -606,6 +610,29 @@ function SeriesDetail({ id, onName }) {
         setData(previous => previous ?? null);
         scheduleNext(delay);
       });
+    let initialSeen = false;
+    const scheduleSseLoad = () => {
+      if (!active) return;
+      if (!initialSeen) { initialSeen = true; return; }
+      if (document.hidden) { pendingPoll = true; return; }
+      if (sseTimer) window.clearTimeout(sseTimer);
+      sseTimer = window.setTimeout(() => {
+        sseTimer = null;
+        if (active && !document.hidden) load();
+      }, 250);
+    };
+    if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
+      try {
+        es = new window.EventSource(`${URL}/tasks/stream`);
+        es.onmessage = scheduleSseLoad;
+        es.onerror = () => {
+          if (es) { es.close(); es = null; }
+          if (active) scheduleNext(POLL_MS);
+        };
+      } catch (_) {
+        es = null;
+      }
+    }
     const onVisible = () => {
       if (!document.hidden && pendingPoll && active) {
         pendingPoll = false;
@@ -616,6 +643,8 @@ function SeriesDetail({ id, onName }) {
     load();
     return () => {
       active = false;
+      es?.close();
+      if (sseTimer) window.clearTimeout(sseTimer);
       if (timer) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -766,7 +795,7 @@ function SeriesDetail({ id, onName }) {
           },
         })}
         columns={[
-          { title: 'Order', dataIndex: 'order', key: 'order', width: 64, className: 'dara-num', render: value => value + 1 },
+          { title: 'Order', dataIndex: 'order', key: 'order', width: 64, className: 'dara-num dara-col-center', render: value => value + 1 },
           // Columns without a value in the whole series are left out: Variable, and Rwp and GOF of identifications.
           ...(items.some(item => item.variable) ? [{ title: 'Variable', key: 'variable', width: 100, className: 'dara-num', render: (_, row) => variableText(row.variable) }] : []),
           nameColumn, columns.verdict,
@@ -815,6 +844,10 @@ function SeriesDetail({ id, onName }) {
         </div>
       </div>
       <div className="dara-page-actions">
+        <Tooltip title={fitItems.length < 2 ? 'At least 2 completed refinements required' : null}>
+          <span><Button icon={<SlidersOutlined aria-hidden="true" />} disabled={fitItems.length < 2}
+            onClick={() => setRecipeOpen(true)}>Apply recipe…</Button></span>
+        </Tooltip>
         <Tooltip title={compareTip}>
           <span><Button icon={<LineChartOutlined aria-hidden="true" />} disabled={!compareUrl}
             href={compareUrl} onClick={compareUrl ? spaClick(compareUrl) : undefined}>Compare patterns</Button></span>
@@ -873,6 +906,13 @@ function SeriesDetail({ id, onName }) {
           };
         },
       }} /> : null}
+    <SeriesRecipeModal
+      open={recipeOpen}
+      onClose={() => setRecipeOpen(false)}
+      seriesId={id}
+      items={items}
+      onFinished={() => setAttempt(value => value + 1)}
+    />
   </Space>;
 }
 
@@ -883,10 +923,12 @@ function SeriesList() {
   const [query, setQuery] = React.useState('');
   const [pageSize, setPageSize] = React.useState(20);
   React.useEffect(() => () => cancelRowOpen(), []);
-  // Refreshed while a series has members that are neither completed nor failed (paused when the tab is hidden).
+  // Subscribes to /tasks/stream for instant refresh; falls back to polling while a series has active members.
   React.useEffect(() => {
     let active = true;
     let timer = null;
+    let sseTimer = null;
+    let es = null;
     let shown = false;
     let pendingPoll = false;
     const scheduleNext = delay => {
@@ -898,7 +940,7 @@ function SeriesList() {
       }, delay);
     };
     const load = () => fetch(`${URL}/series`)
-      .then(response => (response.ok ? response.json() : Promise.reject(new Error('Try again; if it fails again, restart DARA.'))))
+      .then(response => (response.ok ? response.json() : Promise.reject(new Error('Try again; if it fails again, restart AUTRIX.'))))
       .then(body => {
         if (!active) return;
         const series = body.series || [];
@@ -906,7 +948,7 @@ function SeriesList() {
         pendingPoll = false;
         setError('');
         setData(series);
-        if (series.some(row => (row.n_completed ?? 0) + (row.n_failed ?? 0) < (row.n_tasks ?? 0))) scheduleNext(POLL_MS);
+        if (!es && series.some(row => (row.n_completed ?? 0) + (row.n_failed ?? 0) < (row.n_tasks ?? 0))) scheduleNext(POLL_MS);
       })
       .catch(e => {
         if (!active) return;
@@ -915,6 +957,29 @@ function SeriesList() {
         setError(errorText(e));
         setData([]);
       });
+    let initialSeen = false;
+    const scheduleSseLoad = () => {
+      if (!active) return;
+      if (!initialSeen) { initialSeen = true; return; }
+      if (document.hidden) { pendingPoll = true; return; }
+      if (sseTimer) window.clearTimeout(sseTimer);
+      sseTimer = window.setTimeout(() => {
+        sseTimer = null;
+        if (active && !document.hidden) load();
+      }, 250);
+    };
+    if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
+      try {
+        es = new window.EventSource(`${URL}/tasks/stream`);
+        es.onmessage = scheduleSseLoad;
+        es.onerror = () => {
+          if (es) { es.close(); es = null; }
+          if (active) scheduleNext(POLL_MS);
+        };
+      } catch (_) {
+        es = null;
+      }
+    }
     const onVisible = () => {
       if (!document.hidden && pendingPoll && active) {
         pendingPoll = false;
@@ -926,6 +991,8 @@ function SeriesList() {
     load();
     return () => {
       active = false;
+      es?.close();
+      if (sseTimer) window.clearTimeout(sseTimer);
       if (timer) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -995,7 +1062,7 @@ function SeriesList() {
           render: formatDate,
         },
         {
-          title: 'Completed', key: 'completed', className: 'dara-num',
+          title: 'Completed', key: 'completed', className: 'dara-num dara-col-center',
           sorter: (a, b) => (a.n_completed ?? 0) - (b.n_completed ?? 0),
           render: (_, row) => `${row.n_completed ?? 0} / ${row.n_tasks ?? 0}${row.n_failed ? `, ${row.n_failed} failed or cancelled` : ''}`,
         },

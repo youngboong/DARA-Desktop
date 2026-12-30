@@ -643,7 +643,7 @@ export function statusFailureText(status, detail, what) {
   if (status === 404 && /expired search-match/i.test(String(detail))) return EXPIRED;
   const raw = detailMessage(detail, '');
   const text = HTTP_REASONS.has(raw.trim().toLowerCase()) ? '' : raw;
-  if (!text) return `${what} failed on the server. Try again; if it fails again, restart DARA.`;
+  if (!text) return `${what} failed on the server. Try again; if it fails again, restart AUTRIX.`;
   return Array.isArray(detail) ? `${what} was refused (${text}).` : text;
 }
 
@@ -744,7 +744,7 @@ export function notRestoredText(lost = []) {
   const failed = lost.filter(item => item.reason === 'failed').map(name);
   return [
     missing.length ? `Not restored: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not among the structures on this computer.` : null,
-    failed.length ? `Not restored: ${failed.join(', ')}. The DARA server did not answer; use Run again.` : null,
+    failed.length ? `Not restored: ${failed.join(', ')}. The AUTRIX server did not answer; use Run again.` : null,
   ].filter(Boolean);
 }
 

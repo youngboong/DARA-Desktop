@@ -1,14 +1,14 @@
-"""In-app update of DARA Desktop from its GitHub releases.
+"""In-app update of AUTRIX Desktop from its GitHub releases.
 
 ``GET /api/update`` compares the running version with the newest release. ``POST /api/update/install``
-downloads the release installer ``DARA-Setup-<version>.exe``, checks its size and SHA-256 against the
-release metadata and asks DARA.exe to run it: DARA.exe checks the hash again, starts the installer
-with ``/UPDATE`` and closes; the installer replaces the files and starts the new DARA.exe
-(packaging/launcher/DaraLauncher.cs, packaging/DARA.iss).
+downloads the release installer ``AUTRIX-Setup-<version>.exe`` (or legacy ``DARA-Setup-<version>.exe``),
+checks its size and SHA-256 against the release metadata and asks AUTRIX.exe to run it: AUTRIX.exe checks
+the hash again, starts the installer with ``/UPDATE`` and closes; the installer replaces the files and
+starts the new AUTRIX.exe (packaging/launcher/AutrixLauncher.cs, packaging/AUTRIX.iss).
 
-Only the bundled app started by DARA.exe can install updates: DARA.exe passes its window handle
-and update folder in ``DARA_LAUNCHER_WINDOW`` and ``DARA_UPDATE_DIR``. Nothing but the
-``User-Agent`` is sent to GitHub.
+Only the bundled app started by AUTRIX.exe can install updates: AUTRIX.exe passes its window handle
+and update folder in ``AUTRIX_LAUNCHER_WINDOW`` / ``AUTRIX_UPDATE_DIR`` (legacy ``DARA_*`` supported).
+Nothing but the ``User-Agent`` is sent to GitHub.
 """
 
 from __future__ import annotations
@@ -38,9 +38,12 @@ router = APIRouter(prefix="/api")
 
 FEED_URL = "https://api.github.com/repos/youngboong/DARA-Desktop/releases/latest"
 FEED_ENV = "DARA_UPDATE_FEED"  # tests only: another feed URL or a local JSON file
-WINDOW_ENV = "DARA_LAUNCHER_WINDOW"
-DIR_ENV = "DARA_UPDATE_DIR"
-UPDATE_MESSAGE = "DARA-Desktop-Update"  # registered window message, same name in DaraLauncher.cs
+WINDOW_ENV = "AUTRIX_LAUNCHER_WINDOW"
+LEGACY_WINDOW_ENV = "DARA_LAUNCHER_WINDOW"
+DIR_ENV = "AUTRIX_UPDATE_DIR"
+LEGACY_DIR_ENV = "DARA_UPDATE_DIR"
+UPDATE_MESSAGE = "AUTRIX-Desktop-Update"  # registered window message, same name in AutrixLauncher.cs
+LEGACY_UPDATE_MESSAGE = "DARA-Desktop-Update"
 DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 CACHE_S = 6 * 3600
 TIMEOUT_S = 5
@@ -79,10 +82,18 @@ def current_version() -> str:
     return dara.__version__
 
 
+def _window_handle() -> str:
+    return (os.environ.get(WINDOW_ENV) or os.environ.get(LEGACY_WINDOW_ENV) or "").strip()
+
+
+def _update_dir() -> str:
+    return (os.environ.get(DIR_ENV) or os.environ.get(LEGACY_DIR_ENV) or "").strip()
+
+
 def is_packaged() -> bool:
-    """The bundled app started by DARA.exe (a source checkout has pyproject.toml next to src)."""
+    """The bundled app started by AUTRIX.exe (a source checkout has pyproject.toml next to src)."""
     root = Path(dara.__file__).resolve().parents[2]
-    return not (root / "pyproject.toml").is_file() and bool(os.environ.get(WINDOW_ENV)) and bool(os.environ.get(DIR_ENV))
+    return not (root / "pyproject.toml").is_file() and bool(_window_handle()) and bool(_update_dir())
 
 
 def check_download_url(url) -> str:
@@ -105,7 +116,7 @@ class _CheckedRedirects(HTTPRedirectHandler):
 
 
 def _request(url: str, accept: str) -> Request:
-    return Request(url, headers={"User-Agent": f"DARA-Desktop/{current_version()}", "Accept": accept})
+    return Request(url, headers={"User-Agent": f"AUTRIX-Desktop/{current_version()}", "Accept": accept})
 
 
 def _download(url: str, timeout: float):
@@ -144,14 +155,15 @@ def parse_release(data: dict, current: str, fetch_text=_fetch_text) -> dict:
         return result
     if not is_newer(latest, current):
         return result
-    name = f"DARA-Setup-{latest}.exe"
+    candidates = (f"AUTRIX-Setup-{latest}.exe", f"DARA-Setup-{latest}.exe")
     assets = {asset.get("name"): asset for asset in data.get("assets") or [] if isinstance(asset, dict)}
+    name = next((candidate for candidate in candidates if candidate in assets), candidates[0])
     asset = assets.get(name)
     if asset is None:
-        result["error"] = f"The release has no {name}"
+        result["error"] = f"The release has no {candidates[0]}"
         return result
     size, url = asset.get("size"), asset.get("browser_download_url")
-    result.update(size=size, url=url)
+    result.update(size=size, url=url, asset_name=name)
     digest = str(asset.get("digest") or "")
     sha256 = digest[len("sha256:"):] if digest.lower().startswith("sha256:") else ""
     if not sha256 and f"{name}.sha256" in assets:
@@ -176,7 +188,7 @@ def _expire_stuck_installing() -> None:
         _job.update(
             state="error",
             progress=None,
-            error="The installer did not start. Close DARA and run the installer manually, or try again.",
+            error="The installer did not start. Close AUTRIX and run the installer manually, or try again.",
         )
         _installing_at = None
 
@@ -237,7 +249,7 @@ def status(refresh: bool = False) -> dict:
 
 
 def _start_installer(installer: Path, sha256: str) -> None:
-    """Ask DARA.exe to run the installer; it checks the hash again, starts it and closes."""
+    """Ask AUTRIX.exe to run the installer; it checks the hash again, starts it and closes."""
     import ctypes
 
     request = installer.parent / "install-request.txt"
@@ -247,20 +259,22 @@ def _start_installer(installer: Path, sha256: str) -> None:
     user32.RegisterWindowMessageW.restype = ctypes.c_uint
     user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
     user32.PostMessageW.restype = ctypes.c_int
-    message = user32.RegisterWindowMessageW(UPDATE_MESSAGE)
-    if not message or not user32.PostMessageW(int(os.environ[WINDOW_ENV]), message, 0, 0):
+    msg_name = UPDATE_MESSAGE if os.environ.get(WINDOW_ENV) else LEGACY_UPDATE_MESSAGE
+    message = user32.RegisterWindowMessageW(msg_name)
+    if not message or not user32.PostMessageW(int(_window_handle()), message, 0, 0):
         request.unlink(missing_ok=True)
-        raise ValueError(f"DARA could not start the installer. Close DARA and run {installer}.")
+        raise ValueError(f"AUTRIX could not start the installer. Close AUTRIX and run {installer}.")
 
 
 def _install(release: dict) -> None:
-    folder = Path(os.environ[DIR_ENV])
-    target = folder / f"DARA-Setup-{release['latest']}.exe"
+    folder = Path(_update_dir())
+    filename = release.get("asset_name") or f"AUTRIX-Setup-{release['latest']}.exe"
+    target = folder / filename
     partial = target.with_name(target.name + ".part")
     size = release["size"]
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        for old in [*folder.glob("DARA-Setup-*"), folder / "install-request.txt"]:
+        for old in [*folder.glob("AUTRIX-Setup-*"), *folder.glob("DARA-Setup-*"), folder / "install-request.txt"]:
             old.unlink(missing_ok=True)
         digest, done = hashlib.sha256(), 0
         with _download(release["url"], DOWNLOAD_TIMEOUT_S) as response, partial.open("wb") as out:
@@ -293,9 +307,9 @@ def get_update(refresh: bool = False):
 
 @router.post("/update/install")
 async def install_update(force: bool = False, refresh: bool = False):
-    """Download, verify and install the newest release (DARA closes and reopens)."""
+    """Download, verify and install the newest release (AUTRIX closes and reopens)."""
     if not is_packaged():
-        raise HTTPException(409, "Only the installed DARA desktop app can update itself. Install the new version with its installer.")
+        raise HTTPException(409, "Only the installed AUTRIX desktop app can update itself. Install the new version with its installer.")
     # Read on the event-loop thread, like the idle shutdown (montydb opens fail from other threads).
     if not force and presence._jobs_active():
         # "force": the page offers "Update anyway" (POST again with force=1).
@@ -303,19 +317,19 @@ async def install_update(force: bool = False, refresh: bool = False):
                                              "they are marked as failed and can be run again later.", "force": True})
     release = await (run_in_threadpool(check, True) if refresh else run_in_threadpool(check))
     if not release["available"]:
-        raise HTTPException(409, release["error"] or f"DARA {current_version()} is up to date.")
+        raise HTTPException(409, release["error"] or f"AUTRIX {current_version()} is up to date.")
     with _lock:
         _expire_stuck_installing()
         if _job["state"] in BUSY:
             raise HTTPException(409, "An update is already being installed.")
         _job.update(state="downloading", progress=0, error=None)
-    threading.Thread(target=_install, args=(release,), name="dara-update", daemon=True).start()
+    threading.Thread(target=_install, args=(release,), name="autrix-update", daemon=True).start()
     return await run_in_threadpool(status)
 
 
 @router.post("/update/install-failed")
 async def install_failed(body: InstallFailedRequest | None = None):
-    """Reset an ``installing`` state back to ``error`` when DARA.exe could not launch the installer."""
+    """Reset an ``installing`` state back to ``error`` when AUTRIX.exe could not launch the installer."""
     global _installing_at
     message = (body.error or "").strip() if body is not None else ""
     with _lock:

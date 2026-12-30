@@ -639,7 +639,7 @@ async def interactive_figure(task_id: int, body: FigureInteractiveRequest):
     is_preview = body.format == "preview"
     use_png_preview = is_preview and body.preview_format == "png"
     render_fmt = "png" if use_png_preview else ("svg" if is_preview else body.format)
-    render_dpi = (220 if body.width_mm < 120 else 170) if use_png_preview else body.dpi
+    render_dpi = (300 if body.width_mm < 120 else 240) if use_png_preview else body.dpi
     content, meta_out, filename = await _render_task_figure(
         task_id, render_fmt,
         idx=body.idx, best=body.best, dpi=render_dpi, width_mm=body.width_mm, sel=body.sel,

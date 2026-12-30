@@ -1,4 +1,4 @@
-"""DARA command-line interface (`xrd` / `dara`)."""
+"""AUTRIX command-line interface (`xrd` / `autrix` / `dara`)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from dara.server.setting import DaraServerSettings
 
 
 class Server(DaraServerSettings):
-    """Run the DARA server in a Web UI."""
+    """Run the AUTRIX server in a Web UI."""
 
     def cli_cmd(self) -> None:
         from dara.server.app import launch_app
@@ -77,7 +77,7 @@ _CONFIG_KEY_ALIASES: dict[str, str] = {
 
 def cli_config_path() -> Path:
     """Return the path to the persistent CLI defaults JSON file."""
-    override = (os.environ.get("DARA_CLI_CONFIG") or "").strip()
+    override = (os.environ.get("AUTRIX_CLI_CONFIG") or os.environ.get("DARA_CLI_CONFIG") or "").strip()
     if override:
         return Path(override).expanduser()
     return Path.home() / ".dara" / "cli-defaults.json"
@@ -220,8 +220,8 @@ def _emit_output(result: Any, *, out: str | None, quiet: bool) -> None:
 
 
 def _add_common_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--server", default=None, help="DARA server URL (default: $DARA_SERVER_URL or http://127.0.0.1:8898).")
-    parser.add_argument("--token", default=None, help="API token for remote LAN servers (default: $DARA_API_TOKEN).")
+    parser.add_argument("--server", default=None, help="AUTRIX server URL (default: $AUTRIX_SERVER_URL or $DARA_SERVER_URL or http://127.0.0.1:8898).")
+    parser.add_argument("--token", default=None, help="API token for remote LAN servers (default: $AUTRIX_API_TOKEN or $DARA_API_TOKEN).")
     parser.add_argument("--timeout", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--out", default=None, help="Write JSON output to this file path.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Suppress JSON output on stdout.")
@@ -259,7 +259,7 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="DARA CLI for autonomous XRD experimentation (SDL).",
+        description="AUTRIX CLI for autonomous XRD experimentation (SDL).",
         epilog=(
             "Core SDL workflow:\n"
             f"  1) Save defaults once:  {prog} config set --profile <name> --wavelength Cu --cod-only\n"
@@ -270,9 +270,9 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     # Visible core SDL commands in workflow order
-    sub.add_parser("server", help=f"Run the DARA web server ('{prog} server --help').")
+    sub.add_parser("server", help=f"Run the AUTRIX web server ('{prog} server --help').")
 
-    p_health = sub.add_parser("health", help="Check DARA server readiness.")
+    p_health = sub.add_parser("health", help="Check AUTRIX server readiness.")
     _add_common_flags(p_health)
 
     p_profiles = sub.add_parser("profiles", help="List available instrument profiles.")
@@ -289,7 +289,7 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
 
     p_cfg_set = config_sub.add_parser("set", help="Save default CLI options to ~/.dara/cli-defaults.json.")
     p_cfg_set.add_argument("--from-recipe", default=None, help="Import defaults from a YAML or JSON recipe file.")
-    p_cfg_set.add_argument("--server", dest="server_url", default=None, help="Default DARA server URL.")
+    p_cfg_set.add_argument("--server", dest="server_url", default=None, help="Default AUTRIX server URL.")
     p_cfg_set.add_argument("--user", default=None, help="Default submitting user name.")
     p_cfg_set.add_argument("--mode", choices=["identification", "elemental", "reaction", "known_mixture"], default=None, help="Default analysis mode.")
     p_cfg_set.add_argument("--profile", dest="instrument_profile", default=None, help="Default instrument profile name.")
@@ -412,7 +412,7 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     _add_common_flags(p_watch)
 
     p_status = sub.add_parser("status", help="Inspect or wait on an existing task.")
-    p_status.add_argument("task_id", nargs="?", type=int, default=None, help="Numeric DARA task ID.")
+    p_status.add_argument("task_id", nargs="?", type=int, default=None, help="Numeric AUTRIX task ID.")
     p_status.add_argument("--external-id", default=None, help="Look up task(s) by external ID.")
     p_status.add_argument("--wait", action="store_true", default=False, help="Poll until task finishes.")
     p_status.add_argument("--follow-escalation", action="store_true", default=False, help="Follow Rietveld escalation when waiting.")
@@ -421,7 +421,7 @@ def _build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     _add_common_flags(p_status)
 
     p_cancel = sub.add_parser("cancel", help="Cancel a queued or running task.")
-    p_cancel.add_argument("task_id", type=int, help="Numeric DARA task ID.")
+    p_cancel.add_argument("task_id", type=int, help="Numeric AUTRIX task ID.")
     _add_common_flags(p_cancel)
 
     # Hidden legacy/utility subcommands (kept working, omitted from top-level --help)
@@ -443,6 +443,7 @@ def _resolve_server_url(
         server_url
         if server_url is not None
         else (recipe_data or {}).get("server_url")
+        or os.environ.get("AUTRIX_SERVER_URL")
         or os.environ.get("DARA_SERVER_URL")
         or (saved_defaults or {}).get("server_url")
         or DEFAULT_CLI_SERVER_URL
@@ -828,13 +829,13 @@ def main(argv: list[str] | None = None) -> int:
     except requests.exceptions.ConnectionError:
         if is_loopback_url(effective_url):
             print(
-                f"Error: Cannot connect to DARA server at {effective_url}. "
-                f"Launch DARA Desktop or run '{_cli_prog()} server' first.",
+                f"Error: Cannot connect to AUTRIX server at {effective_url}. "
+                f"Launch AUTRIX Desktop or run '{_cli_prog()} server' first.",
                 file=sys.stderr,
             )
         else:
             print(
-                f"Error: Cannot connect to DARA server at {effective_url}. "
+                f"Error: Cannot connect to AUTRIX server at {effective_url}. "
                 "Check --server URL and network access.",
                 file=sys.stderr,
             )

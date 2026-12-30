@@ -21,7 +21,7 @@ export const MOUSE_HELP = [
   { keys: 'Shift+drag / right-drag', action: 'Pan 2θ and intensity' },
   { keys: 'Wheel', action: 'Zoom 2θ at the cursor (1.25× per notch)' },
   { keys: 'Double-click', action: 'Reset zoom (whole measured range)' },
-  { keys: 'Shift+click', action: 'Select several peaks', workspace: true },
+  { keys: 'Ctrl+click', action: 'Select several peaks', workspace: true },
 ];
 
 export function mouseHelp(wheelNeedsCtrl = false) {
@@ -79,6 +79,8 @@ export function actionForKey(event, context = {}) {
     if (typeof target?.getAttribute === 'function' && target.getAttribute('aria-expanded') === 'true') return null;
     if (context.helpOpen) return { type: 'close-help' };
     if (context.drawerOpen) return { type: 'close-drawer' };
+    if (context.excludeMode) return { type: 'exit-exclude' };
+    if (context.curveEdit) return { type: 'exit-curve' };
     if (context.peakSelectionCount > 0) return { type: 'clear-peaks' };
     return { type: 'close' };
   }

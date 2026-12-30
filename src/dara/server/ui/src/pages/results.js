@@ -3,8 +3,9 @@ import { Link, navigate } from 'gatsby';
 import Layout from '../components/Layout';
 import { Button, Dropdown, Input, Modal, Select, Table, Tooltip, message } from 'antd';
 import {
-  DeleteOutlined, DownloadOutlined, DownOutlined, EllipsisOutlined, LineChartOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, StopOutlined, TableOutlined,
+  DeleteOutlined, DownloadOutlined, DownOutlined, EllipsisOutlined, LineChartOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, TableOutlined,
 } from '@ant-design/icons';
+import { CrispStopIcon } from '../components/CrispIcons';
 import { spaClick } from '../components/HeaderMenu';
 import { confirmRetryFix, retryTask } from '../components/ResultWorkflows';
 import { API as URL, postJson, requestJson } from '../components/QuickRefineProgress';
@@ -43,7 +44,7 @@ const pageItem = (page, type, element) => (type === 'prev' || type === 'next'
 
 async function fetchList(query, signal) {
   const response = await fetch(`${URL}/tasks?${query}`, { signal });
-  if (!response.ok) throw await responseError(response, 'Try again; if it fails again, restart DARA.');
+  if (!response.ok) throw await responseError(response, 'Try again; if it fails again, restart AUTRIX.');
   return response.json();
 }
 
@@ -187,23 +188,50 @@ function ResultsPage({ location }) {
     return () => controller.abort();
   }, [query, reloadToken]);
 
-  // Live list: while a shown row is queued or running, refresh every 5 s (not in a hidden tab);
-  // rows are replaced in place, so selection, scroll and open menus stay. Three failures in a row pause it.
+  // Live list: SSE /api/tasks/stream pushes changes instantaneously; falls back to 5 s polling.
   const live = Boolean(data && data.query === query && hasActiveRows(data.tasks));
   const paused = pollErrors >= MAX_POLL_ERRORS;
   React.useEffect(() => {
-    if (!live || paused) return undefined;
+    if (!query || paused) return undefined;
     let stopped = false;
+    let timer = null;
+    let es = null;
     const refresh = () => {
-      if (document.hidden) return;
+      if (stopped || document.hidden) return;
       fetchList(query)
         .then(body => { if (!stopped) { show(body); setPollErrors(0); } })
         .catch(() => { if (!stopped) setPollErrors(count => count + 1); });
     };
-    const timer = setInterval(refresh, POLL_MS);
+    const startPolling = () => {
+      if (!live || timer) return;
+      timer = setInterval(refresh, POLL_MS);
+    };
+    if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
+      try {
+        let initialSeen = false;
+        es = new window.EventSource(`${URL}/tasks/stream`);
+        es.onmessage = () => {
+          if (!initialSeen) { initialSeen = true; return; }
+          refresh();
+        };
+        es.onerror = () => {
+          if (es) { es.close(); es = null; }
+          startPolling();
+        };
+      } catch (_) {
+        startPolling();
+      }
+    } else {
+      startPolling();
+    }
     const onVisible = () => { if (!document.hidden) refresh(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { stopped = true; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => {
+      stopped = true;
+      es?.close();
+      if (timer) clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [live, paused, query]);
 
   // Selected rows of other pages (a selection restored from the address) are loaded, so a bulk
@@ -314,8 +342,8 @@ function ResultsPage({ location }) {
       ...(retryable(entry) ? [{ key: 'retry', icon: <ReloadOutlined aria-hidden="true" />, label: 'Retry (same settings)' }] : []),
       ...(fixLoading ? [{ key: 'retry-fix-loading', disabled: true, label: 'Checking suggested fix…' }]
         : fix ? [{ key: 'retry-fix', label: fix.label }] : []),
-      ...(entry.state === 'READY' ? [{ key: 'stop', icon: <StopOutlined aria-hidden="true" />, label: 'Remove from queue' }] : []),
-      ...(entry.state === 'RUNNING' ? [{ key: 'stop', icon: <StopOutlined aria-hidden="true" />, label: 'Stop' }] : []),
+      ...(entry.state === 'READY' ? [{ key: 'stop', icon: <CrispStopIcon aria-hidden="true" />, label: 'Remove from queue' }] : []),
+      ...(entry.state === 'RUNNING' ? [{ key: 'stop', icon: <CrispStopIcon aria-hidden="true" />, label: 'Stop' }] : []),
     ];
     return {
       items: [
@@ -547,7 +575,7 @@ function ResultsPage({ location }) {
         label: retryTip ? <Tooltip title={retryTip} placement="left"><span>{`Retry failed (${retryIds.length})`}</span></Tooltip> : `Retry failed (${retryIds.length})`,
         disabled: !retryIds.length,
       },
-      { key: 'stop', icon: <StopOutlined aria-hidden="true" />, label: `Stop (${stoppable.ids.length})`, disabled: !stoppable.ids.length },
+      { key: 'stop', icon: <CrispStopIcon aria-hidden="true" />, label: `Stop (${stoppable.ids.length})`, disabled: !stoppable.ids.length },
       { key: 'delete', icon: <DeleteOutlined aria-hidden="true" />, danger: true, label: `Delete (${removable.ids.length})…`, disabled: !removable.ids.length },
       { type: 'divider' },
       { key: 'clear', label: 'Clear selection' },

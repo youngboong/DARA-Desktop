@@ -212,7 +212,7 @@ def _write_structure(name, structure, refinement, phase, meta, *, from_reference
     if rwp is None:
         rwp = getattr(lst, "rwp", None)
     rexp = meta.get("rexp")
-    block.data["_audit_creation_method"] = f"DARA {dara.__version__} with BGMN {_bgmn_version(refinement)}"
+    block.data["_audit_creation_method"] = f"AUTRIX {dara.__version__} with BGMN {_bgmn_version(refinement)}"
     if meta.get("weight_percent") is not None:
         block.data["_pd_phase_mass_%"] = format_esd(
             float(meta["weight_percent"]), meta.get("weight_esd_percent"), 2, digits=2
@@ -279,7 +279,7 @@ def _write_structure(name, structure, refinement, phase, meta, *, from_reference
         )
     else:
         group = f"Space group: {symbol(written_no)} ({written_no})."
-    origin = f"Refined with DARA (BGMN {_bgmn_version(refinement)})"
+    origin = f"Refined with AUTRIX (BGMN {_bgmn_version(refinement)})"
     if meta.get("task_id") is not None:
         origin += f", task {meta['task_id']}"
     if meta.get("selection"):
@@ -362,5 +362,5 @@ def refined_cif_text(name, refinement, *, meta=None, reference_cif=None) -> tupl
     original = getattr(reference_cif, "orig_string", None)
     if not original:
         raise CifNotExportable(reason)
-    header = f"# NOT REFINED by DARA: {reason}\n# Task {meta.get('task_id', '?')}, {meta.get('selection', '?')}\n"
+    header = f"# NOT REFINED by AUTRIX: {reason}\n# Task {meta.get('task_id', '?')}, {meta.get('selection', '?')}\n"
     return header + original, "reference_cifs"
